@@ -15,6 +15,11 @@ export interface Env {
   PH1_EVENT_CODE_SHA256?: string;
   PH1_CONSENT?: string;
   PH1_OPERATOR_SHA256?: string;
+  PH2_CAPTURE_ENABLED?: string;
+  PH2_EVENT_CODE_SHA256?: string;
+  PH2_OPERATOR_SHA256?: string;
+  /** JSON: event, opens_at, closes_at, cap and the approved consent {version, text:{he,en}}. */
+  PH2_CONFIG?: string;
   CONTRIBUTOR_APP_ENABLED?: string;
   CONTRIBUTOR_CONFIG_SHA256?: string;
   CONTRIBUTOR_HANDWRITING_CONFIG_SHA256?: string;
