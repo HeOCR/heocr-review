@@ -11,13 +11,14 @@ import { uploadPage, uploadScript } from "../ph1/page";
 // This is a separate module on purpose: PH1's code is untouched while PH1 captures are open.
 type Consent = {version:string; text:{he:string; en:string}};
 type Event = {event:string; opens:string; closes:string; startsAt:number; closesAt:number; cap:number; prefix:string;
-  consent:Consent};
+  participants:string[]; consent:Consent};
+const allParticipants = Array.from({length:20},(_,i) => "P"+String(i+1).padStart(2,"0"));
 const offsetTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/;
 
 export function ph2Event(value: string | undefined): Event | null {
   if (!value || value.length>8192) return null;
   try {
-    const c = JSON.parse(value) as {event?:unknown; opens_at?:unknown; closes_at?:unknown; cap?:unknown;
+    const c = JSON.parse(value) as {event?:unknown; opens_at?:unknown; closes_at?:unknown; cap?:unknown; participants?:unknown;
       consent?:{version?:unknown; text?:{he?:unknown; en?:unknown}}} | null;
     const text = (v: unknown): v is string => typeof v === "string" && v.trim().length>0 && v.length<=1000;
     if (!c || typeof c.event !== "string" || !/^ph2-[a-z0-9-]{1,60}$/.test(c.event) ||
@@ -27,13 +28,20 @@ export function ph2Event(value: string | undefined): Event | null {
         !text(c.consent?.version) || !text(c.consent?.text?.he) || !text(c.consent?.text?.en)) return null;
     const startsAt = Date.parse(c.opens_at), closesAt = Date.parse(c.closes_at);
     if (!(closesAt>startsAt)) return null;
+    // Optional: only these codes may upload and only they are offered (default: P01 to P20). Distinct, known codes only.
+    let participants = allParticipants;
+    if (c.participants !== undefined) {
+      if (!Array.isArray(c.participants) || c.participants.length<1 || c.participants.length>20 ||
+          c.participants.some(p => typeof p !== "string" || !allParticipants.includes(p)) ||
+          new Set(c.participants).size !== c.participants.length) return null;
+      participants = [...(c.participants as string[])].sort();
+    }
     return {event:c.event, opens:c.opens_at, closes:c.closes_at, startsAt, closesAt, cap:c.cap as number,
-      prefix:`ph2/quarantine/${c.event}/photos/`,
+      prefix:`ph2/quarantine/${c.event}/photos/`, participants,
       consent:{version:c.consent.version, text:{he:c.consent.text.he, en:c.consent.text.en}}};
   } catch { return null; }
 }
 const maxBytes = 20*1024*1024;
-const participants = Array.from({length:20},(_,i) => "P"+String(i+1).padStart(2,"0"));
 const digest = /^[0-9a-f]{64}$/;
 const encoder = new TextEncoder();
 const fail = (status: number, code: string): never => { throw new HttpError(status,code); };
@@ -96,7 +104,7 @@ async function upload(ctx: Ctx, bucket: R2Bucket, event: Event) {
   const declared = request.headers.get("x-ph2-transfer");
   if (declared !== null && declared !== "recompressed") return fail(400,"invalid_transfer");
   const participant = request.headers.get("x-ph2-participant") ?? "";
-  if (!participants.includes(participant)) return fail(400,"invalid_participant");
+  if (!event.participants.includes(participant)) return fail(400,"invalid_participant");
   const originalFilename = filename(request);
   if (request.headers.get("content-type") !== "application/octet-stream") return fail(415,"photo_required");
   const data = await readBytes(request,maxBytes,"photo_required");
@@ -184,7 +192,7 @@ async function operator(ctx: Ctx, bucket: R2Bucket, event: Event) {
   }});
 }
 
-const page = (consent: Consent) => uploadPage(consent,participants).replace('src="/ph1/upload.js"','src="/ph2/upload.js"');
+const page = (event: Event) => uploadPage(event.consent,event.participants).replace('src="/ph1/upload.js"','src="/ph2/upload.js"');
 const script = uploadScript.replaceAll('"/api/ph1/','"/api/ph2/').replaceAll('"x-ph1-','"x-ph2-');
 
 export async function ph2Intake(ctx: Ctx): Promise<Response> {
@@ -197,7 +205,7 @@ export async function ph2Intake(ctx: Ctx): Promise<Response> {
   if (env.PH2_CAPTURE_ENABLED!=="1" || !digest.test(env.PH2_EVENT_CODE_SHA256 ?? "")) return fail(404,"not_found");
   if (now<event.startsAt || now>=event.closesAt) return fail(403,"event_closed");
   if (request.method==="GET" && (url.pathname==="/ph2" || url.pathname==="/ph2/")) {
-    return new Response(page(event.consent),{headers:{...headers,
+    return new Response(page(event),{headers:{...headers,
       "content-type":"text/html; charset=utf-8",
       "content-security-policy":"default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
     }});
