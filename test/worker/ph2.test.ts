@@ -72,3 +72,25 @@ it("exports to its own operator bearer only, and never accepts the other event's
   for (const path of ["/api/ph1/operator/export", "/api/me", "/ph1"]) expect((await get(path, token)).status).toBe(404);
   expect((await get("/api/ph2/operator/export", "heocr_ph1_v1_" + "a".repeat(43))).status).toBe(404);
 });
+
+it("offers and accepts only the configured participant codes", async () => {
+  const limited = JSON.stringify({ ...settings, participants: ["P12", "P13", "P14", "P15", "P16", "P17"] });
+  const page = await (await get("/ph2", undefined, { PH2_CONFIG: limited })).text();
+  expect(page).toContain("P12");
+  expect(page).toContain("P17");
+  expect(page).not.toContain("P02");
+  expect(page).not.toContain("P18");
+  const post = (participant: string) => handle(new Request(origin + "/api/ph2/upload", { method: "POST", body: photoFixture("jpg"),
+    headers: { origin, "content-type": "application/octet-stream", "x-ph2-event-code": eventCode, "x-ph2-participant": participant,
+      "x-ph2-consent": "confirmed", "x-ph2-consent-version": settings.consent.version, "x-ph2-consent-language": "he",
+      "x-ph2-filename": "fixture.jpg" } }), { ...config, PH2_CONFIG: limited }, exec);
+  expect((await post("P02")).status).toBe(400);            // a valid code that is not in this event
+  expect((await post("P13")).status).toBe(201);
+  // two photographers can upload the same picture bytes for the same page: each is its own receipt
+  expect((await post("P14")).status).toBe(201);
+  expect((await post("P13")).status).toBe(200);             // the same participant's byte-identical retry is a duplicate
+  for (const broken of [[], ["P21"], ["P12", "P12"], "P12", [12]]) {
+    expect(ph2Event(JSON.stringify({ ...settings, participants: broken }))).toBeNull();
+  }
+  expect(ph2Event(JSON.stringify(settings))!.participants).toHaveLength(20);
+});
