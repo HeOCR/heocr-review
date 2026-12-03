@@ -65,8 +65,7 @@ verify the reported SHA-256 against these bytes.
 
 POST the reviewed `{sha256,throughOrdinal,previousSha256}` back to the
 same endpoint, using the same origin. Read the head back. A stale or
-changed prefix fails. Newly enrolled writers beyond the approved prefix
-can complete consent while the next daily checkpoint is pending. A sheet
-and its upload are available after both consent and the applicable
-checkpoint. Withdrawal closes uploads immediately. Keeping a pseudonymous
+changed prefix fails. Enrolled writers can access their assigned sheets
+and upload after current consent while the next audit is pending.
+Withdrawal closes uploads immediately. Keeping a pseudonymous
 roster row preserves the split history and prevents reissuing its sheets.

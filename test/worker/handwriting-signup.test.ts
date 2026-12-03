@@ -54,7 +54,7 @@ async function fixture() {
   return {writer,guardian,evaluator,other,stranger,req,copyBody,plan};
 }
 
-it("requires invitation, verified guardian, writer assent and an exact eval pin for sheets and upload",async()=>{
+it("requires verified consent for sheets and upload and audits the roster separately",async()=>{
   const f=await fixture();
   const join={inviteCode:invitation(1),ageBand:"13_17",set:"A"};
   expect((await f.req(null,path+"/enrolments",join)).status).toBe(401);
@@ -95,16 +95,15 @@ it("requires invitation, verified guardian, writer assent and an exact eval pin 
   expect((await f.req(f.stranger,roster,acceptPin)).status).toBe(404);
   expect((await f.req(f.evaluator,roster,{...acceptPin,sha256:"2".repeat(64)})).status).toBe(409);
   const assent=await f.req(f.writer,writerPath+"/consent",f.copyBody("assent"));
-  expect(await assent.json()).toMatchObject({state:"roster_pending",queues:[]});
-  expect((await f.req(f.writer,task+"/sheet")).status).toBe(404);
-  expect((await f.req(f.evaluator,roster,acceptPin)).status).toBe(200);
-  expect((await f.req(f.evaluator,roster,acceptPin)).status).toBe(409);
+  expect(await assent.json()).toMatchObject({state:"ready"});
   const ready=await (await f.req(f.writer,writerPath)).json<ContributorProfile>();
   expect(ready).toMatchObject({state:"ready",queues:[{kind:"handwriting",total:4,done:0}]});
   expect(new TextDecoder().decode(await (await f.req(f.writer,task+"/sheet")).arrayBuffer())).toBe("%PDF-1.4\n% invented fixture HW-V3-A01");
   const photoHeaders={"x-contributor-reference":ready.queues[0]!.next!.kind==="handwriting"
     ? ready.queues[0]!.next!.referenceSha256 : "", "x-contributor-privacy":"confirmed"};
   expect((await f.req(f.writer,task+"/submit",photo,{},"http://localhost",photoHeaders)).status).toBe(200);
+  expect((await f.req(f.evaluator,roster,acceptPin)).status).toBe(200);
+  expect((await f.req(f.evaluator,roster,acceptPin)).status).toBe(409);
   expect((await f.req(f.writer,writerPath+"/withdraw",{withdraw:true})).status).toBe(200);
   expect((await f.req(f.writer,task+"/submit",photo,{},"http://localhost",photoHeaders)).status).toBe(404);
   expect((await (await f.req(f.evaluator,roster)).json<{sha256:string}>()).sha256).toBe(pin.sha256);
@@ -127,7 +126,7 @@ it("assigns the least-filled available split, never reassigns a set and chains p
   ]);
   const otherPath=path+"/writers/"+other.writer;
   expect(await (await f.req(f.other,otherPath+"/consent",f.copyBody("assent"))).json())
-    .toMatchObject({state:"roster_pending"});
+    .toMatchObject({state:"ready"});
   expect((await f.req(f.evaluator,roster,{...next,previousSha256:null})).status).toBe(409);
   expect((await f.req(f.evaluator,roster,next)).status).toBe(200);
   expect((await f.req(f.other,otherPath+"/tasks/HW-V3-A01/sheet",undefined,{CONTRIBUTOR_DEV_MEDIA:undefined})).status).toBe(404);

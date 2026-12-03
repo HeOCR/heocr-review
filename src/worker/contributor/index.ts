@@ -1,5 +1,5 @@
 import {
-  acceptGuardian, guardianCode, handwritingPlan, handwritingRoster, handwritingSignup, rosterGate, rosterPinned, selfWriters,
+  acceptGuardian, guardianCode, handwritingPlan, handwritingRoster, handwritingSignup, rosterGate, selfWriters,
 } from "./handwriting";
 import { contributorPhotoType } from "./photo";
 import {
@@ -26,7 +26,7 @@ type Enrolment = {
   receipt: string; withdrawn_at: string | null; purged_at: string | null;
   writer_id: string; writer_account: string; guardian_account: string | null; age_band: AgeBand; split: ContributorSplit;
 };
-type Access = { ctx: Ctx; manifest: Manifest; actor: string; writer: Writer; role: "guardian" | "writer"; row: Enrolment | null; selfPin: string | null; pinned: boolean };
+type Access = { ctx: Ctx; manifest: Manifest; actor: string; writer: Writer; role: "guardian" | "writer"; row: Enrolment | null; selfPin: string | null };
 const enrollmentFields = `writer_id, writer_account, guardian_account, age_band, split, receipt,
   guardian_version, guardian_sha256, assent_version, assent_sha256, withdrawn_at, purged_at`;
 const current = (a: Access) => a.manifest.policy;
@@ -88,7 +88,7 @@ async function access(ctx: Ctx, requested: string | null): Promise<Access> {
     .bind(writer.id).first<Enrolment>();
   if (row && !owner(row, writer)) throw gone();
   return {ctx, manifest, actor, writer, role: writer.writerAccount === actor ? "writer" : "guardian", row,
-    selfPin: signup?.pin ?? null, pinned: !signup || await rosterPinned(ctx, writer.id, signup.pin)};
+    selfPin: signup?.pin ?? null};
 }
 function state(a: Access): ContributorProfile["state"] {
   if (a.row?.withdrawn_at) return "withdrawn";
@@ -97,7 +97,7 @@ function state(a: Access): ContributorProfile["state"] {
   if (!adultWriter(a) && (a.row?.guardian_version !== version ||
       !Object.values(guardian).some(c=>c.sha256===a.row?.guardian_sha256))) return "guardian";
   if (a.row?.assent_version !== version || !Object.values(assent).some(c=>c.sha256===a.row?.assent_sha256)) return "assent";
-  return a.pinned ? "ready" : "roster_pending";
+  return "ready";
 }
 function requireReady(a: Access) {
   if (a.role !== "writer" || state(a) !== "ready") throw gone();
