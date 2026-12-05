@@ -1,0 +1,239 @@
+import type { Ctx } from "../api";
+import { assertSameOrigin, HttpError, json, readBytes } from "../http";
+import { canonicalContributorOrigin, hash } from "../contributor/config";
+import { clientKey, enforce } from "../ratelimit";
+import { UnsupportedPhoto } from "../ph1/exif";
+import { sanitizePhoto } from "../ph1/photo";
+import { contributePage, contributeScript } from "./page";
+
+// The public contribution event (launch, 2026-12-06): anyone who printed one of HeOCR's packages uploads its photos or
+// scans, from a phone or a computer, in one go or several. No sign-in and no D1 write: a file is admitted by one
+// conditional R2 PUT, and the day's cap is counted from the bucket. Pages are matched to their page codes at intake, by
+// script, from the pictures; the visitor names only the package they printed, which is recorded as said.
+// Everything comes from one pinned setting, CONTRIB_CONFIG; anything missing or malformed keeps the event closed.
+type Texts = {he:string; en:string};
+export type ContributeEvent = {event:string; prefix:string; dailyCap:number; perCodeDaily:number;
+  consent:{version:string; text:Texts}; adult:Texts};
+
+const text = (v: unknown): v is string => typeof v === "string" && v.trim().length>0 && v.length<=1000;
+const texts = (v: unknown): v is Texts => !!v && typeof v === "object" && text((v as Texts).he) && text((v as Texts).en);
+
+export function contributeEvent(value: string | undefined): ContributeEvent | null {
+  if (!value || value.length>8192) return null;
+  try {
+    const c = JSON.parse(value) as {event?:unknown; daily_cap?:unknown; per_code_daily?:unknown;
+      consent?:{version?:unknown; text?:unknown}; adult?:unknown} | null;
+    if (!c || typeof c.event !== "string" || !/^contrib-[a-z0-9-]{1,60}$/.test(c.event) ||
+        !Number.isInteger(c.daily_cap) || (c.daily_cap as number)<1 || (c.daily_cap as number)>20000 ||
+        !Number.isInteger(c.per_code_daily) || (c.per_code_daily as number)<1 || (c.per_code_daily as number)>1000 ||
+        !text(c.consent?.version) || !/^[A-Za-z0-9._-]{1,80}$/.test(c.consent.version) ||
+        !texts(c.consent?.text) || !texts(c.adult)) return null;
+    return {event:c.event, prefix:`contrib/${c.event}/`, dailyCap:c.daily_cap as number,
+      perCodeDaily:c.per_code_daily as number, consent:{version:c.consent.version, text:c.consent.text}, adult:c.adult};
+  } catch { return null; }
+}
+
+const PHOTO_BYTES = 20*1024*1024;
+const PDF_BYTES = 50*1024*1024;
+/** A visitor's contribution code: made on their device, kept there, shown on the receipt. Groups their files; no person. */
+export const CODE = /^[2-9A-HJKMNP-TV-Z]{10}$/;  // Crockford: no I, L, O, U
+/** Ops' package ids (P print, W handwriting; size; number). */
+export const PACKAGE = /^[PW]-(02|05|10|15|20|30)-(0[1-9]|10)$/;
+const DIGEST = /^[0-9a-f]{64}$/;
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const encoder = new TextEncoder();
+const fail = (status: number, code: string): never => { throw new HttpError(status,code); };
+export const LIMITS = {
+  minute: {bucket:"contrib-m", max:30, windowS:60},
+  hour: {bucket:"contrib-h", max:120, windowS:3600},
+};
+const headers = {
+  "cache-control":"private, no-store",
+  "cdn-cache-control":"no-store",
+  "x-content-type-options":"nosniff",
+  "referrer-policy":"no-referrer",
+  "cross-origin-resource-policy":"same-origin",
+  "x-robots-tag":"noindex, nofollow",
+};
+
+export const hasContributeOperatorBearer = (request: Request) =>
+  /^Bearer +heocr_contrib_v1_/i.test(request.headers.get("authorization") ?? "");
+export const isContributePath = (path: string) => path === "/contribute" || path.startsWith("/contribute/") ||
+  path === "/api/contribute" || path.startsWith("/api/contribute/");
+
+async function matches(secret: string, verifier: string | undefined) {
+  return verifier !== undefined && DIGEST.test(verifier) &&
+    crypto.subtle.timingSafeEqual(encoder.encode(await hash(secret)),encoder.encode(verifier));
+}
+
+function filename(request: Request) {
+  let name: string;
+  try { name=decodeURIComponent(request.headers.get("x-contrib-filename") ?? ""); }
+  catch { return fail(400,"invalid_filename"); }
+  if (!name || name==="." || name===".." || encoder.encode(name).length>240 ||
+      /[\u0000-\u001f\u007f/\\]/.test(name)) return fail(400,"invalid_filename");
+  return name;
+}
+
+const PDF_ACTIVE = ["/JavaScript","/JS","/Launch","/EmbeddedFile","/RichMedia","/XFA","/OpenAction","/AA"];
+/** A scan as PDF is stored as sent (never opened or served here; intake strips its metadata). Only a plain PDF is taken:
+ * one that names scripts, actions or embedded files is refused. */
+export function plainPdf(data: Uint8Array) {
+  if (data.length<64 || String.fromCharCode(...data.subarray(0,5)) !== "%PDF-") return false;
+  const body = new TextDecoder("latin1").decode(data);
+  if (!/%%EOF\s*$/.test(body.slice(-1024))) return false;
+  return !PDF_ACTIVE.some(name => new RegExp(name.replace("/","\\/")+"(?![A-Za-z])").test(body));
+}
+
+/** Make and model as the device names itself, without a bracketed suffix (a serial or build may stand there). */
+export const plainName = (name: string | null | undefined) => (name ?? "").replace(/\s*[([{].*$/s,"").trim().slice(0,80);
+
+/** Whole days in UTC: the cap and the bucket layout reset at 00:00 UTC, as Cloudflare's own daily limits do. */
+const dayOf = (now: number) => new Date(now).toISOString().slice(0,10);
+
+async function count(bucket: R2Bucket, prefix: string, stop: number) {
+  let n = 0, cursor: string | undefined;
+  do {
+    const page: R2Objects = await bucket.list({prefix,cursor,limit:1000});
+    n += page.objects.length;
+    cursor = page.truncated && n<stop ? page.cursor : undefined;
+  } while (cursor);
+  return n;
+}
+
+async function previewing(ctx: Ctx, key: string | null) {
+  return key !== null && /^[A-Za-z0-9_-]{16,64}$/.test(key) && await matches(key,ctx.env.CONTRIB_PREVIEW_SHA256);
+}
+const open = (ctx: Ctx) => ctx.env.CONTRIB_ENABLED === "1";
+
+async function upload(ctx: Ctx, bucket: R2Bucket, event: ContributeEvent) {
+  const { request, env, now } = ctx;
+  assertSameOrigin(request);
+  if (!open(ctx) && !await previewing(ctx,request.headers.get("x-contrib-preview"))) return fail(404,"not_found");
+  const who = await clientKey(env,request);
+  enforce(LIMITS.minute,who,now);
+  enforce(LIMITS.hour,who,now);
+  if (env.CONTRIB_LIMITER && !(await env.CONTRIB_LIMITER.limit({key:who})).success) return fail(429,"rate_limited");
+  const { consent } = event;
+  const language = request.headers.get("x-contrib-consent-language");
+  if (request.headers.get("x-contrib-consent") !== "confirmed" ||
+      request.headers.get("x-contrib-consent-version") !== consent.version ||
+      (language !== "he" && language !== "en")) return fail(409,"consent_required");
+  if (request.headers.get("x-contrib-adult") !== "confirmed") return fail(409,"adult_required");
+  const code = request.headers.get("x-contrib-code") ?? "";
+  if (!CODE.test(code)) return fail(400,"invalid_code");
+  const named = request.headers.get("x-contrib-package");
+  if (named !== null && !PACKAGE.test(named)) return fail(400,"invalid_package");
+  const originalFilename = filename(request);
+  if (request.headers.get("content-type") !== "application/octet-stream") return fail(415,"file_required");
+  const data = await readBytes(request,PDF_BYTES,"file_required");
+  const originalSha256 = await hash(data);
+  let stored: {bytes:Uint8Array<ArrayBuffer>; mime:string; ext:string; make:string; model:string; removed:string[]};
+  if (data.length>=5 && String.fromCharCode(...data.subarray(0,5)) === "%PDF-") {
+    if (!plainPdf(data)) return fail(415,"unsupported_or_unsafe_file");
+    stored = {bytes:data, mime:"application/pdf", ext:"pdf", make:"", model:"", removed:[]};
+  } else {
+    if (data.length>PHOTO_BYTES) return fail(413,"body_too_large");
+    try {
+      const safe = sanitizePhoto(data);
+      stored = {bytes:safe.bytes as Uint8Array<ArrayBuffer>, mime:safe.mime, ext:safe.mime.slice(6).replace("jpeg","jpg"),
+        make:plainName(safe.meta.make), model:plainName(safe.meta.model), removed:[...safe.meta.removed].sort()};
+    } catch (error) {
+      if (error instanceof UnsupportedPhoto) return fail(415,"unsupported_or_unsafe_file");
+      throw error;
+    }
+  }
+  const sanitizedSha256 = await hash(stored.bytes);
+  const day = dayOf(now), dayPrefix = `${event.prefix}${day}/`, mine = `${dayPrefix}${code}/`;
+  const key = `${mine}${sanitizedSha256}.${stored.ext}`;
+  if (await bucket.head(key)) return json({uploaded:1,receipt:sanitizedSha256.slice(0,8),duplicate:true},200,headers);
+  if (await count(bucket,mine,event.perCodeDaily)>=event.perCodeDaily) return fail(429,"code_daily_limit");
+  if (await count(bucket,dayPrefix,event.dailyCap)>=event.dailyCap) return fail(429,"daily_limit");
+  const metadata = {
+    code, package:named ?? "", originalFilename, originalSha256, sanitizedSha256, mime:stored.mime,
+    make:stored.make, model:stored.model, removedTags:JSON.stringify(stored.removed),
+    consentVersion:consent.version, consentLanguage:language, consentSha256:await hash(consent.text[language]),
+    adult:"confirmed", adultSha256:await hash(event.adult[language]), receivedAt:new Date(now).toISOString(),
+  };
+  if (encoder.encode(JSON.stringify(metadata)).length>1900) return fail(415,"unsupported_or_unsafe_file");
+  // The conditional PUT is the only admission write: a file sent twice at once is stored once.
+  const put = await bucket.put(key,stored.bytes,{onlyIf:{etagDoesNotMatch:"*"},customMetadata:metadata,
+    httpMetadata:{contentType:stored.mime,cacheControl:"private, no-store"}});
+  return json({uploaded:1,receipt:sanitizedSha256.slice(0,8),duplicate:!put},put ? 201 : 200,headers);
+}
+
+async function operator(ctx: Ctx, bucket: R2Bucket, event: ContributeEvent) {
+  const {request,env,url} = ctx;
+  const token = /^Bearer (heocr_contrib_v1_[A-Za-z0-9_-]{43})$/i.exec(request.headers.get("authorization") ?? "")?.[1];
+  if (request.method!=="GET" || !token || !await matches(token,env.CONTRIB_OPERATOR_SHA256)) return fail(404,"not_found");
+  if (url.pathname==="/api/contribute/operator/export") {
+    const day = url.searchParams.get("day") ?? "";
+    if (!DAY.test(day) || [...url.searchParams.keys()].some(k => k!=="day")) return fail(400,"invalid_day");
+    const files = [];
+    let cursor: string | undefined;
+    do {
+      const page: R2Objects = await bucket.list({prefix:`${event.prefix}${day}/`,cursor,limit:1000,include:["customMetadata"]});
+      for (const item of page.objects) {
+        const m = item.customMetadata ?? {};
+        files.push({
+          key:item.key, code:m.code, package:m.package || null, original_filename:m.originalFilename,
+          original_sha256:m.originalSha256, sanitized_sha256:m.sanitizedSha256, bytes:item.size, mime:m.mime,
+          make:m.make || null, model:m.model || null, removed_tags:JSON.parse(m.removedTags ?? "[]") as string[],
+          received_at:m.receivedAt, consent_version:m.consentVersion, consent_language:m.consentLanguage,
+          consent_sha256:m.consentSha256, adult:m.adult, adult_sha256:m.adultSha256,
+          metadata_stripped:m.mime !== "application/pdf",
+          download:`/api/contribute/operator/file?key=${encodeURIComponent(item.key)}`,
+        });
+      }
+      cursor = page.truncated ? page.cursor : undefined;
+    } while (cursor);
+    const { consent, adult } = event;
+    return json({schema:"heocr.contribute_intake.v1",event:event.event,day,count:files.length,
+      consent_policy:{version:consent.version,sha256:{he:await hash(consent.text.he),en:await hash(consent.text.en)}},
+      adult_policy:{sha256:{he:await hash(adult.he),en:await hash(adult.en)}},files},200,headers);
+  }
+  if (url.pathname==="/api/contribute/operator/file") {
+    const key = url.searchParams.get("key") ?? "";
+    if (!key.startsWith(event.prefix) || !/^contrib\/[a-z0-9-]+\/\d{4}-\d{2}-\d{2}\/[2-9A-HJKMNP-TV-Z]{10}\/[0-9a-f]{64}\.(jpg|png|heic|pdf)$/.test(key))
+      return fail(404,"not_found");
+    const object = await bucket.get(key);
+    if (!object || !object.customMetadata?.sanitizedSha256) return fail(404,"not_found");
+    return new Response(object.body,{headers:{...headers,
+      "content-type":"application/octet-stream",
+      "content-disposition":`attachment; filename="${key.split("/").pop()}"`,
+      "x-content-sha256":object.customMetadata.sanitizedSha256,
+    }});
+  }
+  return fail(404,"not_found");
+}
+
+const CSP = "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; img-src 'self'; " +
+  "base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
+
+export async function contributeIntake(ctx: Ctx): Promise<Response> {
+  const { env,url,request } = ctx;
+  const bucket = env.TRAIN_CAPTURE_MEDIA;
+  const event = contributeEvent(env.CONTRIB_CONFIG);
+  if (!bucket || !event || !canonicalContributorOrigin(env,url)) return fail(404,"not_found");
+  // Read-only operator access does not depend on the event being open.
+  if (url.pathname.startsWith("/api/contribute/operator/")) return operator(ctx,bucket,event);
+  if (request.method==="POST" && url.pathname==="/api/contribute/upload") {
+    if (url.search) return fail(404,"not_found");
+    return upload(ctx,bucket,event);
+  }
+  if (request.method==="GET" && url.pathname==="/contribute/upload.js" && !url.search) {
+    return new Response(contributeScript,{headers:{...headers,"content-type":"application/javascript; charset=utf-8"}});
+  }
+  if (request.method==="GET" && (url.pathname==="/contribute" || url.pathname==="/contribute/")) {
+    const params = url.searchParams;
+    if ([...params.keys()].some(k => !["package","lang","key"].includes(k))) return fail(404,"not_found");
+    const key = params.get("key");
+    if (!open(ctx) && !await previewing(ctx,key)) return fail(404,"not_found");
+    const named = params.get("package");
+    const lang = params.get("lang") === "en" ? "en" : "he";
+    return new Response(contributePage(event,{lang, package:named && PACKAGE.test(named) ? named : null,
+      preview:open(ctx) ? null : key}),{headers:{...headers,
+      "content-type":"text/html; charset=utf-8", "content-security-policy":CSP}});
+  }
+  return fail(404,"not_found");
+}

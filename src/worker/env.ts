@@ -20,6 +20,14 @@ export interface Env {
   PH2_OPERATOR_SHA256?: string;
   /** JSON: event, opens_at, closes_at, cap and the approved consent {version, text:{he,en}}. */
   PH2_CONFIG?: string;
+  /** The public contribution event (/contribute): JSON event, daily_cap, per_code_daily, consent {version, text}, adult {he, en}. */
+  CONTRIB_CONFIG?: string;
+  /** "1" opens /contribute to everyone. Without it only a visitor with the preview key gets in. */
+  CONTRIB_ENABLED?: string;
+  CONTRIB_PREVIEW_SHA256?: string;
+  CONTRIB_OPERATOR_SHA256?: string;
+  /** Optional: Cloudflare's rate limiting binding, per client address, on top of the isolate's own counts. */
+  CONTRIB_LIMITER?: { limit(options: { key: string }): Promise<{ success: boolean }> };
   CONTRIBUTOR_APP_ENABLED?: string;
   CONTRIBUTOR_CONFIG_SHA256?: string;
   CONTRIBUTOR_HANDWRITING_CONFIG_SHA256?: string;

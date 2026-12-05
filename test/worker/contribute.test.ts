@@ -1,0 +1,136 @@
+import { env } from "cloudflare:workers";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { photoFixture } from "../fixtures/ph1/photos";
+import { hash } from "../../src/worker/contributor/config";
+import type { Env } from "../../src/worker/env";
+import { handle } from "../../src/worker/index";
+import { contributeEvent, plainName, plainPdf } from "../../src/worker/contribute";
+
+const origin = "https://review.heocr.org";
+const preview = "invented-preview-key-0123456789";
+const token = "heocr_contrib_v1_" + "c".repeat(43);
+const settings = { event: "contrib-fixture", daily_cap: 4, per_code_daily: 3,
+  consent: { version: "contrib-fixture-1", text: { he: "נוסח הסכמה מומצא לבדיקה", en: "Invented fixture consent" } },
+  adult: { he: "שורת גיל מומצאת", en: "Invented age line" } };
+const code = "ABCDE23456", other = "XYZ2345678";
+const bucket = env.TRAIN_CAPTURE_MEDIA!;
+const exec = { waitUntil() {}, passThroughOnException() {}, props: {} } as unknown as ExecutionContext;
+const pdf = (body = "1 0 obj << /Type /Catalog >> endobj") =>
+  new TextEncoder().encode(`%PDF-1.7\n${body}\n${"%".repeat(64)}\ntrailer << /Root 1 0 R >>\n%%EOF\n`);
+let config: Env;
+
+beforeEach(async () => {
+  const listed = await bucket.list({ prefix: "contrib/" });
+  if (listed.objects.length) await bucket.delete(listed.objects.map(o => o.key));
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-06T08:30:00+02:00"));
+  config = { ...env, ENVIRONMENT: "production", CONTRIB_ENABLED: "1", CONTRIB_PREVIEW_SHA256: await hash(preview),
+    CONTRIB_OPERATOR_SHA256: await hash(token), CONTRIB_CONFIG: JSON.stringify(settings) };
+});
+afterEach(() => vi.useRealTimers());
+
+const get = (path: string, bearer?: string, overrides: Partial<Env> = {}) =>
+  handle(new Request(origin + path, { headers: bearer ? { authorization: "Bearer " + bearer } : {} }), { ...config, ...overrides }, exec);
+const send = (bytes: Uint8Array = photoFixture("jpg"), headers: Record<string, string> = {}, overrides: Partial<Env> = {}) =>
+  handle(new Request(origin + "/api/contribute/upload", { method: "POST", body: bytes, headers: { origin,
+    "content-type": "application/octet-stream", "x-contrib-code": code, "x-contrib-package": "P-10-03",
+    "x-contrib-consent": "confirmed", "x-contrib-consent-version": settings.consent.version, "x-contrib-consent-language": "he",
+    "x-contrib-adult": "confirmed", "x-contrib-filename": "IMG_0001.jpg", ...headers } }), { ...config, ...overrides }, exec);
+
+it("stays closed unless its settings are valid, and opens to a preview key before it opens to everyone", async () => {
+  expect((await get("/contribute")).status).toBe(200);
+  for (const broken of [undefined, "{}", JSON.stringify({ ...settings, event: "ph2-x" }), JSON.stringify({ ...settings, daily_cap: 0 }),
+    JSON.stringify({ ...settings, adult: { he: "", en: "x" } }), JSON.stringify({ ...settings, consent: { version: "v v", text: settings.consent.text } })]) {
+    expect(contributeEvent(broken)).toBeNull();
+    expect((await get("/contribute", undefined, { CONTRIB_CONFIG: broken })).status).toBe(404);
+  }
+  const closed = { CONTRIB_ENABLED: undefined };
+  expect((await get("/contribute", undefined, closed)).status).toBe(404);
+  expect((await get("/contribute?key=wrong-key-but-long-enough", undefined, closed)).status).toBe(404);
+  const page = await (await get(`/contribute?key=${preview}&package=P-02-01`, undefined, closed)).text();
+  expect(page).toContain(`data-preview="${preview}"`);
+  expect(page).toContain("P-02-01");
+  expect((await send(undefined, {}, closed)).status).toBe(404);
+  expect((await send(undefined, { "x-contrib-preview": preview }, closed)).status).toBe(201);
+  expect((await get("/contribute", undefined, { TRAIN_CAPTURE_MEDIA: undefined })).status).toBe(404);
+});
+
+it("reads only package and lang from the address, and shows Hebrew first with English beside it", async () => {
+  const he = await (await get("/contribute?package=P-10-03")).text();
+  expect(he).toContain('<html lang="he" dir="rtl">');
+  expect(he).toContain(settings.consent.text.he);
+  expect(he).toContain(settings.consent.text.en);
+  expect(he).toContain(settings.adult.he);
+  expect(he).toContain('data-package="P-10-03"');
+  expect(he).not.toContain("data-preview");
+  expect(await (await get("/contribute?lang=en")).text()).toContain('<html lang="en" dir="ltr">');
+  expect(await (await get("/contribute?package=X-99")).text()).not.toContain("data-package");
+  expect((await get("/contribute?utm_source=x")).status).toBe(404);
+  const script = await get("/contribute/upload.js");
+  expect(script.headers.get("content-type")).toContain("javascript");
+  expect(await script.text()).toContain('"/api/contribute/upload"');
+});
+
+it("stores a photo without its location in the training bucket, under the day and the visitor's code", async () => {
+  const response = await send();
+  expect(response.status).toBe(201);
+  const listed = await bucket.list({ prefix: "contrib/contrib-fixture/2026-12-06/" + code + "/", include: ["customMetadata"] });
+  expect(listed.objects).toHaveLength(1);
+  const m = listed.objects[0]!.customMetadata!;
+  expect([m.package, m.originalFilename, m.mime, m.consentLanguage, m.adult]).toEqual(["P-10-03", "IMG_0001.jpg", "image/jpeg", "he", "confirmed"]);
+  expect(m.consentSha256).toBe(await hash(settings.consent.text.he));
+  expect(m.adultSha256).toBe(await hash(settings.adult.he));
+  expect(JSON.parse(m.removedTags!).length).toBeGreaterThan(0);
+  expect(m.originalSha256).not.toBe(m.sanitizedSha256);
+  for (const ext of ["png", "heic"] as const) expect((await send(photoFixture(ext), { "x-contrib-filename": "x." + ext })).status).toBe(201);
+});
+
+it("refuses a file without consent, the age line, a valid code or a known type", async () => {
+  expect((await send(undefined, { "x-contrib-consent-version": "old" })).status).toBe(409);
+  expect((await send(undefined, { "x-contrib-adult": "no" })).status).toBe(409);
+  expect((await send(undefined, { "x-contrib-code": "ABCDEILOU1" })).status).toBe(400);
+  expect((await send(undefined, { "x-contrib-package": "P-11-01" })).status).toBe(400);
+  expect((await send(new TextEncoder().encode("MZ executable, not a picture"))).status).toBe(415);
+  expect((await send(pdf("1 0 obj << /OpenAction 2 0 R /JavaScript (app.alert(1)) >> endobj"))).status).toBe(415);
+  const cross = await handle(new Request(origin + "/api/contribute/upload", { method: "POST", body: photoFixture("jpg"),
+    headers: { origin: "https://evil.example", "content-type": "application/octet-stream" } }), config, exec);
+  expect(cross.status).toBe(403);
+  expect((await bucket.list({ prefix: "contrib/" })).objects).toHaveLength(0);
+});
+
+it("takes a plain PDF as sent, once per visitor, and keeps the visitor's and the day's limits", async () => {
+  expect(plainPdf(pdf())).toBe(true);
+  expect((await send(pdf(), { "x-contrib-filename": "scan.pdf" })).status).toBe(201);
+  const again = await send(pdf(), { "x-contrib-filename": "scan-again.pdf" });
+  expect([again.status, (await again.json<{ duplicate: boolean }>()).duplicate]).toEqual([200, true]);
+  expect((await send(photoFixture("jpg"))).status).toBe(201);
+  expect((await send(photoFixture("png"))).status).toBe(201);
+  expect((await send(photoFixture("heic"))).status).toBe(429);           // three files a code a day
+  expect((await send(photoFixture("heic"), { "x-contrib-code": other })).status).toBe(201);
+  expect((await send(photoFixture("jpg"), { "x-contrib-code": "QRSTV23456" })).status).toBe(429); // four files a day in all
+  vi.setSystemTime(new Date("2026-12-07T08:30:00+02:00"));
+  expect((await send(photoFixture("jpg"), { "x-contrib-code": "QRSTV23456" })).status).toBe(201);
+});
+
+it("exports a day's files to its own operator bearer only", async () => {
+  expect((await send()).status).toBe(201);
+  expect((await send(pdf(), { "x-contrib-filename": "scan.pdf", "x-contrib-package": "W-05-10" })).status).toBe(201);
+  expect((await get("/api/contribute/operator/export?day=2026-12-06")).status).toBe(404);
+  expect((await get("/api/contribute/operator/export?day=2026-12-06", "heocr_ph2_v1_" + "b".repeat(43))).status).toBe(404);
+  const out = await (await get("/api/contribute/operator/export?day=2026-12-06", token)).json<{ schema: string; count: number;
+    files: { download: string; mime: string; metadata_stripped: boolean; package: string; code: string }[] }>();
+  expect([out.schema, out.count]).toEqual(["heocr.contribute_intake.v1", 2]);
+  const scan = out.files.find(f => f.mime === "application/pdf")!;
+  expect([scan.metadata_stripped, scan.package, scan.code]).toEqual([false, "W-05-10", code]);
+  const file = await get(scan.download, token);
+  expect(file.status).toBe(200);
+  expect(new Uint8Array(await file.arrayBuffer())).toEqual(pdf());
+  expect((await get("/api/contribute/operator/file?key=contrib/contrib-fixture/../x", token)).status).toBe(404);
+  for (const path of ["/api/ph2/operator/export", "/api/me", "/contribute"]) expect((await get(path, token)).status).toBe(404);
+});
+
+it("keeps a device's make and model without a bracketed suffix", () => {
+  expect(plainName("Pixel 8 Pro (SN 123456)")).toBe("Pixel 8 Pro");
+  expect(plainName("iPhone 15 [build 22A]")).toBe("iPhone 15");
+  expect(plainName(null)).toBe("");
+});

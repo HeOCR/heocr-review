@@ -1,5 +1,6 @@
 import { hasPh1OperatorBearer, isPh1Path, ph1Intake } from "./ph1";
 import { hasPh2OperatorBearer, isPh2Path, ph2Intake } from "./ph2";
+import { contributeIntake, hasContributeOperatorBearer, isContributePath } from "./contribute";
 import { contributor, guardContributorLegacy, isContributorAPI } from "./contributor";
 import { hasRosterBearer, ROSTER_OPERATOR_PATH, rosterOperator } from "./contributor/roster-operator";
 import { sweepRead, sweepWrite, sweepImage } from "./page-sweep";
@@ -68,12 +69,13 @@ export async function handle(request: Request, env: Env, exec: ExecutionContext)
   const url = new URL(request.url);
   if ((url.pathname !== ROSTER_OPERATOR_PATH && hasRosterBearer(request)) ||
       (!url.pathname.startsWith("/api/ph1/operator/") && hasPh1OperatorBearer(request)) ||
-      (!url.pathname.startsWith("/api/ph2/operator/") && hasPh2OperatorBearer(request))) {
+      (!url.pathname.startsWith("/api/ph2/operator/") && hasPh2OperatorBearer(request)) ||
+      (!url.pathname.startsWith("/api/contribute/operator/") && hasContributeOperatorBearer(request))) {
     return json({ error: "not_found" }, 404);
   }
   const capture = isCapturePath(url.pathname), privateHandwriting = isHandwritingPath(url.pathname);
-  const ph1 = isPh1Path(url.pathname), ph2 = isPh2Path(url.pathname);
-  if (!capture && !privateHandwriting && !ph1 && !ph2 && !url.pathname.startsWith("/api/")) {
+  const ph1 = isPh1Path(url.pathname), ph2 = isPh2Path(url.pathname), contribute = isContributePath(url.pathname);
+  if (!capture && !privateHandwriting && !ph1 && !ph2 && !contribute && !url.pathname.startsWith("/api/")) {
     if (blockedAssetPath(url.pathname)) return json({ error: "not_found" }, 404, {
       "cdn-cache-control": "no-store",
       "cloudflare-cdn-cache-control": "no-store",
@@ -84,6 +86,7 @@ export async function handle(request: Request, env: Env, exec: ExecutionContext)
   try {
     if (ph1) return await ph1Intake(ctx);
     if (ph2) return await ph2Intake(ctx);
+    if (contribute) return await contributeIntake(ctx);
     if (url.pathname === ROSTER_OPERATOR_PATH) return await rosterOperator(ctx);
     if (isContributorAPI(url.pathname)) return await contributor(ctx);
     if (capture || privateHandwriting) {
