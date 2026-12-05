@@ -7,9 +7,9 @@ import { CONTRIBUTION_LICENCES } from "../../src/tasks/export";
 const page = (name: string) => readFileSync(`public/${name}`, "utf8");
 
 describe("public pages (Google branding URLs)", () => {
-  it("versions are the approved ones: terms 2026-11-18-v1, privacy 2026-11-24-v3", () => {
+  it("versions are the approved ones: terms 2026-11-18-v1, privacy 2026-12-05-v4", () => {
     expect(TERMS_VERSION).toBe("2026-11-18-v1");
-    expect(PRIVACY_VERSION).toBe("2026-11-24-v3");
+    expect(PRIVACY_VERSION).toBe("2026-12-05-v4");
   });
 
   it("home says what it is, who runs it, the contact and the repo, without sign-in or scripts", () => {
@@ -99,6 +99,15 @@ describe("public pages (Google branding URLs)", () => {
     ["he", "8c60d1262062601ffb253139e6e2434e10f11e3797dd19208e7c75950176bf4c"],
   ])("publishes the exact approved handwriting privacy bytes in %s", (lang, expected) => {
     const copy = page("privacy.html").split(`id="handwriting-privacy-${lang}">`)[1]?.split("</li>")[0];
+    expect(copy).toBeDefined();
+    expect(createHash("sha256").update(copy!).digest("hex")).toBe(expected);
+  });
+
+  it.each([
+    ["en", "7c8e940e6deaca8126175d7f60b2771314eb418ab3e4ea8717a0c1d67940f58a"],
+    ["he", "bae85a702919968d6186af386591febdd64d59eda36bad7d784bdfa95314624b"],
+  ])("publishes the exact approved public contribution privacy bytes in %s", (lang, expected) => {
+    const copy = page("privacy.html").split(`id="contribute-privacy-${lang}">`)[1]?.split("</li>")[0];
     expect(copy).toBeDefined();
     expect(createHash("sha256").update(copy!).digest("hex")).toBe(expected);
   });
