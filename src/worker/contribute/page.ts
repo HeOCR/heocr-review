@@ -15,10 +15,13 @@ export const STRINGS = {
     files:"בחירת צילומים או קבצים",
     filesHint:"JPEG, HEIC, PNG (עד 20 מגה־בייט) או PDF (עד 50 מגה־בייט). אפשר לבחור כמה קבצים יחד.",
     chosen:"נבחרו {n} קבצים",
+    chosen1:"נבחר קובץ אחד",
     send:"העלאה",
     sending:"מעלה {i} מתוך {n}…",
     done:"הועלו {n} קבצים",
+    done1:"הועלה קובץ אחד",
     failedSome:"לא הועלו {n}",
+    failedSome1:"קובץ אחד לא הועלה",
     codeTitle:"קוד התרומה שלכם",
     codeHint:"הקוד נשמר במכשיר הזה. כדי להמשיך ממכשיר אחר, רשמו אותו שם.",
     codeOther:"יש לי קוד מפעם קודמת",
@@ -26,6 +29,7 @@ export const STRINGS = {
     codeBad:"הקוד צריך להיות 10 תווים, כמו בקבלה",
     thanks:"תודה! הדפים יעזרו לאמן את HeOCR.",
     more:"אפשר להוסיף עוד קבצים בכל זמן.",
+    /** The switch, as shown on a page in this language: it offers the other. */
     language:"English",
     errors:{
       consent_required:"יש לאשר את נוסח ההסכמה",
@@ -53,10 +57,13 @@ export const STRINGS = {
     files:"Choose photos or files",
     filesHint:"JPEG, HEIC, PNG (up to 20 MB) or PDF (up to 50 MB). You can pick several at once.",
     chosen:"{n} files chosen",
+    chosen1:"1 file chosen",
     send:"Upload",
     sending:"Uploading {i} of {n}…",
     done:"{n} files uploaded",
+    done1:"1 file uploaded",
     failedSome:"{n} not uploaded",
+    failedSome1:"1 not uploaded",
     codeTitle:"Your contribution code",
     codeHint:"It is saved on this device. To continue from another device, enter it there.",
     codeOther:"I have a code from before",
@@ -125,7 +132,7 @@ export function contributePage(event: ContributeEvent, o: {lang:"he"|"en"; packa
 </style>
 <script src="/contribute/upload.js" defer></script></head>
 <body><main id="app" data-version="${escapeHtml(event.consent.version)}" data-lang="${o.lang}"${o.package ? ` data-package="${escapeHtml(o.package)}"` : ""}${o.preview ? ` data-preview="${escapeHtml(o.preview)}"` : ""}>
-<header><span class="brand" dir="ltr">HeOCR</span><button type="button" id="switch" class="link">${escapeHtml(STRINGS[o.lang==="he" ? "en" : "he"].language)}</button></header>
+<header><span class="brand" dir="ltr">HeOCR</span><button type="button" id="switch" class="link">${escapeHtml(STRINGS[o.lang].language)}</button></header>
 ${both(s => `<h1>${escapeHtml(s.title)}</h1><p>${escapeHtml(s.intro)}</p>`)}
 ${o.package ? both(s => `<p>${escapeHtml(s.package)}: <span class="pkg" dir="ltr">${escapeHtml(o.package!)}</span></p>`) : ""}
 <section>${both(s => `<h2>${escapeHtml(s.tipsTitle)}</h2><ul>${s.tips.map(t => `<li>${escapeHtml(t)}</li>`).join("")}</ul>`)}</section>
@@ -164,12 +171,12 @@ const $ = id => document.getElementById(id);
 const ALPHABET = "23456789ABCDEFGHJKMNPQRSTVWXYZ";
 const VALID = /^[2-9A-HJKMNP-TV-Z]{10}$/;
 let lang = app.dataset.lang === "en" ? "en" : "he";
-const t = (key, vars) => String(S[lang][key]).replace(/\\{(\\w+)\\}/g, (_, k) => vars[k]);
+const t = (key, vars) => String(vars.n === 1 && S[lang][key + "1"] ? S[lang][key + "1"] : S[lang][key]).replace(/\\{(\\w+)\\}/g, (_, k) => vars[k]);
 function show() {
   document.documentElement.lang = lang;
   document.documentElement.dir = lang === "he" ? "rtl" : "ltr";
   for (const el of document.querySelectorAll("[data-lang]")) if (el !== app) el.hidden = el.dataset.lang !== lang;
-  $("switch").textContent = S[lang === "he" ? "en" : "he"].language;
+  $("switch").textContent = S[lang].language;
   document.title = S[lang].title + " · HeOCR";
   pickedText();
 }

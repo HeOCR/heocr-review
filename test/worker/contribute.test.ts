@@ -100,6 +100,8 @@ it("refuses a file without consent, the age line, a valid code or a known type",
 
 it("takes a plain PDF as sent, once per visitor, and keeps the visitor's and the day's limits", async () => {
   expect(plainPdf(pdf())).toBe(true);
+  expect(plainPdf(pdf("1 0 obj << /Type /Catalog /OpenAction [3 0 R /Fit] >> endobj"))).toBe(true);
+  expect(plainPdf(pdf("1 0 obj << /Names << /EmbeddedFiles 2 0 R >> >> endobj"))).toBe(false);
   expect((await send(pdf(), { "x-contrib-filename": "scan.pdf" })).status).toBe(201);
   const again = await send(pdf(), { "x-contrib-filename": "scan-again.pdf" });
   expect([again.status, (await again.json<{ duplicate: boolean }>()).duplicate]).toEqual([200, true]);

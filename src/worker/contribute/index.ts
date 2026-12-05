@@ -75,7 +75,8 @@ function filename(request: Request) {
   return name;
 }
 
-const PDF_ACTIVE = ["/JavaScript","/JS","/Launch","/EmbeddedFile","/RichMedia","/XFA","/OpenAction","/AA"];
+// Scanners often set /OpenAction (open at a page, fitted): that alone is harmless and stays allowed.
+const PDF_ACTIVE = ["/JavaScript","/JS","/Launch","/EmbeddedFile","/EmbeddedFiles","/RichMedia","/XFA"];
 /** A scan as PDF is stored as sent (never opened or served here; intake strips its metadata). Only a plain PDF is taken:
  * one that names scripts, actions or embedded files is refused. */
 export function plainPdf(data: Uint8Array) {
