@@ -50,6 +50,11 @@
       "bucket_name": "heocr-review-handwriting-eval"
     }
   ],
+  // Per client address on /api/contribute/upload (the public contribution event), across isolates. The Worker's own
+  // per-isolate counts stay as a second, best-effort limit.
+  "ratelimits": [
+    { "name": "CONTRIB_LIMITER", "namespace_id": "20261206", "simple": { "limit": 30, "period": 60 } }
+  ],
   "d1_databases": [
     {
       "binding": "DB",
