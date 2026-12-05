@@ -4,7 +4,7 @@
 packages (help page on heocr.org: print-and-photograph `P-SS-NN`, print-and-handwrite `W-SS-NN`) uploads its photos or scans,
 from a phone or a computer, all at once or over several visits. No sign-in, no D1 write, no schema change.
 
-- **What the visitor sends:** JPEG, HEIC or PNG up to 20 MiB, or a PDF up to 50 MiB; one request per file. The help page
+- **What the visitor sends:** JPEG, HEIC or PNG up to 20 MiB, or a PDF up to 30 MiB; one request per file. The help page
   links `/contribute?package=P-10-03` (only `package` and `lang` are read; any other parameter answers 404).
 - **Contribution code:** 10 Crockford base32 characters, made on the visitor's device and kept in its local storage, shown on
   the page as `XXXXX-XXXXX`. It groups one visitor's files; it is no account and names no person. A visitor can type an

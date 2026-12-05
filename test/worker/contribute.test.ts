@@ -102,6 +102,10 @@ it("takes a plain PDF as sent, once per visitor, and keeps the visitor's and the
   expect(plainPdf(pdf())).toBe(true);
   expect(plainPdf(pdf("1 0 obj << /Type /Catalog /OpenAction [3 0 R /Fit] >> endobj"))).toBe(true);
   expect(plainPdf(pdf("1 0 obj << /Names << /EmbeddedFiles 2 0 R >> >> endobj"))).toBe(false);
+  // a name that falls across the edge between two megabytes is still found
+  const across = pdf("x".repeat(1024 * 1024 - 20) + " /JavaScript (x)");
+  expect(plainPdf(across)).toBe(false);
+  expect(plainPdf(pdf("y".repeat(3 * 1024 * 1024)))).toBe(true);
   expect((await send(pdf(), { "x-contrib-filename": "scan.pdf" })).status).toBe(201);
   const again = await send(pdf(), { "x-contrib-filename": "scan-again.pdf" });
   expect([again.status, (await again.json<{ duplicate: boolean }>()).duplicate]).toEqual([200, true]);
@@ -112,6 +116,18 @@ it("takes a plain PDF as sent, once per visitor, and keeps the visitor's and the
   expect((await send(photoFixture("jpg"), { "x-contrib-code": "QRSTV23456" })).status).toBe(429); // four files a day in all
   vi.setSystemTime(new Date("2026-12-07T08:30:00+02:00"));
   expect((await send(photoFixture("jpg"), { "x-contrib-code": "QRSTV23456" })).status).toBe(201);
+});
+
+it("refuses a PDF over 30 MiB before reading it, and takes a large plain one", async () => {
+  const big = new Uint8Array(45 * 1024 * 1024);
+  big.set(new TextEncoder().encode("%PDF-1.7\n"));
+  big.set(new TextEncoder().encode("\n%%EOF\n"), big.length - 7);
+  const refused = await send(big, { "content-length": String(big.length), "x-contrib-filename": "big.pdf" });
+  expect(refused.status).toBe(413);
+  const large = new Uint8Array(29 * 1024 * 1024).fill(0x20);
+  large.set(new TextEncoder().encode("%PDF-1.7\n"));
+  large.set(new TextEncoder().encode("\n%%EOF\n"), large.length - 7);
+  expect((await send(large, { "x-contrib-filename": "large.pdf" })).status).toBe(201);
 });
 
 it("exports a day's files to its own operator bearer only", async () => {

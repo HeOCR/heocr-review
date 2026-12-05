@@ -34,7 +34,8 @@ export function contributeEvent(value: string | undefined): ContributeEvent | nu
 }
 
 const PHOTO_BYTES = 20*1024*1024;
-const PDF_BYTES = 50*1024*1024;
+/** Reading the body holds the whole file, so a PDF stays well inside a Worker's memory. */
+const PDF_BYTES = 30*1024*1024;
 /** A visitor's contribution code: made on their device, kept there, shown on the receipt. Groups their files; no person. */
 export const CODE = /^[2-9A-HJKMNP-TV-Z]{10}$/;  // Crockford: no I, L, O, U
 /** Ops' package ids (P print, W handwriting; size; number). */
@@ -77,13 +78,20 @@ function filename(request: Request) {
 
 // Scanners often set /OpenAction (open at a page, fitted): that alone is harmless and stays allowed.
 const PDF_ACTIVE = ["/JavaScript","/JS","/Launch","/EmbeddedFile","/EmbeddedFiles","/RichMedia","/XFA"];
+const ACTIVE = new RegExp("\\/(?:"+PDF_ACTIVE.map(n => n.slice(1)).join("|")+")(?![A-Za-z])");
+const CHUNK = 1024*1024, OVERLAP = 32;
 /** A scan as PDF is stored as sent (never opened or served here; intake strips its metadata). Only a plain PDF is taken:
- * one that names scripts, actions or embedded files is refused. */
+ * one that names scripts, actions or embedded files is refused. Read a megabyte at a time, so a large file never becomes
+ * one long string (a Worker has 128 MB in all). */
 export function plainPdf(data: Uint8Array) {
   if (data.length<64 || String.fromCharCode(...data.subarray(0,5)) !== "%PDF-") return false;
-  const body = new TextDecoder("latin1").decode(data);
-  if (!/%%EOF\s*$/.test(body.slice(-1024))) return false;
-  return !PDF_ACTIVE.some(name => new RegExp(name.replace("/","\\/")+"(?![A-Za-z])").test(body));
+  const latin1 = new TextDecoder("latin1");
+  if (!/%%EOF\s*$/.test(latin1.decode(data.subarray(Math.max(0,data.length-1024))))) return false;
+  for (let start=0; start<data.length; start+=CHUNK) {
+    // A name cut at a chunk's end is whole in the next one, which starts a little earlier.
+    if (ACTIVE.test(latin1.decode(data.subarray(Math.max(0,start-OVERLAP),start+CHUNK)))) return false;
+  }
+  return true;
 }
 
 /** Make and model as the device names itself, without a bracketed suffix (a serial or build may stand there). */
