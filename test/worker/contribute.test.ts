@@ -66,6 +66,10 @@ it("reads only package and lang from the address, and shows Hebrew first with En
   expect(await (await get("/contribute?lang=en")).text()).toContain('<html lang="en" dir="ltr">');
   expect(await (await get("/contribute?package=X-99")).text()).not.toContain("data-package");
   expect((await get("/contribute?utm_source=x")).status).toBe(404);
+  // three plain pickers: a mixed accept list makes Android offer only the camera or the document picker, no gallery
+  expect(he).toContain('<input id="camera" type="file" accept="image/*" capture="environment">');
+  expect(he).toContain('<input id="gallery" type="file" accept="image/*" multiple>');
+  expect(he).toContain('<input id="files" type="file" accept="application/pdf,image/*" multiple>');
   const script = await get("/contribute/upload.js");
   expect(script.headers.get("content-type")).toContain("javascript");
   expect(await script.text()).toContain('"/api/contribute/upload"');

@@ -12,8 +12,11 @@ export const STRINGS = {
     tipsTitle:"לפני שמעלים",
     tips:["צלמו את הדף כולו, ישר מלמעלה, באור טוב ובלי מבזק.","ודאו ששני הקודים בפינות הדף נראים וחדים.","אין צורך לצלם את דף השער.","סורק או מכונת צילום: אפשר להעלות PDF. נתוני מיקום בקובצי PDF מוסרים כשאנחנו מעבדים אותם."],
     consentTitle:"הסכמה",
-    files:"בחירת צילומים או קבצים",
-    filesHint:"JPEG, HEIC, PNG (עד 20 מגה־בייט) או PDF (עד 30 מגה־בייט). אפשר לבחור כמה קבצים יחד.",
+    camera:"צלמו עכשיו",
+    gallery:"בחרו מהגלריה",
+    files:"קבצים (PDF או תמונות)",
+    filesHint:"אפשר לצלם דף אחרי דף, ולבחור כמה תמונות או קבצים יחד. JPEG, HEIC, PNG (עד 20 מגה־בייט) או PDF (עד 30 מגה־בייט).",
+    clear:"ניקוי הבחירה",
     chosen:"נבחרו {n} קבצים",
     chosen1:"נבחר קובץ אחד",
     send:"העלאה",
@@ -54,8 +57,11 @@ export const STRINGS = {
     tipsTitle:"Before you upload",
     tips:["Photograph the whole page, straight from above, in good light, without flash.","Make sure both codes in the page's corners are visible and sharp.","There is no need to photograph the cover.","Scanner or copier: PDF files are welcome. Location data in PDF files is removed when we process them."],
     consentTitle:"Consent",
-    files:"Choose photos or files",
-    filesHint:"JPEG, HEIC, PNG (up to 20 MB) or PDF (up to 30 MB). You can pick several at once.",
+    camera:"Take a photo now",
+    gallery:"Choose from the gallery",
+    files:"Files (PDF or photos)",
+    filesHint:"You can photograph page after page, and pick several photos or files at once. JPEG, HEIC, PNG (up to 20 MB) or PDF (up to 30 MB).",
+    clear:"Clear the choice",
     chosen:"{n} files chosen",
     chosen1:"1 file chosen",
     send:"Upload",
@@ -121,6 +127,7 @@ export function contributePage(event: ContributeEvent, o: {lang:"he"|"en"; packa
   .secondary{background:var(--accent-soft);color:var(--accent);border:2px dashed var(--accent)}
   .big:disabled{opacity:.55;cursor:not-allowed}
   input[type=file]{position:absolute;width:1px;height:1px;opacity:0}
+  .pickers{display:grid;gap:.6rem;margin-bottom:.4rem}
   .link{background:none;border:0;color:var(--accent);font:inherit;text-decoration:underline;cursor:pointer;padding:.3rem 0}
   .code{font:700 1.5rem/1.2 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.08em;direction:ltr;unicode-bidi:isolate}
   input.text{font:inherit;width:100%;min-height:3rem;border:1px solid var(--line);border-radius:.6rem;padding:.4rem .7rem;background:var(--card);color:inherit;direction:ltr;text-transform:uppercase}
@@ -142,10 +149,17 @@ ${o.package ? both(s => `<p>${escapeHtml(s.package)}: <span class="pkg" dir="ltr
   <label class="check"><input type="checkbox" id="adult">${both((_,lang) => escapeHtml(event.adult[lang]),"span")}</label>
 </section>
 <section>
-  <input id="files" type="file" multiple accept="image/jpeg,image/png,image/heic,image/heif,.heic,.heif,.jpg,.jpeg,.png,application/pdf,.pdf">
-  <label for="files" class="big secondary" id="pick">${both(s => escapeHtml(s.files),"span")}</label>
+  <div class="pickers">
+  <input id="camera" type="file" accept="image/*" capture="environment">
+  <label for="camera" class="big secondary">${both(s => escapeHtml(s.camera),"span")}</label>
+  <input id="gallery" type="file" accept="image/*" multiple>
+  <label for="gallery" class="big secondary">${both(s => escapeHtml(s.gallery),"span")}</label>
+  <input id="files" type="file" accept="application/pdf,image/*" multiple>
+  <label for="files" class="big secondary">${both(s => escapeHtml(s.files),"span")}</label>
+  </div>
   ${both(s => `<p class="muted">${escapeHtml(s.filesHint)}</p>`)}
   <p id="chosen" hidden></p>
+  <button type="button" class="link" id="clear" hidden>${both(s => escapeHtml(s.clear),"span")}</button>
   <button type="button" id="send" class="big primary" disabled>${both(s => escapeHtml(s.send),"span")}</button>
   <progress id="progress" value="0" max="1" hidden></progress>
   <p id="status" role="status" aria-live="polite"></p>
@@ -190,11 +204,14 @@ if (!code || !VALID.test(code)) code = newCode();
 function keep() { try { localStorage.setItem("heocr-contribution-code", code); } catch {} }
 const shown = c => c.slice(0, 5) + "-" + c.slice(5);
 $("code").textContent = shown(code);
-const consent = $("consent"), adult = $("adult"), files = $("files"), send = $("send");
-function ready() { send.disabled = busy || !(consent.checked && adult.checked && files.files.length); }
+const consent = $("consent"), adult = $("adult"), send = $("send");
+const pickers = [$("camera"), $("gallery"), $("files")];
+let picked = [];
+const same = (a, b) => a.name === b.name && a.size === b.size && a.lastModified === b.lastModified;
+function ready() { send.disabled = busy || !(consent.checked && adult.checked && picked.length); }
 function pickedText() {
-  const n = files.files.length;
-  $("chosen").hidden = !n;
+  const n = picked.length;
+  $("chosen").hidden = !n; $("clear").hidden = !n;
   $("chosen").textContent = n ? t("chosen", {n}) : "";
 }
 let busy = false;
@@ -205,7 +222,12 @@ $("switch").addEventListener("click", () => {
 });
 consent.addEventListener("change", ready);
 adult.addEventListener("change", ready);
-files.addEventListener("change", () => { pickedText(); ready(); });
+for (const input of pickers) input.addEventListener("change", () => {
+  for (const file of Array.from(input.files)) if (!picked.some(p => same(p, file))) picked.push(file);
+  input.value = "";  // the same button can add more
+  pickedText(); ready();
+});
+$("clear").addEventListener("click", () => { if (!busy) { picked = []; pickedText(); ready(); } });
 $("other").addEventListener("click", () => { $("otherBox").hidden = !$("otherBox").hidden; });
 $("useOther").addEventListener("click", () => {
   const typed = $("otherCode").value.toUpperCase().replace(/[^0-9A-Z]/g, "");
@@ -218,7 +240,7 @@ $("useOther").addEventListener("click", () => {
 send.addEventListener("click", async () => {
   if (send.disabled) return;
   busy = true; ready();
-  const list = Array.from(files.files);
+  const list = picked.slice(), left = [];
   const failed = $("failed"), status = $("status"), progress = $("progress");
   failed.replaceChildren(); failed.hidden = true;
   status.className = "";
@@ -247,7 +269,7 @@ send.addEventListener("click", async () => {
       else error = S[lang].errors[result.error] || S[lang].errors.other;
     } catch { error = S[lang].errors.network; }
     if (error) {
-      failures++;
+      failures++; left.push(file);
       const row = document.createElement("li");
       const name = document.createElement("bdi");
       name.textContent = file.name;
@@ -261,7 +283,7 @@ send.addEventListener("click", async () => {
   failed.hidden = !failures;
   $("after").hidden = !uploaded;
   for (const el of $("after").querySelectorAll("[data-lang]")) el.hidden = el.dataset.lang !== lang;
-  if (!failures) files.value = "";
+  picked = left;  // what failed stays chosen, to try again
   busy = false; pickedText(); ready();
 });
 show();
