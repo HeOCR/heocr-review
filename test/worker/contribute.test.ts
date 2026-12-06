@@ -185,9 +185,22 @@ it("stores every handwriting package in the sealed bucket, never for training, a
   expect((await send(photoFixture("png"), { "x-contrib-package": "P-05-10" })).status).toBe(201);
   expect((await send(photoFixture("heic"), { "x-contrib-package": "" })).status).toBe(400);
   expect((await bucket.list({ prefix: "contrib/" })).objects).toHaveLength(1);
-  // the operator's export reads the training bucket only
+  // the operator's export reads the training bucket by default, and the sealed one by metadata only
   const out = await (await get("/api/contribute/operator/export?day=2026-12-06", token)).json<{ count: number }>();
   expect(out.count).toBe(1);
+  const list = await (await get("/api/contribute/operator/export?day=2026-12-06&bucket=sealed", token)).json<{ bucket: string; count: number;
+    files: Record<string, unknown>[]; handwriting_consent_policy: { version: string; sha256: { he: string } } }>();
+  expect([list.bucket, list.count]).toEqual(["sealed", 1]);
+  const row = list.files[0]!;
+  expect([row.package, row.code, row.consent_version, row.consent_sha256]).toEqual(["W-05-10", code, settings.handwriting.consent.version,
+    await hash(settings.handwriting.consent.text.he)]);
+  expect(row.received_at).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+  for (const hidden of ["original_filename", "make", "model", "removed_tags", "download"]) expect(row).not.toHaveProperty(hidden);
+  expect(list.handwriting_consent_policy.version).toBe(settings.handwriting.consent.version);
+  expect((await get("/api/contribute/operator/export?day=2026-12-06&bucket=sealed")).status).toBe(404);
+  expect((await get("/api/contribute/operator/export?day=2026-12-06&bucket=other", token)).status).toBe(400);
+  expect((await get("/api/contribute/operator/export?day=2026-12-06&bucket=sealed", token, { SEALED_HANDWRITING_MEDIA: undefined })).status).toBe(503);
+  expect((await get("/api/contribute/operator/file?key=" + encodeURIComponent(kept.objects[0]!.key), token)).status).toBe(404);
   // the visitor's and the day's limits count both buckets
   expect((await send(photoFixture("heic"), hw)).status).toBe(201);
   expect((await send(pdf(), { "x-contrib-package": "P-05-10", "x-contrib-filename": "scan.pdf" })).status).toBe(429);
@@ -211,6 +224,8 @@ it("moves one misfiled object from training to the sealed bucket for the operato
   expect(copy!.customMetadata!.sanitizedSha256).toBe(item!.customMetadata!.sanitizedSha256);
   expect([copy!.customMetadata!.movedFrom, copy!.customMetadata!.movedReason]).toEqual(["train", "misfiled_handwriting"]);
   expect(await hash(new Uint8Array(await copy!.arrayBuffer()))).toBe(item!.customMetadata!.sanitizedSha256);
+  const listed = await (await get("/api/contribute/operator/export?day=2026-12-06&bucket=sealed", token)).json<{ files: Record<string, unknown>[] }>();
+  expect([listed.files[0]!.moved_from, listed.files[0]!.moved_reason]).toEqual(["train", "misfiled_handwriting"]);
   const again = await post(key, token);
   expect([again.status, (await again.json<{ already: boolean }>()).already]).toEqual([200, true]);
   expect((await post(key.replace(/[0-9a-f]{64}/, "0".repeat(64)), token)).status).toBe(404);
