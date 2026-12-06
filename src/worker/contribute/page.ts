@@ -98,6 +98,9 @@ export const STRINGS = {
 
 export function contributePage(event: ContributeEvent, o: {lang:"he"|"en"; package:string|null; preview:string|null}) {
   const he = STRINGS.he;
+  // A handwriting package (W-) is shown its own consent and thank-you; contributeIntake closes the page without them.
+  const hw = o.package?.startsWith("W-") && event.handwriting ? event.handwriting : null;
+  const consent = hw ? hw.consent : event.consent;
   const block = (lang: "he"|"en", html: string, tag: string) =>
     `<${tag} data-lang="${lang}" lang="${lang}" dir="${lang==="he" ? "rtl" : "ltr"}"${lang===o.lang ? "" : " hidden"}>${html}</${tag}>`;
   /** Both languages of a piece: a div for headings and paragraphs, a span inside a label or a button. */
@@ -138,14 +141,14 @@ export function contributePage(event: ContributeEvent, o: {lang:"he"|"en"; packa
   [hidden]{display:none!important}
 </style>
 <script src="/contribute/upload.js" defer></script></head>
-<body><main id="app" data-version="${escapeHtml(event.consent.version)}" data-lang="${o.lang}"${o.package ? ` data-package="${escapeHtml(o.package)}"` : ""}${o.preview ? ` data-preview="${escapeHtml(o.preview)}"` : ""}>
+<body><main id="app" data-version="${escapeHtml(consent.version)}" data-lang="${o.lang}"${o.package ? ` data-package="${escapeHtml(o.package)}"` : ""}${o.preview ? ` data-preview="${escapeHtml(o.preview)}"` : ""}>
 <header><span class="brand" dir="ltr">HeOCR</span><button type="button" id="switch" class="link">${escapeHtml(STRINGS[o.lang].language)}</button></header>
 ${both(s => `<h1>${escapeHtml(s.title)}</h1><p>${escapeHtml(s.intro)}</p>`)}
 ${o.package ? both(s => `<p>${escapeHtml(s.package)}: <span class="pkg" dir="ltr">${escapeHtml(o.package!)}</span></p>`) : ""}
 <section>${both(s => `<h2>${escapeHtml(s.tipsTitle)}</h2><ul>${s.tips.map(t => `<li>${escapeHtml(t)}</li>`).join("")}</ul>`)}</section>
 <section>
   ${both(s => `<h2>${escapeHtml(s.consentTitle)}</h2>`)}
-  <label class="check"><input type="checkbox" id="consent">${both((_,lang) => escapeHtml(event.consent.text[lang]),"span")}</label>
+  <label class="check"><input type="checkbox" id="consent">${both((_,lang) => escapeHtml(consent.text[lang]),"span")}</label>
   <label class="check"><input type="checkbox" id="adult">${both((_,lang) => escapeHtml(event.adult[lang]),"span")}</label>
 </section>
 <section>
@@ -164,7 +167,8 @@ ${o.package ? both(s => `<p>${escapeHtml(s.package)}: <span class="pkg" dir="ltr
   <progress id="progress" value="0" max="1" hidden></progress>
   <p id="status" role="status" aria-live="polite"></p>
   <ul id="failed" hidden></ul>
-  <div id="after" hidden>${both(s => `<p class="ok">${escapeHtml(s.thanks)}</p><p class="muted">${escapeHtml(s.more)}</p>`)}</div>
+  <div id="after" hidden>${hw ? both((_,lang) => `<p class="ok">${escapeHtml(hw.thanks[lang])}</p>`)
+    : both(s => `<p class="ok">${escapeHtml(s.thanks)}</p><p class="muted">${escapeHtml(s.more)}</p>`)}</div>
 </section>
 <section>
   ${both(s => `<h2>${escapeHtml(s.codeTitle)}</h2>`)}

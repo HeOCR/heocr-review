@@ -29,6 +29,11 @@ from a phone or a computer, all at once or over several visits. No sign-in, no D
 
 - `CONTRIB_CONFIG`, raw JSON on one line:
   `{"event":"contrib-2026-12","daily_cap":3000,"per_code_daily":400,"consent":{"version":"<id>","text":{"he":"...","en":"..."}},"adult":{"he":"...","en":"..."}}`
+  - Optional `"handwriting":{"consent":{"version":"<id>","text":{"he":"...","en":"..."}},"thanks":{"he":"...","en":"..."}}`:
+    the owner-approved consent and thank-you for handwriting packages, shown only on `/contribute?package=W-…`. Its
+    version must differ from the general one; a W- upload must confirm it, and records its version and the SHA-256 of
+    the text shown. Without this section a W- page answers 404 and W- uploads are refused (503). A malformed section
+    closes the whole event.
   - `event` must start with `contrib-`. The consent is PH2's approved CC0 wording, word for word; the adult line is the
     maintainer-approved one. Each upload records the language and the SHA-256 of both texts as shown.
 - `CONTRIB_PREVIEW_SHA256`: SHA-256 of a preview key (`secrets.token_urlsafe(24)`, kept in
