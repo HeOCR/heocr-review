@@ -11,7 +11,10 @@ const preview = "invented-preview-key-0123456789";
 const token = "heocr_contrib_v1_" + "c".repeat(43);
 const settings = { event: "contrib-fixture", daily_cap: 4, per_code_daily: 3,
   consent: { version: "contrib-fixture-1", text: { he: "נוסח הסכמה מומצא לבדיקה", en: "Invented fixture consent" } },
-  adult: { he: "שורת גיל מומצאת", en: "Invented age line" } };
+  adult: { he: "שורת גיל מומצאת", en: "Invented age line" },
+  handwriting: { consent: { version: "contrib-fixture-hw-1", text: { he: "הסכמת כתב יד מומצאת", en: "Invented handwriting consent" } },
+    thanks: { he: "תודה מומצאת לכתב יד", en: "Invented handwriting thanks" } } };
+const hw = { "x-contrib-package": "W-05-10", "x-contrib-consent-version": settings.handwriting.consent.version };
 const code = "ABCDE23456", other = "XYZ2345678";
 const bucket = env.TRAIN_CAPTURE_MEDIA!;
 const sealed = env.SEALED_HANDWRITING_MEDIA!;
@@ -28,7 +31,9 @@ beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-12-06T08:30:00+02:00"));
   config = { ...env, ENVIRONMENT: "production", CONTRIB_ENABLED: "1", CONTRIB_PREVIEW_SHA256: await hash(preview),
-    CONTRIB_OPERATOR_SHA256: await hash(token), CONTRIB_CONFIG: JSON.stringify(settings) };
+    CONTRIB_OPERATOR_SHA256: await hash(token), CONTRIB_CONFIG: JSON.stringify(settings),
+    // Cloudflare's limiter keeps its count across tests; each test gets one that lets everything through.
+    CONTRIB_LIMITER: { limit: async () => ({ success: true }) } };
 });
 afterEach(() => vi.useRealTimers());
 
@@ -98,6 +103,7 @@ it("refuses a file without consent, the age line, a valid code or a known type",
   expect((await send(undefined, { "x-contrib-code": "ABCDEILOU1" })).status).toBe(400);
   expect((await send(undefined, { "x-contrib-package": "P-11-01" })).status).toBe(400);
   expect((await send(new TextEncoder().encode("MZ executable, not a picture"))).status).toBe(415);
+  expect((await send(undefined, {}, { CONTRIB_LIMITER: { limit: async () => ({ success: false }) } })).status).toBe(429);
   expect((await send(pdf("1 0 obj << /OpenAction 2 0 R /JavaScript (app.alert(1)) >> endobj"))).status).toBe(415);
   const cross = await handle(new Request(origin + "/api/contribute/upload", { method: "POST", body: photoFixture("jpg"),
     headers: { origin: "https://evil.example", "content-type": "application/octet-stream" } }), config, exec);
@@ -161,13 +167,19 @@ it("keeps a device's make and model without a bracketed suffix", () => {
 });
 
 it("stores every handwriting package in the sealed bucket, never for training, and refuses it without that bucket", async () => {
-  const response = await send(photoFixture("jpg"), { "x-contrib-package": "W-05-10" });
+  // the general consent does not cover a handwriting package
+  expect((await send(photoFixture("jpg"), { "x-contrib-package": "W-05-10" })).status).toBe(409);
+  const response = await send(photoFixture("jpg"), hw);
   expect(response.status).toBe(201);
   expect((await bucket.list({ prefix: "contrib/" })).objects).toHaveLength(0);
   const kept = await sealed.list({ prefix: "contrib/contrib-fixture/2026-12-06/" + code + "/", include: ["customMetadata"] });
   expect(kept.objects).toHaveLength(1);
-  expect(kept.objects[0]!.customMetadata!.package).toBe("W-05-10");
-  expect((await send(pdf(), { "x-contrib-package": "W-02-01", "x-contrib-filename": "scan.pdf" }, { SEALED_HANDWRITING_MEDIA: undefined })).status).toBe(503);
+  const m = kept.objects[0]!.customMetadata!;
+  expect([m.package, m.consentVersion]).toEqual(["W-05-10", settings.handwriting.consent.version]);
+  expect(m.consentSha256).toBe(await hash(settings.handwriting.consent.text.he));
+  expect((await send(pdf(), { ...hw, "x-contrib-filename": "scan.pdf" }, { SEALED_HANDWRITING_MEDIA: undefined })).status).toBe(503);
+  const noHandwriting = JSON.stringify({ ...settings, handwriting: undefined });
+  expect((await send(pdf(), { ...hw, "x-contrib-filename": "scan.pdf" }, { CONTRIB_CONFIG: noHandwriting })).status).toBe(503);
   expect((await bucket.list({ prefix: "contrib/" })).objects).toHaveLength(0);
   // a print package still goes to training (an empty package name is refused, as before)
   expect((await send(photoFixture("png"), { "x-contrib-package": "P-05-10" })).status).toBe(201);
@@ -177,7 +189,7 @@ it("stores every handwriting package in the sealed bucket, never for training, a
   const out = await (await get("/api/contribute/operator/export?day=2026-12-06", token)).json<{ count: number }>();
   expect(out.count).toBe(1);
   // the visitor's and the day's limits count both buckets
-  expect((await send(photoFixture("heic"), { "x-contrib-package": "W-05-10" })).status).toBe(201);
+  expect((await send(photoFixture("heic"), hw)).status).toBe(201);
   expect((await send(pdf(), { "x-contrib-package": "P-05-10", "x-contrib-filename": "scan.pdf" })).status).toBe(429);
 });
 
@@ -204,4 +216,21 @@ it("moves one misfiled object from training to the sealed bucket for the operato
   expect((await post(key.replace(/[0-9a-f]{64}/, "0".repeat(64)), token)).status).toBe(404);
   // nothing in the sealed bucket is ever served
   expect((await get("/api/contribute/operator/file?key=" + encodeURIComponent(key), token)).status).toBe(404);
+});
+
+it("shows a handwriting package its own consent and thank-you, and closes that page without them", async () => {
+  const page = await (await get("/contribute?package=W-05-10")).text();
+  expect(page).toContain(`data-version="${settings.handwriting.consent.version}"`);
+  expect(page).toContain(settings.handwriting.consent.text.he);
+  expect(page).toContain(settings.handwriting.consent.text.en);
+  expect(page).toContain(settings.handwriting.thanks.he);
+  expect(page).not.toContain(settings.consent.text.he);
+  expect(page).toContain(settings.adult.he);
+  const print = await (await get("/contribute?package=P-05-10")).text();
+  expect(print).toContain(`data-version="${settings.consent.version}"`);
+  expect(print).not.toContain(settings.handwriting.consent.text.he);
+  expect((await get("/contribute?package=W-05-10", undefined, { CONTRIB_CONFIG: JSON.stringify({ ...settings, handwriting: undefined }) })).status).toBe(404);
+  for (const broken of [{ ...settings.handwriting, thanks: { he: "", en: "x" } },
+    { ...settings.handwriting, consent: { ...settings.handwriting.consent, version: settings.consent.version } }, {}])
+    expect(contributeEvent(JSON.stringify({ ...settings, handwriting: broken }))).toBeNull();
 });
