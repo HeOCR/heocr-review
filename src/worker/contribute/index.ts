@@ -40,6 +40,9 @@ const PDF_BYTES = 30*1024*1024;
 export const CODE = /^[2-9A-HJKMNP-TV-Z]{10}$/;  // Crockford: no I, L, O, U
 /** Ops' package ids (P print, W handwriting; size; number). */
 export const PACKAGE = /^[PW]-(02|05|10|15|20|30)-(0[1-9]|10)$/;
+/** Handwriting packages are a closed held-out set (HW-1 TEST): their uploads go to the sealed bucket, never to training. */
+export const sealedPackage = (named: string | null) => named !== null && named.startsWith("W-");
+const KEY = /^contrib\/[a-z0-9-]+\/\d{4}-\d{2}-\d{2}\/[2-9A-HJKMNP-TV-Z]{10}\/[0-9a-f]{64}\.(jpg|png|heic|pdf)$/;
 const DIGEST = /^[0-9a-f]{64}$/;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const encoder = new TextEncoder();
@@ -115,7 +118,7 @@ async function previewing(ctx: Ctx, key: string | null) {
 }
 const open = (ctx: Ctx) => ctx.env.CONTRIB_ENABLED === "1";
 
-async function upload(ctx: Ctx, bucket: R2Bucket, event: ContributeEvent) {
+async function upload(ctx: Ctx, train: R2Bucket, sealed: R2Bucket | undefined, event: ContributeEvent) {
   const { request, env, now } = ctx;
   assertSameOrigin(request);
   if (!open(ctx) && !await previewing(ctx,request.headers.get("x-contrib-preview"))) return fail(404,"not_found");
@@ -133,6 +136,8 @@ async function upload(ctx: Ctx, bucket: R2Bucket, event: ContributeEvent) {
   if (!CODE.test(code)) return fail(400,"invalid_code");
   const named = request.headers.get("x-contrib-package");
   if (named !== null && !PACKAGE.test(named)) return fail(400,"invalid_package");
+  // A handwriting package is never stored for training: without the sealed bucket it is refused, not redirected.
+  const bucket = sealedPackage(named) ? sealed ?? fail(503,"unavailable") : train;
   const originalFilename = filename(request);
   if (request.headers.get("content-type") !== "application/octet-stream") return fail(415,"file_required");
   const data = await readBytes(request,PDF_BYTES,"file_required");
@@ -156,8 +161,11 @@ async function upload(ctx: Ctx, bucket: R2Bucket, event: ContributeEvent) {
   const day = dayOf(now), dayPrefix = `${event.prefix}${day}/`, mine = `${dayPrefix}${code}/`;
   const key = `${mine}${sanitizedSha256}.${stored.ext}`;
   if (await bucket.head(key)) return json({uploaded:1,receipt:sanitizedSha256.slice(0,8),duplicate:true},200,headers);
-  if (await count(bucket,mine,event.perCodeDaily)>=event.perCodeDaily) return fail(429,"code_daily_limit");
-  if (await count(bucket,dayPrefix,event.dailyCap)>=event.dailyCap) return fail(429,"daily_limit");
+  // The caps hold across both buckets: one visitor's day and the whole day are counted wherever their files went.
+  const both = (prefix: string, stop: number) => Promise.all([train, ...(sealed ? [sealed] : [])].map(b => count(b,prefix,stop)))
+    .then(n => n.reduce((a,b) => a+b,0));
+  if (await both(mine,event.perCodeDaily)>=event.perCodeDaily) return fail(429,"code_daily_limit");
+  if (await both(dayPrefix,event.dailyCap)>=event.dailyCap) return fail(429,"daily_limit");
   const metadata = {
     code, package:named ?? "", originalFilename, originalSha256, sanitizedSha256, mime:stored.mime,
     make:stored.make, model:stored.model, removedTags:JSON.stringify(stored.removed),
@@ -171,10 +179,37 @@ async function upload(ctx: Ctx, bucket: R2Bucket, event: ContributeEvent) {
   return json({uploaded:1,receipt:sanitizedSha256.slice(0,8),duplicate:!put},put ? 201 : 200,headers);
 }
 
-async function operator(ctx: Ctx, bucket: R2Bucket, event: ContributeEvent) {
+/** Ops' QR script found a handwriting page filed for training: move that one object to the sealed bucket, as it is (same
+ * key, bytes and metadata, plus when and why it moved). The copy is checked before the training object is deleted; a
+ * repeat of a finished move answers "already". The sealed side is never listed, read or served here. */
+async function move(ctx: Ctx, train: R2Bucket, sealed: R2Bucket | undefined, event: ContributeEvent) {
+  const {url,now} = ctx;
+  const key = url.searchParams.get("key") ?? "";
+  if ([...url.searchParams.keys()].some(k => k!=="key") || !key.startsWith(event.prefix) || !KEY.test(key)) return fail(400,"invalid_key");
+  if (!sealed) return fail(503,"unavailable");
+  const object = await train.get(key);
+  if (!object) {
+    if (await sealed.head(key)) return json({moved:0,already:true,key},200,headers);
+    return fail(404,"not_found");
+  }
+  const bytes = new Uint8Array(await object.arrayBuffer());
+  const sha = object.customMetadata?.sanitizedSha256;
+  if (!sha || await hash(bytes) !== sha) return fail(409,"digest_mismatch");
+  const metadata = {...object.customMetadata, movedFrom:"train", movedAt:new Date(now).toISOString(), movedReason:"misfiled_handwriting"};
+  await sealed.put(key,bytes,{onlyIf:{etagDoesNotMatch:"*"},customMetadata:metadata,
+    httpMetadata:{contentType:object.httpMetadata?.contentType ?? "application/octet-stream",cacheControl:"private, no-store"}});
+  const copy = await sealed.head(key);
+  if (!copy || copy.size!==bytes.length || copy.customMetadata?.sanitizedSha256!==sha) return fail(500,"copy_unverified");
+  await train.delete(key);
+  return json({moved:1,key,sanitized_sha256:sha},200,headers);
+}
+
+async function operator(ctx: Ctx, bucket: R2Bucket, sealed: R2Bucket | undefined, event: ContributeEvent) {
   const {request,env,url} = ctx;
   const token = /^Bearer (heocr_contrib_v1_[A-Za-z0-9_-]{43})$/i.exec(request.headers.get("authorization") ?? "")?.[1];
-  if (request.method!=="GET" || !token || !await matches(token,env.CONTRIB_OPERATOR_SHA256)) return fail(404,"not_found");
+  if (!token || !await matches(token,env.CONTRIB_OPERATOR_SHA256)) return fail(404,"not_found");
+  if (request.method==="POST" && url.pathname==="/api/contribute/operator/move") return move(ctx,bucket,sealed,event);
+  if (request.method!=="GET") return fail(404,"not_found");
   if (url.pathname==="/api/contribute/operator/export") {
     const day = url.searchParams.get("day") ?? "";
     if (!DAY.test(day) || [...url.searchParams.keys()].some(k => k!=="day")) return fail(400,"invalid_day");
@@ -203,7 +238,7 @@ async function operator(ctx: Ctx, bucket: R2Bucket, event: ContributeEvent) {
   }
   if (url.pathname==="/api/contribute/operator/file") {
     const key = url.searchParams.get("key") ?? "";
-    if (!key.startsWith(event.prefix) || !/^contrib\/[a-z0-9-]+\/\d{4}-\d{2}-\d{2}\/[2-9A-HJKMNP-TV-Z]{10}\/[0-9a-f]{64}\.(jpg|png|heic|pdf)$/.test(key))
+    if (!key.startsWith(event.prefix) || !KEY.test(key))
       return fail(404,"not_found");
     const object = await bucket.get(key);
     if (!object || !object.customMetadata?.sanitizedSha256) return fail(404,"not_found");
@@ -225,10 +260,10 @@ export async function contributeIntake(ctx: Ctx): Promise<Response> {
   const event = contributeEvent(env.CONTRIB_CONFIG);
   if (!bucket || !event || !canonicalContributorOrigin(env,url)) return fail(404,"not_found");
   // Read-only operator access does not depend on the event being open.
-  if (url.pathname.startsWith("/api/contribute/operator/")) return operator(ctx,bucket,event);
+  if (url.pathname.startsWith("/api/contribute/operator/")) return operator(ctx,bucket,env.SEALED_HANDWRITING_MEDIA,event);
   if (request.method==="POST" && url.pathname==="/api/contribute/upload") {
     if (url.search) return fail(404,"not_found");
-    return upload(ctx,bucket,event);
+    return upload(ctx,bucket,env.SEALED_HANDWRITING_MEDIA,event);
   }
   if (request.method==="GET" && url.pathname==="/contribute/upload.js" && !url.search) {
     return new Response(contributeScript,{headers:{...headers,"content-type":"application/javascript; charset=utf-8"}});

@@ -14,14 +14,17 @@ const settings = { event: "contrib-fixture", daily_cap: 4, per_code_daily: 3,
   adult: { he: "שורת גיל מומצאת", en: "Invented age line" } };
 const code = "ABCDE23456", other = "XYZ2345678";
 const bucket = env.TRAIN_CAPTURE_MEDIA!;
+const sealed = env.SEALED_HANDWRITING_MEDIA!;
 const exec = { waitUntil() {}, passThroughOnException() {}, props: {} } as unknown as ExecutionContext;
 const pdf = (body = "1 0 obj << /Type /Catalog >> endobj") =>
   new TextEncoder().encode(`%PDF-1.7\n${body}\n${"%".repeat(64)}\ntrailer << /Root 1 0 R >>\n%%EOF\n`);
 let config: Env;
 
 beforeEach(async () => {
-  const listed = await bucket.list({ prefix: "contrib/" });
-  if (listed.objects.length) await bucket.delete(listed.objects.map(o => o.key));
+  for (const b of [bucket, sealed]) {
+    const listed = await b.list({ prefix: "contrib/" });
+    if (listed.objects.length) await b.delete(listed.objects.map(o => o.key));
+  }
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-12-06T08:30:00+02:00"));
   config = { ...env, ENVIRONMENT: "production", CONTRIB_ENABLED: "1", CONTRIB_PREVIEW_SHA256: await hash(preview),
@@ -136,14 +139,14 @@ it("refuses a PDF over 30 MiB before reading it, and takes a large plain one", a
 
 it("exports a day's files to its own operator bearer only", async () => {
   expect((await send()).status).toBe(201);
-  expect((await send(pdf(), { "x-contrib-filename": "scan.pdf", "x-contrib-package": "W-05-10" })).status).toBe(201);
+  expect((await send(pdf(), { "x-contrib-filename": "scan.pdf", "x-contrib-package": "P-05-10" })).status).toBe(201);
   expect((await get("/api/contribute/operator/export?day=2026-12-06")).status).toBe(404);
   expect((await get("/api/contribute/operator/export?day=2026-12-06", "heocr_ph2_v1_" + "b".repeat(43))).status).toBe(404);
   const out = await (await get("/api/contribute/operator/export?day=2026-12-06", token)).json<{ schema: string; count: number;
     files: { download: string; mime: string; metadata_stripped: boolean; package: string; code: string }[] }>();
   expect([out.schema, out.count]).toEqual(["heocr.contribute_intake.v1", 2]);
   const scan = out.files.find(f => f.mime === "application/pdf")!;
-  expect([scan.metadata_stripped, scan.package, scan.code]).toEqual([false, "W-05-10", code]);
+  expect([scan.metadata_stripped, scan.package, scan.code]).toEqual([false, "P-05-10", code]);
   const file = await get(scan.download, token);
   expect(file.status).toBe(200);
   expect(new Uint8Array(await file.arrayBuffer())).toEqual(pdf());
@@ -155,4 +158,50 @@ it("keeps a device's make and model without a bracketed suffix", () => {
   expect(plainName("Pixel 8 Pro (SN 123456)")).toBe("Pixel 8 Pro");
   expect(plainName("iPhone 15 [build 22A]")).toBe("iPhone 15");
   expect(plainName(null)).toBe("");
+});
+
+it("stores every handwriting package in the sealed bucket, never for training, and refuses it without that bucket", async () => {
+  const response = await send(photoFixture("jpg"), { "x-contrib-package": "W-05-10" });
+  expect(response.status).toBe(201);
+  expect((await bucket.list({ prefix: "contrib/" })).objects).toHaveLength(0);
+  const kept = await sealed.list({ prefix: "contrib/contrib-fixture/2026-12-06/" + code + "/", include: ["customMetadata"] });
+  expect(kept.objects).toHaveLength(1);
+  expect(kept.objects[0]!.customMetadata!.package).toBe("W-05-10");
+  expect((await send(pdf(), { "x-contrib-package": "W-02-01", "x-contrib-filename": "scan.pdf" }, { SEALED_HANDWRITING_MEDIA: undefined })).status).toBe(503);
+  expect((await bucket.list({ prefix: "contrib/" })).objects).toHaveLength(0);
+  // a print package still goes to training (an empty package name is refused, as before)
+  expect((await send(photoFixture("png"), { "x-contrib-package": "P-05-10" })).status).toBe(201);
+  expect((await send(photoFixture("heic"), { "x-contrib-package": "" })).status).toBe(400);
+  expect((await bucket.list({ prefix: "contrib/" })).objects).toHaveLength(1);
+  // the operator's export reads the training bucket only
+  const out = await (await get("/api/contribute/operator/export?day=2026-12-06", token)).json<{ count: number }>();
+  expect(out.count).toBe(1);
+  // the visitor's and the day's limits count both buckets
+  expect((await send(photoFixture("heic"), { "x-contrib-package": "W-05-10" })).status).toBe(201);
+  expect((await send(pdf(), { "x-contrib-package": "P-05-10", "x-contrib-filename": "scan.pdf" })).status).toBe(429);
+});
+
+it("moves one misfiled object from training to the sealed bucket for the operator only, checked, once", async () => {
+  expect((await send()).status).toBe(201);
+  const [item] = (await bucket.list({ prefix: "contrib/", include: ["customMetadata"] })).objects;
+  const key = item!.key;
+  const post = (k: string, bearer?: string, overrides: Partial<Env> = {}) => handle(new Request(origin + "/api/contribute/operator/move?key=" +
+    encodeURIComponent(k), { method: "POST", headers: bearer ? { authorization: "Bearer " + bearer } : {} }), { ...config, ...overrides }, exec);
+  expect((await post(key)).status).toBe(404);
+  expect((await post(key, "heocr_ph2_v1_" + "b".repeat(43))).status).toBe(404);
+  expect((await get("/api/contribute/operator/move?key=" + encodeURIComponent(key), token)).status).toBe(404);
+  expect((await post("contrib/contrib-fixture/../x", token)).status).toBe(400);
+  expect((await post(key, token, { SEALED_HANDWRITING_MEDIA: undefined })).status).toBe(503);
+  const moved = await post(key, token);
+  expect([moved.status, (await moved.json<{ moved: number }>()).moved]).toEqual([200, 1]);
+  expect(await bucket.head(key)).toBeNull();
+  const copy = await sealed.get(key);
+  expect(copy!.customMetadata!.sanitizedSha256).toBe(item!.customMetadata!.sanitizedSha256);
+  expect([copy!.customMetadata!.movedFrom, copy!.customMetadata!.movedReason]).toEqual(["train", "misfiled_handwriting"]);
+  expect(await hash(new Uint8Array(await copy!.arrayBuffer()))).toBe(item!.customMetadata!.sanitizedSha256);
+  const again = await post(key, token);
+  expect([again.status, (await again.json<{ already: boolean }>()).already]).toEqual([200, true]);
+  expect((await post(key.replace(/[0-9a-f]{64}/, "0".repeat(64)), token)).status).toBe(404);
+  // nothing in the sealed bucket is ever served
+  expect((await get("/api/contribute/operator/file?key=" + encodeURIComponent(key), token)).status).toBe(404);
 });

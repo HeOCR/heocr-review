@@ -17,6 +17,10 @@ from a phone or a computer, all at once or over several visits. No sign-in, no D
 - **Storage:** the private bucket `heocr-review-train-captures` (binding `TRAIN_CAPTURE_MEDIA`), under
   `contrib/<event>/<UTC day>/<code>/<sanitized sha256>.<ext>`. The same file from the same code on the same day is stored
   once. Training only: nothing here is a test set.
+- **Handwriting packages (`W-…`) are a closed held-out set (HW-1 TEST):** every upload naming a `W-` package goes to the
+  private bucket `heocr-sealed-handwriting` (binding `SEALED_HANDWRITING_MEDIA`) under the same key layout, never to
+  training. Without that binding such an upload is refused (503), not redirected. The Worker never lists, reads or serves
+  the sealed bucket; the operator export covers the training bucket only. The per-code and daily limits count both buckets.
 - **Limits:** 30 uploads a minute per client address (Cloudflare's rate-limiting binding `CONTRIB_LIMITER`, plus the
   Worker's own per-isolate counts: 30 a minute, 120 an hour); `per_code_daily` files per code and `daily_cap` files in all
   per UTC day, counted from the bucket.
@@ -55,3 +59,8 @@ make and model, removed tag names, time, consent version/language/digest, the ad
 stripped (false for PDF), and a download path (`/api/contribute/operator/file?key=...`). Ops downloads, checks the
 sanitized hash, reads the page codes, strips PDF metadata and routes pages to training. Never forward the bearer; never
 publish captures before intake.
+
+**Misfiled handwriting.** When ops' QR script finds a handwriting page in the training bucket (a visitor named no package or
+a print one), `POST /api/contribute/operator/move?key=<key>` with the same bearer moves that one object to the sealed bucket:
+same key, bytes and metadata, plus `movedFrom`, `movedAt` and `movedReason`. The copy's size and hash are checked before the
+training object is deleted; repeating a finished move answers `already: true`.

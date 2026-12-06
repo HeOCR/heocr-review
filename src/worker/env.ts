@@ -10,6 +10,9 @@ export interface Env {
   REGISTERED_CAPTURE_ROSTER_SHA256?: string;
   /** Private TRAIN capture storage. Never bind this to the restricted eval bucket. */
   TRAIN_CAPTURE_MEDIA?: R2Bucket;
+  /** Closed held-out handwriting (HW-1 TEST): every /contribute upload of a W- package goes here, never to training.
+   * Write-only from the Worker: nothing here is listed, read or served. */
+  SEALED_HANDWRITING_MEDIA?: R2Bucket;
   /** PH1 collection uses a private R2 prefix and a dedicated, export-only verifier. */
   PH1_CAPTURE_ENABLED?: string;
   PH1_EVENT_CODE_SHA256?: string;
