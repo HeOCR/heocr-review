@@ -198,7 +198,7 @@ async function upload(ctx: Ctx, train: R2Bucket, sealed: R2Bucket | undefined, e
 
 /** Ops' QR script found a handwriting page filed for training: move that one object to the sealed bucket, as it is (same
  * key, bytes and metadata, plus when and why it moved). The copy is checked before the training object is deleted; a
- * repeat of a finished move answers "already". The sealed side is never listed, read or served here. */
+ * repeat of a finished move answers "already". The sealed side is never read or served here; it is listed by metadata only. */
 async function move(ctx: Ctx, train: R2Bucket, sealed: R2Bucket | undefined, event: ContributeEvent) {
   const {url,now} = ctx;
   const key = url.searchParams.get("key") ?? "";
@@ -229,28 +229,36 @@ async function operator(ctx: Ctx, bucket: R2Bucket, sealed: R2Bucket | undefined
   if (request.method!=="GET") return fail(404,"not_found");
   if (url.pathname==="/api/contribute/operator/export") {
     const day = url.searchParams.get("day") ?? "";
-    if (!DAY.test(day) || [...url.searchParams.keys()].some(k => k!=="day")) return fail(400,"invalid_day");
+    const which = url.searchParams.get("bucket") ?? "train";
+    if (!DAY.test(day) || [...url.searchParams.keys()].some(k => k!=="day" && k!=="bucket")) return fail(400,"invalid_day");
+    if (which!=="train" && which!=="sealed") return fail(400,"invalid_bucket");
+    // The sealed bucket (HW-1 TEST) is listed by its metadata only: no file name, device or download, and no route serves it.
+    const isSealed = which==="sealed";
+    const from = isSealed ? sealed ?? fail(503,"unavailable") : bucket;
     const files = [];
     let cursor: string | undefined;
     do {
-      const page: R2Objects = await bucket.list({prefix:`${event.prefix}${day}/`,cursor,limit:1000,include:["customMetadata"]});
+      const page: R2Objects = await from.list({prefix:`${event.prefix}${day}/`,cursor,limit:1000,include:["customMetadata"]});
       for (const item of page.objects) {
         const m = item.customMetadata ?? {};
-        files.push({
-          key:item.key, code:m.code, package:m.package || null, original_filename:m.originalFilename,
-          original_sha256:m.originalSha256, sanitized_sha256:m.sanitizedSha256, bytes:item.size, mime:m.mime,
-          make:m.make || null, model:m.model || null, removed_tags:JSON.parse(m.removedTags ?? "[]") as string[],
-          received_at:m.receivedAt, consent_version:m.consentVersion, consent_language:m.consentLanguage,
-          consent_sha256:m.consentSha256, adult:m.adult, adult_sha256:m.adultSha256,
-          metadata_stripped:m.mime !== "application/pdf",
-          download:`/api/contribute/operator/file?key=${encodeURIComponent(item.key)}`,
-        });
+        const row = {
+          key:item.key, code:m.code, package:m.package || null, original_sha256:m.originalSha256,
+          sanitized_sha256:m.sanitizedSha256, bytes:item.size, mime:m.mime, received_at:m.receivedAt,
+          consent_version:m.consentVersion, consent_language:m.consentLanguage, consent_sha256:m.consentSha256,
+          adult:m.adult, adult_sha256:m.adultSha256, metadata_stripped:m.mime !== "application/pdf",
+          ...(m.movedFrom ? {moved_from:m.movedFrom, moved_at:m.movedAt, moved_reason:m.movedReason} : {}),
+        };
+        files.push(isSealed ? row : {...row, original_filename:m.originalFilename, make:m.make || null, model:m.model || null,
+          removed_tags:JSON.parse(m.removedTags ?? "[]") as string[],
+          download:`/api/contribute/operator/file?key=${encodeURIComponent(item.key)}`});
       }
       cursor = page.truncated ? page.cursor : undefined;
     } while (cursor);
     const { consent, adult } = event;
-    return json({schema:"heocr.contribute_intake.v1",event:event.event,day,count:files.length,
+    return json({schema:"heocr.contribute_intake.v1",event:event.event,day,bucket:which,count:files.length,
       consent_policy:{version:consent.version,sha256:{he:await hash(consent.text.he),en:await hash(consent.text.en)}},
+      ...(event.handwriting ? {handwriting_consent_policy:{version:event.handwriting.consent.version,
+        sha256:{he:await hash(event.handwriting.consent.text.he),en:await hash(event.handwriting.consent.text.en)}}} : {}),
       adult_policy:{sha256:{he:await hash(adult.he),en:await hash(adult.en)}},files},200,headers);
   }
   if (url.pathname==="/api/contribute/operator/file") {

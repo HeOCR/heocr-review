@@ -19,8 +19,8 @@ from a phone or a computer, all at once or over several visits. No sign-in, no D
   once. Training only: nothing here is a test set.
 - **Handwriting packages (`W-…`) are a closed held-out set (HW-1 TEST):** every upload naming a `W-` package goes to the
   private bucket `heocr-sealed-handwriting` (binding `SEALED_HANDWRITING_MEDIA`) under the same key layout, never to
-  training. Without that binding such an upload is refused (503), not redirected. The Worker never lists, reads or serves
-  the sealed bucket; the operator export covers the training bucket only. The per-code and daily limits count both buckets.
+  training. Without that binding such an upload is refused (503), not redirected. The Worker never reads or serves a file
+  in the sealed bucket; the operator export lists it by metadata only (`&bucket=sealed`, below). The per-code and daily limits count both buckets.
 - **Limits:** 30 uploads a minute per client address (Cloudflare's rate-limiting binding `CONTRIB_LIMITER`, plus the
   Worker's own per-isolate counts: 30 a minute, 120 an hour); `per_code_daily` files per code and `daily_cap` files in all
   per UTC day, counted from the bucket.
@@ -64,6 +64,11 @@ make and model, removed tag names, time, consent version/language/digest, the ad
 stripped (false for PDF), and a download path (`/api/contribute/operator/file?key=...`). Ops downloads, checks the
 sanitized hash, reads the page codes, strips PDF metadata and routes pages to training. Never forward the bearer; never
 publish captures before intake.
+
+**The sealed bucket's list.** `GET /api/contribute/operator/export?day=YYYY-MM-DD&bucket=sealed` with the same bearer returns
+the same rows for the sealed bucket, without file name, make, model, removed tags or download path (and with `moved_from`,
+`moved_at`, `moved_reason` for a moved file). No route downloads a sealed file. The export also names the handwriting consent's
+version and digests.
 
 **Misfiled handwriting.** When ops' QR script finds a handwriting page in the training bucket (a visitor named no package or
 a print one), `POST /api/contribute/operator/move?key=<key>` with the same bearer moves that one object to the sealed bucket:
