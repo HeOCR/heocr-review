@@ -48,6 +48,11 @@
     {
       "binding": "CONTRIBUTOR_EVAL_MEDIA",
       "bucket_name": "heocr-review-handwriting-eval"
+    },
+    {
+      // Closed held-out handwriting (HW-1 TEST): /contribute writes W- packages here; nothing is read or served from it.
+      "binding": "SEALED_HANDWRITING_MEDIA",
+      "bucket_name": "heocr-sealed-handwriting"
     }
   ],
   // Per client address on /api/contribute/upload (the public contribution event), across isolates. The Worker's own
