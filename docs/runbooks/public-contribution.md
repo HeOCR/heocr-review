@@ -1,4 +1,4 @@
-# Public contribution: photos and scans of HeOCR's printed packages
+# Public contribution: photos and scans of HeOCR's print and handwriting packages
 
 `https://review.heocr.org/contribute` (code `src/worker/contribute/`). Anyone aged 18 or over who printed one of HeOCR's
 packages (help page on heocr.org: print-and-photograph `P-SS-NN`, print-and-handwrite `W-SS-NN`) uploads its photos or scans,
@@ -16,11 +16,8 @@ from a phone or a computer, all at once or over several visits. No sign-in, no D
   Worker; a PDF that names scripts, actions or embedded files is refused. Intake strips a PDF's metadata.
 - **Storage:** the private bucket `heocr-review-train-captures` (binding `TRAIN_CAPTURE_MEDIA`), under
   `contrib/<event>/<UTC day>/<code>/<sanitized sha256>.<ext>`. The same file from the same code on the same day is stored
-  once. Training only: nothing here is a test set.
-- **Handwriting packages (`W-…`) are a closed held-out set (HW-1 TEST):** every upload naming a `W-` package goes to the
-  private bucket `heocr-sealed-handwriting` (binding `SEALED_HANDWRITING_MEDIA`) under the same key layout, never to
-  training. Without that binding such an upload is refused (503), not redirected. The Worker never reads or serves a file
-  in the sealed bucket; the operator export lists it by metadata only (`&bucket=sealed`, below). The per-code and daily limits count both buckets.
+  once. Both `P-` and `W-` packages use the same CC0 consent and go to training (Shay's decision, relayed by the lead).
+  The sealed bucket remains available to the operator for manual moves. Moved files still count toward the upload limits.
 - **Limits:** 30 uploads a minute per client address (Cloudflare's rate-limiting binding `CONTRIB_LIMITER`, plus the
   Worker's own per-isolate counts: 30 a minute, 120 an hour); `per_code_daily` files per code and `daily_cap` files in all
   per UTC day, counted from the bucket.
@@ -29,11 +26,6 @@ from a phone or a computer, all at once or over several visits. No sign-in, no D
 
 - `CONTRIB_CONFIG`, raw JSON on one line:
   `{"event":"contrib-2026-12","daily_cap":3000,"per_code_daily":400,"consent":{"version":"<id>","text":{"he":"...","en":"..."}},"adult":{"he":"...","en":"..."}}`
-  - Optional `"handwriting":{"consent":{"version":"<id>","text":{"he":"...","en":"..."}},"thanks":{"he":"...","en":"..."}}`:
-    the owner-approved consent and thank-you for handwriting packages, shown only on `/contribute?package=W-…`. Its
-    version must differ from the general one; a W- upload must confirm it, and records its version and the SHA-256 of
-    the text shown. Without this section a W- page answers 404 and W- uploads are refused (503). A malformed section
-    closes the whole event.
   - `event` must start with `contrib-`. The consent is PH2's approved CC0 wording, word for word; the adult line is the
     maintainer-approved one. Each upload records the language and the SHA-256 of both texts as shown.
 - `CONTRIB_PREVIEW_SHA256`: SHA-256 of a preview key (`secrets.token_urlsafe(24)`, kept in
@@ -67,10 +59,9 @@ publish captures before intake.
 
 **The sealed bucket's list.** `GET /api/contribute/operator/export?day=YYYY-MM-DD&bucket=sealed` with the same bearer returns
 the same rows for the sealed bucket, without file name, make, model, removed tags or download path (and with `moved_from`,
-`moved_at`, `moved_reason` for a moved file). No route downloads a sealed file. The export also names the handwriting consent's
-version and digests.
+`moved_at`, `moved_reason` for a moved file). No route downloads a sealed file. Both exports report the general consent policy.
 
-**Misfiled handwriting.** When ops' QR script finds a handwriting page in the training bucket (a visitor named no package or
-a print one), `POST /api/contribute/operator/move?key=<key>` with the same bearer moves that one object to the sealed bucket:
-same key, bytes and metadata, plus `movedFrom`, `movedAt` and `movedReason`. The copy's size and hash are checked before the
+**Manual move.** `POST /api/contribute/operator/move?key=<key>` with the same bearer moves one selected object to
+`heocr-sealed-handwriting` (`SEALED_HANDWRITING_MEDIA`). A `W-` package is a training upload and does not trigger a move.
+The route keeps the same key, bytes and metadata, plus `movedFrom`, `movedAt` and `movedReason`. The copy's size and hash are checked before the
 training object is deleted; repeating a finished move answers `already: true`.
