@@ -11,10 +11,10 @@ const preview = "invented-preview-key-0123456789";
 const token = "heocr_contrib_v1_" + "c".repeat(43);
 const settings = { event: "contrib-fixture", daily_cap: 4, per_code_daily: 3,
   consent: { version: "contrib-fixture-1", text: { he: "נוסח הסכמה מומצא לבדיקה", en: "Invented fixture consent" } },
-  adult: { he: "שורת גיל מומצאת", en: "Invented age line" },
-  handwriting: { consent: { version: "contrib-fixture-hw-1", text: { he: "הסכמת כתב יד מומצאת", en: "Invented handwriting consent" } },
-    thanks: { he: "תודה מומצאת לכתב יד", en: "Invented handwriting thanks" } } };
-const hw = { "x-contrib-package": "W-05-10", "x-contrib-consent-version": settings.handwriting.consent.version };
+  adult: { he: "שורת גיל מומצאת", en: "Invented age line" } };
+const legacyHandwriting = { consent: { version: "contrib-fixture-hw-1", text: { he: "הסכמת כתב יד מומצאת", en: "Invented handwriting consent" } },
+  thanks: { he: "תודה מומצאת לכתב יד", en: "Invented handwriting thanks" } };
+const hw = { "x-contrib-package": "W-05-10" };
 const code = "ABCDE23456", other = "XYZ2345678";
 const bucket = env.TRAIN_CAPTURE_MEDIA!;
 const sealed = env.SEALED_HANDWRITING_MEDIA!;
@@ -166,44 +166,23 @@ it("keeps a device's make and model without a bracketed suffix", () => {
   expect(plainName(null)).toBe("");
 });
 
-it("stores every handwriting package in the sealed bucket, never for training, and refuses it without that bucket", async () => {
-  // the general consent does not cover a handwriting package
-  expect((await send(photoFixture("jpg"), { "x-contrib-package": "W-05-10" })).status).toBe(409);
-  const response = await send(photoFixture("jpg"), hw);
-  expect(response.status).toBe(201);
-  expect((await bucket.list({ prefix: "contrib/" })).objects).toHaveLength(0);
-  const kept = await sealed.list({ prefix: "contrib/contrib-fixture/2026-12-06/" + code + "/", include: ["customMetadata"] });
-  expect(kept.objects).toHaveLength(1);
-  const m = kept.objects[0]!.customMetadata!;
-  expect([m.package, m.consentVersion]).toEqual(["W-05-10", settings.handwriting.consent.version]);
-  expect(m.consentSha256).toBe(await hash(settings.handwriting.consent.text.he));
-  expect((await send(pdf(), { ...hw, "x-contrib-filename": "scan.pdf" }, { SEALED_HANDWRITING_MEDIA: undefined })).status).toBe(503);
-  const noHandwriting = JSON.stringify({ ...settings, handwriting: undefined });
-  expect((await send(pdf(), { ...hw, "x-contrib-filename": "scan.pdf" }, { CONTRIB_CONFIG: noHandwriting })).status).toBe(503);
-  expect((await bucket.list({ prefix: "contrib/" })).objects).toHaveLength(0);
-  // a print package still goes to training (an empty package name is refused, as before)
-  expect((await send(photoFixture("png"), { "x-contrib-package": "P-05-10" })).status).toBe(201);
+it("stores handwriting uploads in training under the general consent, even without a sealed binding", async () => {
+  const old = { ...hw, "x-contrib-consent-version": legacyHandwriting.consent.version };
+  expect((await send(photoFixture("jpg"), old)).status).toBe(409);
+  expect((await send(photoFixture("jpg"), hw, { SEALED_HANDWRITING_MEDIA: undefined })).status).toBe(201);
+  expect((await send(pdf(), { ...hw, "x-contrib-filename": "scan.pdf", "x-contrib-consent-language": "en" })).status).toBe(201);
   expect((await send(photoFixture("heic"), { "x-contrib-package": "" })).status).toBe(400);
-  expect((await bucket.list({ prefix: "contrib/" })).objects).toHaveLength(1);
-  // the operator's export reads the training bucket by default, and the sealed one by metadata only
-  const out = await (await get("/api/contribute/operator/export?day=2026-12-06", token)).json<{ count: number }>();
-  expect(out.count).toBe(1);
-  const list = await (await get("/api/contribute/operator/export?day=2026-12-06&bucket=sealed", token)).json<{ bucket: string; count: number;
-    files: Record<string, unknown>[]; handwriting_consent_policy: { version: string; sha256: { he: string } } }>();
-  expect([list.bucket, list.count]).toEqual(["sealed", 1]);
-  const row = list.files[0]!;
-  expect([row.package, row.code, row.consent_version, row.consent_sha256]).toEqual(["W-05-10", code, settings.handwriting.consent.version,
-    await hash(settings.handwriting.consent.text.he)]);
-  expect(row.received_at).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
-  for (const hidden of ["original_filename", "make", "model", "removed_tags", "download"]) expect(row).not.toHaveProperty(hidden);
-  expect(list.handwriting_consent_policy.version).toBe(settings.handwriting.consent.version);
-  expect((await get("/api/contribute/operator/export?day=2026-12-06&bucket=sealed")).status).toBe(404);
-  expect((await get("/api/contribute/operator/export?day=2026-12-06&bucket=other", token)).status).toBe(400);
-  expect((await get("/api/contribute/operator/export?day=2026-12-06&bucket=sealed", token, { SEALED_HANDWRITING_MEDIA: undefined })).status).toBe(503);
-  expect((await get("/api/contribute/operator/file?key=" + encodeURIComponent(kept.objects[0]!.key), token)).status).toBe(404);
-  // the visitor's and the day's limits count both buckets
-  expect((await send(photoFixture("heic"), hw)).status).toBe(201);
-  expect((await send(pdf(), { "x-contrib-package": "P-05-10", "x-contrib-filename": "scan.pdf" })).status).toBe(429);
+  const result = await (await get("/api/contribute/operator/export?day=2026-12-06", token)).json<{
+    bucket: string; count: number; files: { package: string; consent_version: string; consent_language: "he" | "en"; consent_sha256: string }[];
+  }>();
+  expect([result.bucket, result.count]).toEqual(["train", 2]);
+  expect(result.files.map(file => file.consent_language).sort()).toEqual(["en", "he"]);
+  for (const file of result.files) {
+    expect([file.package, file.consent_version, file.consent_sha256]).toEqual(["W-05-10", settings.consent.version,
+      await hash(settings.consent.text[file.consent_language])]);
+  }
+  expect(result).not.toHaveProperty("handwriting_consent_policy");
+  expect((await sealed.list({ prefix: "contrib/" })).objects).toHaveLength(0);
 });
 
 it("moves one misfiled object from training to the sealed bucket for the operator only, checked, once", async () => {
@@ -226,6 +205,13 @@ it("moves one misfiled object from training to the sealed bucket for the operato
   expect(await hash(new Uint8Array(await copy!.arrayBuffer()))).toBe(item!.customMetadata!.sanitizedSha256);
   const listed = await (await get("/api/contribute/operator/export?day=2026-12-06&bucket=sealed", token)).json<{ files: Record<string, unknown>[] }>();
   expect([listed.files[0]!.moved_from, listed.files[0]!.moved_reason]).toEqual(["train", "misfiled_handwriting"]);
+  expect(listed.files[0]!.received_at).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+  for (const field of ["original_filename", "make", "model", "removed_tags", "download"]) expect(listed.files[0]).not.toHaveProperty(field);
+  expect((await get("/api/contribute/operator/export?day=2026-12-06&bucket=sealed")).status).toBe(404);
+  expect((await get("/api/contribute/operator/export?day=2026-12-06&bucket=other", token)).status).toBe(400);
+  expect((await get("/api/contribute/operator/export?day=2026-12-06&bucket=sealed", token, { SEALED_HANDWRITING_MEDIA: undefined })).status).toBe(503);
+  const atCap = { CONTRIB_CONFIG: JSON.stringify({ ...settings, daily_cap: 1 }) };
+  expect((await send(pdf(), { ...hw, "x-contrib-filename": "scan.pdf" }, atCap)).status).toBe(429);
   const again = await post(key, token);
   expect([again.status, (await again.json<{ already: boolean }>()).already]).toEqual([200, true]);
   expect((await post(key.replace(/[0-9a-f]{64}/, "0".repeat(64)), token)).status).toBe(404);
@@ -233,19 +219,16 @@ it("moves one misfiled object from training to the sealed bucket for the operato
   expect((await get("/api/contribute/operator/file?key=" + encodeURIComponent(key), token)).status).toBe(404);
 });
 
-it("shows a handwriting package its own consent and thank-you, and closes that page without them", async () => {
-  const page = await (await get("/contribute?package=W-05-10")).text();
-  expect(page).toContain(`data-version="${settings.handwriting.consent.version}"`);
-  expect(page).toContain(settings.handwriting.consent.text.he);
-  expect(page).toContain(settings.handwriting.consent.text.en);
-  expect(page).toContain(settings.handwriting.thanks.he);
-  expect(page).not.toContain(settings.consent.text.he);
-  expect(page).toContain(settings.adult.he);
-  const print = await (await get("/contribute?package=P-05-10")).text();
-  expect(print).toContain(`data-version="${settings.consent.version}"`);
-  expect(print).not.toContain(settings.handwriting.consent.text.he);
-  expect((await get("/contribute?package=W-05-10", undefined, { CONTRIB_CONFIG: JSON.stringify({ ...settings, handwriting: undefined }) })).status).toBe(404);
-  for (const broken of [{ ...settings.handwriting, thanks: { he: "", en: "x" } },
-    { ...settings.handwriting, consent: { ...settings.handwriting.consent, version: settings.consent.version } }, {}])
-    expect(contributeEvent(JSON.stringify({ ...settings, handwriting: broken }))).toBeNull();
+it("shows the same general consent and thank-you for print and handwriting", async () => {
+  const previousConfig = { CONTRIB_CONFIG: JSON.stringify({ ...settings, handwriting: legacyHandwriting }) };
+  for (const [lang, thanks] of [["he", "תודה! הדפים יעזרו לאמן את HeOCR."], ["en", "Thank you! These pages will help train HeOCR."]] as const) {
+    const response = await get("/contribute?package=W-05-10&lang=" + lang, undefined, previousConfig);
+    expect(response.status).toBe(200);
+    const page = await response.text();
+    const print = await (await get("/contribute?package=P-05-10&lang=" + lang)).text();
+    expect(page).toBe(print.replaceAll("P-05-10", "W-05-10"));
+    expect(page).toContain('data-version="' + settings.consent.version + '"');
+    expect(page).toContain(settings.consent.text[lang]);
+    expect(page).toContain(thanks);
+  }
 });

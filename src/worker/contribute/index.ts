@@ -13,39 +13,25 @@ import { contributePage, contributeScript } from "./page";
 // Everything comes from one pinned setting, CONTRIB_CONFIG; anything missing or malformed keeps the event closed.
 type Texts = {he:string; en:string};
 export type Consent = {version:string; text:Texts};
-/** Handwriting packages (W-) are shown their own approved consent and thank-you line, recorded with each upload. */
-export type Handwriting = {consent:Consent; thanks:Texts};
 export type ContributeEvent = {event:string; prefix:string; dailyCap:number; perCodeDaily:number;
-  consent:Consent; adult:Texts; handwriting:Handwriting|null};
+  consent:Consent; adult:Texts};
 
 const text = (v: unknown): v is string => typeof v === "string" && v.trim().length>0 && v.length<=1000;
 const texts = (v: unknown): v is Texts => !!v && typeof v === "object" && text((v as Texts).he) && text((v as Texts).en);
 
 const VERSION = /^[A-Za-z0-9._-]{1,80}$/;
-const consentOf = (v: {version?:unknown; text?:unknown} | undefined): Consent | null =>
-  v && text(v.version) && VERSION.test(v.version) && texts(v.text) ? {version:v.version, text:v.text} : null;
-
 export function contributeEvent(value: string | undefined): ContributeEvent | null {
   if (!value || value.length>16384) return null;
   try {
     const c = JSON.parse(value) as {event?:unknown; daily_cap?:unknown; per_code_daily?:unknown;
-      consent?:{version?:unknown; text?:unknown}; adult?:unknown;
-      handwriting?:{consent?:{version?:unknown; text?:unknown}; thanks?:unknown}} | null;
+      consent?:{version?:unknown; text?:unknown}; adult?:unknown} | null;
     if (!c || typeof c.event !== "string" || !/^contrib-[a-z0-9-]{1,60}$/.test(c.event) ||
         !Number.isInteger(c.daily_cap) || (c.daily_cap as number)<1 || (c.daily_cap as number)>20000 ||
         !Number.isInteger(c.per_code_daily) || (c.per_code_daily as number)<1 || (c.per_code_daily as number)>1000 ||
         !text(c.consent?.version) || !VERSION.test(c.consent.version) ||
         !texts(c.consent?.text) || !texts(c.adult)) return null;
-    // An optional handwriting section must be whole and carry a version of its own; anything less closes the event.
-    let handwriting: Handwriting | null = null;
-    if (c.handwriting !== undefined) {
-      const hc = consentOf(c.handwriting?.consent);
-      if (!hc || !texts(c.handwriting?.thanks) || hc.version===c.consent.version) return null;
-      handwriting = {consent:hc, thanks:c.handwriting.thanks};
-    }
     return {event:c.event, prefix:`contrib/${c.event}/`, dailyCap:c.daily_cap as number,
-      perCodeDaily:c.per_code_daily as number, consent:{version:c.consent.version, text:c.consent.text}, adult:c.adult,
-      handwriting};
+      perCodeDaily:c.per_code_daily as number, consent:{version:c.consent.version, text:c.consent.text}, adult:c.adult};
   } catch { return null; }
 }
 
@@ -56,8 +42,6 @@ const PDF_BYTES = 30*1024*1024;
 export const CODE = /^[2-9A-HJKMNP-TV-Z]{10}$/;  // Crockford: no I, L, O, U
 /** Ops' package ids (P print, W handwriting; size; number). */
 export const PACKAGE = /^[PW]-(02|05|10|15|20|30)-(0[1-9]|10)$/;
-/** Handwriting packages are a closed held-out set (HW-1 TEST): their uploads go to the sealed bucket, never to training. */
-export const sealedPackage = (named: string | null) => named !== null && named.startsWith("W-");
 const KEY = /^contrib\/[a-z0-9-]+\/\d{4}-\d{2}-\d{2}\/[2-9A-HJKMNP-TV-Z]{10}\/[0-9a-f]{64}\.(jpg|png|heic|pdf)$/;
 const DIGEST = /^[0-9a-f]{64}$/;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -134,7 +118,7 @@ async function previewing(ctx: Ctx, key: string | null) {
 }
 const open = (ctx: Ctx) => ctx.env.CONTRIB_ENABLED === "1";
 
-async function upload(ctx: Ctx, train: R2Bucket, sealed: R2Bucket | undefined, event: ContributeEvent) {
+async function upload(ctx: Ctx, bucket: R2Bucket, sealed: R2Bucket | undefined, event: ContributeEvent) {
   const { request, env, now } = ctx;
   assertSameOrigin(request);
   if (!open(ctx) && !await previewing(ctx,request.headers.get("x-contrib-preview"))) return fail(404,"not_found");
@@ -144,10 +128,7 @@ async function upload(ctx: Ctx, train: R2Bucket, sealed: R2Bucket | undefined, e
   if (env.CONTRIB_LIMITER && !(await env.CONTRIB_LIMITER.limit({key:who})).success) return fail(429,"rate_limited");
   const named = request.headers.get("x-contrib-package");
   if (named !== null && !PACKAGE.test(named)) return fail(400,"invalid_package");
-  // A handwriting package is never stored for training: without the sealed bucket or its own consent it is refused.
-  const handwriting = sealedPackage(named);
-  const bucket = handwriting ? sealed ?? fail(503,"unavailable") : train;
-  const consent = handwriting ? event.handwriting?.consent ?? fail(503,"unavailable") : event.consent;
+  const {consent} = event;
   const language = request.headers.get("x-contrib-consent-language");
   if (request.headers.get("x-contrib-consent") !== "confirmed" ||
       request.headers.get("x-contrib-consent-version") !== consent.version ||
@@ -178,8 +159,8 @@ async function upload(ctx: Ctx, train: R2Bucket, sealed: R2Bucket | undefined, e
   const day = dayOf(now), dayPrefix = `${event.prefix}${day}/`, mine = `${dayPrefix}${code}/`;
   const key = `${mine}${sanitizedSha256}.${stored.ext}`;
   if (await bucket.head(key)) return json({uploaded:1,receipt:sanitizedSha256.slice(0,8),duplicate:true},200,headers);
-  // The caps hold across both buckets: one visitor's day and the whole day are counted wherever their files went.
-  const both = (prefix: string, stop: number) => Promise.all([train, ...(sealed ? [sealed] : [])].map(b => count(b,prefix,stop)))
+  // An operator move does not free a slot in the original upload's daily cap.
+  const both = (prefix: string, stop: number) => Promise.all([bucket, ...(sealed ? [sealed] : [])].map(b => count(b,prefix,stop)))
     .then(n => n.reduce((a,b) => a+b,0));
   if (await both(mine,event.perCodeDaily)>=event.perCodeDaily) return fail(429,"code_daily_limit");
   if (await both(dayPrefix,event.dailyCap)>=event.dailyCap) return fail(429,"daily_limit");
@@ -196,7 +177,7 @@ async function upload(ctx: Ctx, train: R2Bucket, sealed: R2Bucket | undefined, e
   return json({uploaded:1,receipt:sanitizedSha256.slice(0,8),duplicate:!put},put ? 201 : 200,headers);
 }
 
-/** Ops' QR script found a handwriting page filed for training: move that one object to the sealed bucket, as it is (same
+/** Operator-only manual move to the sealed bucket (same
  * key, bytes and metadata, plus when and why it moved). The copy is checked before the training object is deleted; a
  * repeat of a finished move answers "already". The sealed side is never read or served here; it is listed by metadata only. */
 async function move(ctx: Ctx, train: R2Bucket, sealed: R2Bucket | undefined, event: ContributeEvent) {
@@ -232,7 +213,7 @@ async function operator(ctx: Ctx, bucket: R2Bucket, sealed: R2Bucket | undefined
     const which = url.searchParams.get("bucket") ?? "train";
     if (!DAY.test(day) || [...url.searchParams.keys()].some(k => k!=="day" && k!=="bucket")) return fail(400,"invalid_day");
     if (which!=="train" && which!=="sealed") return fail(400,"invalid_bucket");
-    // The sealed bucket (HW-1 TEST) is listed by its metadata only: no file name, device or download, and no route serves it.
+    // The sealed bucket is listed by its metadata only: no file name, device or download, and no route serves it.
     const isSealed = which==="sealed";
     const from = isSealed ? sealed ?? fail(503,"unavailable") : bucket;
     const files = [];
@@ -257,8 +238,6 @@ async function operator(ctx: Ctx, bucket: R2Bucket, sealed: R2Bucket | undefined
     const { consent, adult } = event;
     return json({schema:"heocr.contribute_intake.v1",event:event.event,day,bucket:which,count:files.length,
       consent_policy:{version:consent.version,sha256:{he:await hash(consent.text.he),en:await hash(consent.text.en)}},
-      ...(event.handwriting ? {handwriting_consent_policy:{version:event.handwriting.consent.version,
-        sha256:{he:await hash(event.handwriting.consent.text.he),en:await hash(event.handwriting.consent.text.en)}}} : {}),
       adult_policy:{sha256:{he:await hash(adult.he),en:await hash(adult.en)}},files},200,headers);
   }
   if (url.pathname==="/api/contribute/operator/file") {
@@ -299,8 +278,6 @@ export async function contributeIntake(ctx: Ctx): Promise<Response> {
     const key = params.get("key");
     if (!open(ctx) && !await previewing(ctx,key)) return fail(404,"not_found");
     const named = params.get("package");
-    // A handwriting package's page shows its own consent; without that setting the page stays closed for it.
-    if (named && PACKAGE.test(named) && sealedPackage(named) && !event.handwriting) return fail(404,"not_found");
     const lang = params.get("lang") === "en" ? "en" : "he";
     return new Response(contributePage(event,{lang, package:named && PACKAGE.test(named) ? named : null,
       preview:open(ctx) ? null : key}),{headers:{...headers,
