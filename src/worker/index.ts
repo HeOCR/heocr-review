@@ -8,6 +8,7 @@ import { handwriting, isHandwritingPath } from "./handwriting";
 import { isCapturePath, registeredCaptures } from "./registered-captures";
 import { blockedAssetPath, RESTRICTED_MEDIA_PATH } from "./restricted_reference";
 import * as api from "./api";
+import * as hw from "./hw-rating";
 import type { Ctx } from "./api";
 import type { Env } from "./env";
 import { HttpError, errorResponse, json } from "./http";
@@ -59,6 +60,17 @@ const ROUTES: [string, RegExp, Handler][] = [
   ["POST", /^\/api\/realism-ranking\/([A-Za-z0-9._-]{1,100})\/pairs\/(\d+)\/choice$/, (c, b, p) => api.rankingChoice(c, b!, int(p!))],
   ["POST", /^\/api\/realism-ranking\/([A-Za-z0-9._-]{1,100})\/pairs\/(\d+)\/undo$/, (c, b, p) => api.rankingUndo(c, b!, int(p!))],
   ["GET", /^\/api\/realism-ranking\/([A-Za-z0-9._-]{1,100})\/pairs\/(\d+)\/image\/([01])$/, (c, b, p, s) => api.rankingAsset(c, b!, int(p!), s === "0" ? 0 : 1)],
+  ["GET", /^\/api\/hw-rating$/, (c) => hw.home(c)],
+  ["POST", /^\/api\/hw-rating\/join$/, (c) => hw.join(c)],
+  ["POST", /^\/api\/hw-rating\/invites$/, (c) => hw.createInvite(c)],
+  ["GET", /^\/api\/hw-rating\/raters$/, (c) => hw.roster(c)],
+  ["DELETE", /^\/api\/hw-rating\/raters\/(rv_[0-9a-f]{8})$/, (c, r) => hw.removeRater(c, r!)],
+  ["GET", /^\/api\/hw-rating\/s\/([A-Za-z0-9._-]{1,100})\/next$/, (c, s) => hw.next(c, s!)],
+  ["POST", /^\/api\/hw-rating\/s\/([A-Za-z0-9._-]{1,100})\/t\/(\d+)\/answer$/, (c, s, p) => hw.answer(c, s!, int(p!))],
+  ["POST", /^\/api\/hw-rating\/s\/([A-Za-z0-9._-]{1,100})\/t\/(\d+)\/undo$/, (c, s, p) => hw.undo(c, s!, int(p!))],
+  ["GET", /^\/api\/hw-rating\/s\/([A-Za-z0-9._-]{1,100})\/t\/(\d+)\/image\/([01])$/, (c, s, p, i) => hw.image(c, s!, int(p!), Number(i))],
+  ["POST", /^\/api\/hw-rating\/s\/([A-Za-z0-9._-]{1,100})\/status$/, (c, s) => hw.setStatus(c, s!)],
+  ["GET", /^\/api\/hw-rating\/s\/([A-Za-z0-9._-]{1,100})\/export$/, (c, s) => hw.exportRoute(c, s!)],
   ["GET", /^\/api\/admin\/progress$/, (c) => api.adminProgress(c)],
   ["GET", /^\/api\/admin\/batches\/([A-Za-z0-9._-]{1,100})\/export$/, (c, b) => api.adminExport(c, b!)],
   ["GET", /^\/api\/admin\/batches\/([A-Za-z0-9._-]{1,100})\/volunteers$/, (c, b) => api.adminVolunteers(c, b!)],

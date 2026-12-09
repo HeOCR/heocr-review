@@ -25,6 +25,7 @@
   "vars": {
     "ENVIRONMENT": "production",
     "SYNTH_REALISM_ENABLED": "1",
+    "HW_RATING_ENABLED": "1",
     "CONTRIBUTOR_ROSTER_REVIEWER_ID": "eval-operator",
     // Public OAuth client id (not a secret); set by scripts/deploy.ts from ~/.config/heocr/cloudflare.env.
     "GOOGLE_CLIENT_ID": ""

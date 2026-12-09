@@ -1,0 +1,124 @@
+/**
+ * Import a handwriting rating round (docs/runbooks/hw-rating.md).
+ *
+ *   npx tsx scripts/import-hw-rating.ts --bundle <dir> --manifest-sha256 <pin> [--target local|production --yes-production]
+ *     [--dry-run] [--open]
+ *
+ * The bundle holds `manifest.json` (hw_rating_manifest.v1) and the images under `images/`. Every image is checked
+ * against its SHA-256 and type, put in the private bucket at hw-rating/<session>/<sha256>.<ext>, and the round is
+ * written to D1 staged (or open with --open). Trials keep the manifest's order. An existing round id is refused.
+ */
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { contentTypeOf, HW_MAX_IMAGE_BYTES, parseManifest, type HwManifest } from "../src/tasks/hw_rating/schema";
+import { parseArgs, str, target, type Target } from "./lib/args";
+import { lit } from "./lib/sql";
+import { budget, openPath } from "./lib/synth-realism-import";
+import { d1File, d1Migrate, d1Query, loadCredentials, targetFlags } from "./lib/wrangler";
+
+const BUCKET = "heocr-review-protected";
+const sha256 = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
+
+const MAGIC: Record<string, (b: Buffer) => boolean> = {
+  "image/png": (b) => b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])),
+  "image/jpeg": (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff,
+  "image/webp": (b) => b.subarray(0, 4).toString("latin1") === "RIFF" && b.subarray(8, 12).toString("latin1") === "WEBP",
+};
+
+export interface PreparedItem { item_id: string; unit: string; file: string; key: string; contentType: string; sha256: string; meta: string }
+
+export function prepare(bundle: string, manifest: HwManifest): PreparedItem[] {
+  return manifest.items.map((item) => {
+    const file = join(bundle, item.path);
+    const size = statSync(file).size;
+    if (size > HW_MAX_IMAGE_BYTES) throw new Error(`${item.path} is larger than ${HW_MAX_IMAGE_BYTES} bytes`);
+    const bytes = readFileSync(file);
+    const contentType = contentTypeOf(item.path)!;
+    if (sha256(bytes) !== item.sha256) throw new Error(`${item.path} does not match its sha256`);
+    if (!MAGIC[contentType]!(bytes)) throw new Error(`${item.path} is not a ${contentType} file`);
+    const ext = item.path.slice(item.path.lastIndexOf(".")).toLowerCase();
+    return { item_id: item.item_id, unit: item.unit, file, key: `hw-rating/${manifest.session_id}/${item.sha256}${ext}`,
+      contentType, sha256: item.sha256, meta: JSON.stringify(item.meta ?? {}) };
+  });
+}
+
+export function importSql(manifest: HwManifest, pin: string, items: PreparedItem[], status: "staged" | "open", now: string): string[] {
+  const s = manifest.session_id;
+  return [
+    `INSERT INTO hw_rating_sessions (id,title,manifest_sha256,status,trials,imported_at) VALUES (${[s, manifest.title, pin, status, manifest.trials.length, now].map(lit).join(",")});`,
+    ...items.map((i) => `INSERT INTO hw_rating_items (session_id,item_id,unit,r2_key,content_type,sha256,meta_json) VALUES (${[s, i.item_id, i.unit, i.key, i.contentType, i.sha256, i.meta].map(lit).join(",")});`),
+    ...manifest.trials.map((t, n) => {
+      const unit = items.find((i) => i.item_id === t.item_a)!.unit;
+      return `INSERT INTO hw_rating_trials (session_id,position,trial_id,kind,unit,item_a,item_b,prompt) VALUES (${[s, n + 1, t.trial_id, t.kind, unit, t.item_a, t.item_b ?? null, t.prompt ?? null].map(lit).join(",")});`;
+    }),
+  ];
+}
+
+/** One `wrangler r2 object put` per image, a few at a time. The token stays in the children's environment. */
+async function upload(t: Target, items: PreparedItem[], concurrency = t === "local" ? 1 : 6) {
+  const creds = t === "local" ? {} : loadCredentials();
+  const env: NodeJS.ProcessEnv = { ...process.env, WRANGLER_SEND_METRICS: "false" };
+  if (t !== "local") {
+    env.CLOUDFLARE_ACCOUNT_ID = creds.CLOUDFLARE_ACCOUNT_ID;
+    env.CLOUDFLARE_API_TOKEN = creds.CLOUDFLARE_API_TOKEN;
+  }
+  let next = 0, done = 0;
+  const one = (item: PreparedItem) => new Promise<void>((resolve, reject) => {
+    const child = spawn("npx", ["wrangler", "r2", "object", "put", `${BUCKET}/${item.key}`, "--file", item.file,
+      "--content-type", item.contentType, ...targetFlags(t)], { env, stdio: ["ignore", "ignore", "pipe"] });
+    let err = "";
+    child.stderr.on("data", (d: Buffer) => { err += d.toString(); });
+    child.on("close", (code) => code === 0 ? resolve() : reject(new Error(`upload of ${item.item_id} failed: ${err
+      .split(creds.CLOUDFLARE_API_TOKEN || "\u0000").join("[redacted]").slice(-800)}`)));
+  });
+  await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+    while (next < items.length) {
+      await one(items[next++]!);
+      if (++done % 50 === 0) console.log(`uploaded ${done}/${items.length}`);
+    }
+  }));
+}
+
+async function main() {
+  const { flags } = parseArgs(process.argv.slice(2));
+  const t = target(flags);
+  const dry = flags["dry-run"] === true;
+  const bundle = openPath(str(flags, "bundle"));
+  const pin = str(flags, "manifest-sha256");
+  const manifestFile = join(bundle, "manifest.json");
+  if (statSync(manifestFile).size > 8 * 1024 * 1024) throw new Error("manifest.json is larger than 8 MiB");
+  const bytes = readFileSync(manifestFile);
+  if (sha256(bytes) !== pin) throw new Error("manifest.json does not match --manifest-sha256");
+  const manifest = parseManifest(JSON.parse(bytes.toString("utf8")));
+  const items = prepare(bundle, manifest);
+  const sql = importSql(manifest, pin, items, flags.open === true ? "open" : "staged", new Date().toISOString());
+  const writes = 2 * sql.length + 10;
+  const kinds = { pair: manifest.trials.filter((x) => x.kind === "pair").length, score: manifest.trials.filter((x) => x.kind === "score").length };
+  console.log(JSON.stringify({ session: manifest.session_id, items: items.length, trials: manifest.trials.length, ...kinds, estimated_writes: writes, target: t, dry_run: dry }));
+  if (dry) return;
+  if (t === "local") d1Migrate(t);
+  if (d1Query(t, `SELECT 1 FROM hw_rating_sessions WHERE id=${lit(manifest.session_id)}`)[0]?.length) {
+    throw new Error("this round id already exists; use a new session_id");
+  }
+  await budget(t, writes);
+  await upload(t, items);
+  const dir = mkdtempSync(join(tmpdir(), "hw-rating-"));
+  try {
+    const file = join(dir, "import.sql");
+    writeFileSync(file, sql.join("\n") + "\n", { mode: 0o600 });
+    d1File(t, file);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  const [[check]] = d1Query<{ trials: number; items: number; status: string }>(t, `SELECT
+    (SELECT COUNT(*) FROM hw_rating_trials WHERE session_id=${lit(manifest.session_id)}) AS trials,
+    (SELECT COUNT(*) FROM hw_rating_items WHERE session_id=${lit(manifest.session_id)}) AS items,
+    (SELECT status FROM hw_rating_sessions WHERE id=${lit(manifest.session_id)}) AS status`) as [[{ trials: number; items: number; status: string }]];
+  if (check?.trials !== manifest.trials.length || check.items !== items.length) throw new Error(`readback mismatch: ${JSON.stringify(check)}`);
+  console.log(`imported ${manifest.session_id}: ${check.items} items, ${check.trials} trials, ${check.status}`);
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) main().catch((e: unknown) => { console.error(e instanceof Error ? e.message : e); process.exit(1); });

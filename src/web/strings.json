@@ -1371,5 +1371,165 @@
  "progress": [
   "התקדמות",
   "Progress"
+ ],
+ "hw_title": [
+  "דירוג כתב יד",
+  "Handwriting rating"
+ ],
+ "hw_not_rater": [
+  "הדף הזה מיועד למדרגים מוזמנים. כדי להצטרף צריך קישור הזמנה.",
+  "This page is for invited raters. You need an invite link to join."
+ ],
+ "hw_no_sessions": [
+  "אין כרגע סבב פתוח לדירוג.",
+  "There is no open rating round right now."
+ ],
+ "hw_progress": [
+  "{completed} מתוך {total}",
+  "{completed} of {total}"
+ ],
+ "hw_start": [
+  "להתחיל",
+  "Start"
+ ],
+ "hw_continue": [
+  "להמשיך",
+  "Continue"
+ ],
+ "hw_closed": [
+  "סגור",
+  "Closed"
+ ],
+ "hw_joining": [
+  "מצטרפים…",
+  "Joining…"
+ ],
+ "hw_invite_bad": [
+  "הקישור הזה לא תקף: אולי כבר השתמשו בו או שפג תוקפו. אפשר לבקש קישור חדש.",
+  "This link is not valid: it may have been used already or expired. Ask for a new one."
+ ],
+ "hw_counter": [
+  "{current} מתוך {total}",
+  "{current} of {total}"
+ ],
+ "hw_done": [
+  "סיימת את הסבב הזה. תודה!",
+  "You have finished this round. Thank you!"
+ ],
+ "hw_back": [
+  "לכל הסבבים",
+  "All rounds"
+ ],
+ "hw_undo": [
+  "ביטול האחרון",
+  "Undo last"
+ ],
+ "hw_pair_q": [
+  "איזה מהשניים נראה ככתב יד אמיתי?",
+  "Which one looks like real handwriting?"
+ ],
+ "hw_score_q": [
+  "עד כמה זה נראה ככתב יד אמיתי?",
+  "How real does this handwriting look?"
+ ],
+ "hw_prompt": [
+  "אמור להיות: {text}",
+  "Meant to show: {text}"
+ ],
+ "hw_this_one": [
+  "זה",
+  "This one"
+ ],
+ "hw_tie": [
+  "אותו הדבר",
+  "About the same"
+ ],
+ "hw_s1": [
+  "מזויף בבירור",
+  "Clearly fake"
+ ],
+ "hw_s2": [
+  "כנראה מזויף",
+  "Probably fake"
+ ],
+ "hw_s3": [
+  "קשה להחליט",
+  "Hard to say"
+ ],
+ "hw_s4": [
+  "כנראה אמיתי",
+  "Probably real"
+ ],
+ "hw_s5": [
+  "אי אפשר להבדיל מאמיתי",
+  "Can't tell it from real"
+ ],
+ "hw_skip": [
+  "דילוג",
+  "Skip"
+ ],
+ "hw_flag": [
+  "דוגמה פגומה",
+  "Broken sample"
+ ],
+ "hw_flag_hint": [
+  "אות או טקסט שגויים, לא קריא, או חיתוך גרוע",
+  "Wrong letter or text, unreadable, or a bad crop"
+ ],
+ "hw_keys_pair_glyph": [
+  "מקשים: ← או → לבחירה, ↑ או = לאותו הדבר, S דילוג, X פגום, Backspace ביטול.",
+  "Keys: ← or → to choose, ↑ or = for about the same, S skip, X broken, Backspace undo."
+ ],
+ "hw_keys_pair_line": [
+  "מקשים: ↑ לעליון, ↓ לתחתון, = לאותו הדבר, S דילוג, X פגום, Backspace ביטול.",
+  "Keys: ↑ for the top one, ↓ for the bottom one, = for about the same, S skip, X broken, Backspace undo."
+ ],
+ "hw_keys_score": [
+  "מקשים: 1–5 לציון, S דילוג, X פגום, Backspace ביטול.",
+  "Keys: 1–5 to score, S skip, X broken, Backspace undo."
+ ],
+ "hw_admin_h": [
+  "ניהול",
+  "Admin"
+ ],
+ "hw_invite": [
+  "יצירת קישור הזמנה",
+  "Create invite link"
+ ],
+ "hw_invite_made": [
+  "קישור לשימוש חד־פעמי, בתוקף עד {date}:",
+  "One-time link, valid until {date}:"
+ ],
+ "hw_copy": [
+  "העתקה",
+  "Copy"
+ ],
+ "hw_copied": [
+  "הועתק",
+  "Copied"
+ ],
+ "hw_raters": [
+  "מדרגים",
+  "Raters"
+ ],
+ "hw_answers": [
+  "{n} תשובות",
+  "{n} answers"
+ ],
+ "hw_remove": [
+  "הסרה",
+  "Remove"
+ ],
+ "hw_export": [
+  "הורדת הדירוגים",
+  "Download ratings"
+ ],
+ "hw_open": [
+  "פתיחה",
+  "Open"
+ ],
+ "hw_close": [
+  "סגירה",
+  "Close"
  ]
 }

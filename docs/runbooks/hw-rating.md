@@ -1,0 +1,120 @@
+# Handwriting rating
+
+A private rating app for generated handwriting at `https://review.heocr.org/app/#hw`. Raters judge glyph and
+line images in rounds. A round mixes two trial kinds:
+
+- **pair**: which of two samples looks more like real handwriting, or about the same (a tie);
+- **score**: how real a single sample looks, from 1 (clearly generated) to 5 (cannot tell it from real).
+
+Every trial can be skipped (`S`) or skipped and marked broken (`X`, a bad crop or the wrong letter), on any keyboard layout. `Backspace`
+undoes the last answer, also after the last trial. On a phone, every action is a button.
+
+| Trial | Keys |
+| --- | --- |
+| glyph pair (side by side) | `←` / `1` left, `→` / `2` right, `↑` / `=` / `0` about the same |
+| line pair (stacked) | `↑` / `1` upper, `↓` / `2` lower, `=` / `0` about the same |
+| score | `1`–`5` |
+
+The answer times start at the first frame after the images decode. Pair sides are swapped per rater and trial by a
+stable hash, so a rater never learns which side is item A. The export reports logical items, plus which one was
+shown first.
+
+## Who can rate
+
+The app is hidden (404 on every route) unless `HW_RATING_ENABLED` is `"1"`. Admins (`ADMIN_REVIEWER_IDS`) can always
+rate. Everyone else needs a one-time invite:
+
+1. An admin opens `#hw` and clicks **Create invite link**. The link works once, for 7 days. Only its SHA-256 is stored.
+2. The admin sends the link privately to the rater.
+3. The rater signs in with Google, accepts the terms, and opens the link. The app adds the rater's pseudonym
+   (`rv_…`) to `hw_raters`.
+
+No email is stored. Under **Raters**, an admin sees each rater's pseudonym, join date, and answer count. **Remove**
+stops a rater, and their answers stay in the export. A signed-in user without access gets `{"rater":false}` and no
+rounds.
+
+## Round bundle
+
+The round lives in a directory holding `manifest.json` and an `images/` folder:
+
+```json
+{
+  "schema": "hw_rating_manifest.v1",
+  "session_id": "hw-r04-glyphs",
+  "title": "Round 4: glyphs",
+  "items": [
+    {"item_id": "real-17", "unit": "glyph", "path": "images/real-17.png", "sha256": "<sha256>", "meta": {"source": "real"}},
+    {"item_id": "gen-17", "unit": "glyph", "path": "images/gen-17.png", "sha256": "<sha256>", "meta": {"arm": "v3"}},
+    {"item_id": "line-2", "unit": "line", "path": "images/line-2.webp", "sha256": "<sha256>"}
+  ],
+  "trials": [
+    {"trial_id": "p-17", "kind": "pair", "item_a": "real-17", "item_b": "gen-17", "prompt": "א"},
+    {"trial_id": "s-2", "kind": "score", "item_a": "line-2", "prompt": "הפגישה נדחתה"}
+  ]
+}
+```
+
+The rules:
+
+- `unit` is `glyph` or `line`.
+- Images are PNG, JPEG, or WebP, at most 2 MB each, with no repeated bytes.
+- A pair compares two items of the same unit.
+- Every item is in a trial.
+- The limits are 5000 items and 5000 trials.
+- Trials are shown in manifest order, so shuffle and interleave them before import.
+- `prompt` is optional text shown above the images (the intended letter or line).
+- `meta` is free JSON, never shown to raters and returned in the export. Put arms, real/generated, and seeds here.
+- Never include personal data or real people's handwriting that is not cleared for this use.
+
+## Import
+
+Test on a local Worker first (`npm run dev` with `.dev.vars`). There is no preview environment.
+
+```bash
+npx tsx scripts/import-hw-rating.ts --bundle <dir> --manifest-sha256 <sha256 of manifest.json> --dry-run
+npx tsx scripts/import-hw-rating.ts --bundle <dir> --manifest-sha256 <sha256> --target local --open
+npx tsx scripts/import-hw-rating.ts --bundle <dir> --manifest-sha256 <sha256> --target production --yes-production --open
+```
+
+The import checks every image's hash and type and refuses an existing round id. In production it also checks the D1
+daily write budget, which is about two writes per item and per trial. It puts each image in the private
+`heocr-review-protected` bucket at `hw-rating/<session_id>/<sha256>.<ext>`, which the Worker serves only to raters.
+It then writes the round and reads the counts back.
+
+Without `--open`, the round is staged and invisible. An admin can open or close a round on the `#hw` page.
+
+## Export
+
+An admin can download the ratings from the `#hw` page (**Download ratings**). On the command line:
+
+```bash
+npx tsx scripts/export-hw-rating.ts --session <id> --out <file> --target production --yes-production
+```
+
+The file is `hw_ratings_export.v1`, mode 0600. Keep it private, in the consumer's workspace:
+
+```json
+{
+  "schema": "hw_ratings_export.v1",
+  "session_id": "hw-r04-glyphs", "title": "…", "manifest_sha256": "…", "exported_at": "…", "trials": 2,
+  "raters": ["rv_…"],
+  "items": [{"item_id": "gen-17", "unit": "glyph", "sha256": "…", "meta": {"arm": "v3"}}],
+  "answers": [{
+    "trial_id": "p-17", "position": 1, "kind": "pair", "unit": "glyph", "item_a": "real-17", "item_b": "gen-17",
+    "prompt": "א", "rater": "rv_…", "outcome": "b", "winner_item_id": "gen-17", "score": null,
+    "skipped": false, "flagged": false, "shown_first": "gen-17", "latency_ms": 1840, "answered_at": "…"
+  }]
+}
+```
+
+- `outcome` is `a`, `b`, or `tie` for pairs, and `null` for scores and skips.
+- `score` is 1–5 for score trials.
+- `flagged` marks a broken sample. Drop or inspect it rather than counting it as a rating.
+
+## Storage
+
+- D1 tables (migration 0033): `hw_raters`, `hw_rating_invites`, `hw_rating_sessions`, `hw_rating_items`,
+  `hw_rating_trials`, `hw_rating_answers`.
+- Images go to R2 under `hw-rating/`.
+
+To retire a round, close it in the app. Deleting its R2 objects and rows is a manual, admin-approved step.

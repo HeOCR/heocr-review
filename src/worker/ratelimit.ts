@@ -26,6 +26,9 @@ export const LIMITS = {
   /** Three requests per pair in an admin-only realism session of up to 50 pairs. */
   realismMinute: { bucket: "realism-m", max: 180, windowS: 60 },
   rankingReadMinute: { bucket: "ranking-read-m", max: 480, windowS: 60 },
+  /** Handwriting rating: a glyph can take under a second, and each answer loads up to three images. */
+  hwWriteMinute: { bucket: "hw-write-m", max: 240, windowS: 60 },
+  hwReadMinute: { bucket: "hw-read-m", max: 1200, windowS: 60 },
   writeDay: { bucket: "write-d", max: 3000, windowS: 86400 },
   /** Draft saves per reviewer (page_review autosave, debounced in the browser): their own bucket, not decisions'. */
   draftMinute: { bucket: "draft-m", max: 120, windowS: 60 },
