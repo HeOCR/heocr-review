@@ -7,9 +7,9 @@ import { CONTRIBUTION_LICENCES } from "../../src/tasks/export";
 const page = (name: string) => readFileSync(`public/${name}`, "utf8");
 
 describe("public pages (Google branding URLs)", () => {
-  it("versions are the approved ones: terms 2026-11-18-v1, privacy 2026-12-05-v4", () => {
+  it("versions are the approved ones: terms 2026-11-18-v1, privacy 2026-12-09-v5", () => {
     expect(TERMS_VERSION).toBe("2026-11-18-v1");
-    expect(PRIVACY_VERSION).toBe("2026-12-05-v4");
+    expect(PRIVACY_VERSION).toBe("2026-12-09-v5");
   });
 
   it("home says what it is, who runs it, the contact and the repo, without sign-in or scripts", () => {
@@ -101,6 +101,12 @@ describe("public pages (Google branding URLs)", () => {
     const copy = page("privacy.html").split(`id="handwriting-privacy-${lang}">`)[1]?.split("</li>")[0];
     expect(copy).toBeDefined();
     expect(createHash("sha256").update(copy!).digest("hex")).toBe(expected);
+  });
+
+  it("publishes the exact approved handwriting rating privacy line (en)", () => {
+    const copy = page("privacy.html").split('id="hw-rating-privacy-en">')[1]?.split("</li>")[0];
+    expect(copy).toBeDefined();
+    expect(createHash("sha256").update(copy!).digest("hex")).toBe("4748dc9b0329b5c37900db4166389aca49aa5376375fb8103d3f01ac1fdcb796");
   });
 
   it.each([
