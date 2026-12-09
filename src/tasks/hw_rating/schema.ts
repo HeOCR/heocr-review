@@ -6,7 +6,6 @@ import type { HwKind, HwUnit } from "../../shared/hw_rating";
 
 export const HW_MANIFEST_SCHEMA = "hw_rating_manifest.v1";
 export const HW_EXPORT_SCHEMA = "hw_ratings_export.v1";
-export const HW_EXPORT_FILE = "hw_ratings.json";
 export const HW_MAX_ITEMS = 5000;
 export const HW_MAX_TRIALS = 5000;
 export const HW_MAX_IMAGE_BYTES = 2 * 1024 * 1024;

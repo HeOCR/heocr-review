@@ -85,7 +85,7 @@ Without `--open`, the round is staged and invisible. An admin can open or close 
 
 ## Export
 
-An admin can download the ratings from the `#hw` page (**Download ratings**). On the command line:
+Exports go only through the script. The app has no download button or export route.
 
 ```bash
 npx tsx scripts/export-hw-rating.ts --session <id> --out <file> --target production --yes-production
