@@ -16,6 +16,7 @@ import { isD1QuotaError, secondsToUtcMidnight } from "./ratelimit";
 type Handler = (ctx: Ctx, ...params: string[]) => Promise<Response>;
 
 const int = (s: string) => (/^\d{1,15}$/.test(s) ? Number(s) : NaN);
+const OLD_CONTRIBUTION_PATH = /^\/(?:app\/contribut|(?:app\/)?uploads?(?:\.html)?(?:\/|$))/i;
 
 const ROUTES: [string, RegExp, Handler][] = [
   ["GET", /^\/api\/config$/, (c) => api.config(c)],
@@ -72,6 +73,13 @@ export async function handle(request: Request, env: Env, exec: ExecutionContext)
       (!url.pathname.startsWith("/api/ph2/operator/") && hasPh2OperatorBearer(request)) ||
       (!url.pathname.startsWith("/api/contribute/operator/") && hasContributeOperatorBearer(request))) {
     return json({ error: "not_found" }, 404);
+  }
+  if ((request.method === "GET" || request.method === "HEAD") && OLD_CONTRIBUTION_PATH.test(url.pathname)) {
+    return new Response(null, { status: 302, headers: {
+      location: `/contribute${url.search}`,
+      "cache-control": "private, no-store",
+      "referrer-policy": "no-referrer",
+    } });
   }
   const capture = isCapturePath(url.pathname), privateHandwriting = isHandwritingPath(url.pathname);
   const ph1 = isPh1Path(url.pathname), ph2 = isPh2Path(url.pathname), contribute = isContributePath(url.pathname);

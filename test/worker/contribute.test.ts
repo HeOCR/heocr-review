@@ -45,6 +45,31 @@ const send = (bytes: Uint8Array = photoFixture("jpg"), headers: Record<string, s
     "x-contrib-consent": "confirmed", "x-contrib-consent-version": settings.consent.version, "x-contrib-consent-language": "he",
     "x-contrib-adult": "confirmed", "x-contrib-filename": "IMG_0001.jpg", ...headers } }), { ...config, ...overrides }, exec);
 
+it("redirects older contribution page links and preserves their query strings", async () => {
+  for (const path of ["/app/contributor", "/app/contribute/", "/app/contribution/old", "/upload",
+    "/upload/", "/uploads", "/upload.html", "/app/upload"]) {
+    const query = "?package=W-05-10&lang=en&key=%2f%2B&lang=he";
+    const response = await get(path + query);
+    expect(response.status).toBe(302);
+    expect(response.headers.get("location")).toBe("/contribute" + query);
+    expect(response.headers.get("cache-control")).toContain("no-store");
+  }
+  const head = await handle(new Request(origin + "/app/contributor", { method: "HEAD" }), config, exec);
+  expect(head.status).toBe(302);
+  expect(head.headers.get("location")).toBe("/contribute");
+  const response = await get("/app/contributor?package=W-05-10&lang=en");
+  const page = await (await get(response.headers.get("location")!)).text();
+  expect(page).toContain('data-package="W-05-10"');
+  expect(page).toContain('<html lang="en" dir="ltr">');
+});
+
+it("keeps upload API requests and non-navigation requests outside the redirect", async () => {
+  expect((await get("/api/contribute/upload")).status).toBe(404);
+  const post = await handle(new Request(origin + "/upload", { method: "POST" }), config, exec);
+  expect(post.headers.has("location")).toBe(false);
+  expect((await send()).status).toBe(201);
+});
+
 it("stays closed unless its settings are valid, and opens to a preview key before it opens to everyone", async () => {
   expect((await get("/contribute")).status).toBe(200);
   for (const broken of [undefined, "{}", JSON.stringify({ ...settings, event: "ph2-x" }), JSON.stringify({ ...settings, daily_cap: 0 }),
