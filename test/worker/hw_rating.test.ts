@@ -21,7 +21,7 @@ async function fixture() {
   await stranger.signIn("hw-stranger");
   await stranger.acceptTerms();
   await env.DB.batch([
-    ...["hw_rating_answers", "hw_rating_trials", "hw_rating_items", "hw_rating_sessions", "hw_raters", "hw_rating_invites"]
+    ...["hw_rating_answers", "hw_rating_trials", "hw_rating_items", "hw_rating_sessions", "hw_raters", "hw_rating_invites", "hw_rating_invite_claims"]
       .map((table) => env.DB.prepare(`DELETE FROM ${table}`)),
     env.DB.prepare(`INSERT INTO hw_rating_sessions (id,title,manifest_sha256,status,trials,imported_at)
       VALUES (?1,'Fixture round',?2,'open',3,'2026-12-09')`).bind(session, sha(1)),
@@ -72,7 +72,8 @@ it("is invisible when off or to anyone who is not a rater, and hides item identi
 
 it("admits a reviewer once with an invite, records answers in order with undo, and exports logical outcomes", async () => {
   const f = await fixture();
-  const invite = await (await f.request("/api/hw-rating/invites", { body: {} })).json<{ url: string }>();
+  const invite = await (await f.request("/api/hw-rating/invites", { body: { max_uses: 1 } })).json<{ url: string; max_uses: number }>();
+  expect(invite.max_uses).toBe(1);
   expect((await f.request("/api/hw-rating/invites", { who: f.ben, body: {} })).status).toBe(404);
   const code = invite.url.split("#hw/join/")[1]!;
   expect(invite.url.startsWith("http://localhost/app/#hw/join/")).toBe(true);
@@ -134,4 +135,34 @@ it("stops answers on a closed round and lets the admin reopen it", async () => {
   expect(home.sessions[0]).toMatchObject({ status: "closed" });
   expect((await f.request(base + "/status", { body: { status: "open" } })).status).toBe(200);
   expect((await f.state(f.request(base + "/next"))).current).toMatchObject({ position: 1 });
+});
+
+it("admits up to max_uses different raters with one link, once each, and never a removed rater again", async () => {
+  const f = await fixture();
+  expect((await f.request("/api/hw-rating/invites", { body: { max_uses: 0 } })).status).toBe(400);
+  expect((await f.request("/api/hw-rating/invites", { body: { max_uses: 101 } })).status).toBe(400);
+  const standard = await (await f.request("/api/hw-rating/invites", { body: {} })).json<{ max_uses: number }>();
+  expect(standard.max_uses).toBe(30);
+  const invite = await (await f.request("/api/hw-rating/invites", { body: { max_uses: 2 } })).json<{ url: string }>();
+  const code = invite.url.split("#hw/join/")[1]!;
+  const third = new Client();
+  await third.signIn("hw-third");
+  await third.acceptTerms();
+  expect((await f.request("/api/hw-rating/join", { who: f.ben, body: { code } })).status).toBe(200);
+  expect((await f.request("/api/hw-rating/join", { who: f.ben, body: { code } })).status).toBe(200);
+  expect((await f.request("/api/hw-rating/join", { who: f.stranger, body: { code } })).status).toBe(200);
+  expect((await f.request("/api/hw-rating/join", { who: third, body: { code } })).status).toBe(400);
+  expect(await env.DB.prepare("SELECT uses FROM hw_rating_invites WHERE max_uses=2").first("uses")).toBe(2);
+  expect((await f.state(f.request(base + "/next", { who: f.stranger }))).current).toMatchObject({ position: 1 });
+
+  const roomy = await (await f.request("/api/hw-rating/invites", { body: { max_uses: 5 } })).json<{ url: string }>();
+  await f.request(`/api/hw-rating/raters/${f.benId}`, { method: "DELETE", body: {} });
+  expect((await f.request("/api/hw-rating/join", { who: f.ben, body: { code } })).status).toBe(400);
+  expect((await f.request("/api/hw-rating/join", { who: f.ben, body: { code: roomy.url.split("#hw/join/")[1]! } })).status).toBe(200);
+  const [both] = await Promise.all([
+    f.request("/api/hw-rating/join", { who: third, body: { code: roomy.url.split("#hw/join/")[1]! } }),
+    f.request("/api/hw-rating/join", { who: third, body: { code: roomy.url.split("#hw/join/")[1]! } }),
+  ]);
+  expect(both.status).toBe(200);
+  expect(await env.DB.prepare("SELECT uses FROM hw_rating_invites WHERE max_uses=5").first("uses")).toBe(2);
 });

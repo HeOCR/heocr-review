@@ -1405,8 +1405,8 @@
   "Joining…"
  ],
  "hw_invite_bad": [
-  "הקישור הזה לא תקף: אולי כבר השתמשו בו או שפג תוקפו. אפשר לבקש קישור חדש.",
-  "This link is not valid: it may have been used already or expired. Ask for a new one."
+  "הקישור הזה לא תקף: אולי נוצלו כל ההצטרפויות שלו או שפג תוקפו. אפשר לבקש קישור חדש.",
+  "This link is not valid: it may be used up or expired. Ask for a new one."
  ],
  "hw_counter": [
   "{current} מתוך {total}",
@@ -1497,8 +1497,8 @@
   "Create invite link"
  ],
  "hw_invite_made": [
-  "קישור לשימוש חד־פעמי, בתוקף עד {date}:",
-  "One-time link, valid until {date}:"
+  "הקישור מצרף עד {uses} מדרגים, בתוקף עד {date}:",
+  "The link admits up to {uses} raters, valid until {date}:"
  ],
  "hw_copy": [
   "העתקה",

@@ -86,7 +86,7 @@ export function hwHomeView(hooks: ReviewHooks): ReviewScreen {
           await navigator.clipboard?.writeText(invite.url);
           copy.textContent = t("hw_copied");
         } }, t("hw_copy"));
-        mount(out, h("p", {}, t("hw_invite_made", { date: new Date(invite.expires_at).toLocaleDateString() })), field, copy);
+        mount(out, h("p", {}, t("hw_invite_made", { uses: String(invite.max_uses), date: new Date(invite.expires_at).toLocaleDateString() })), field, copy);
         field.select();
       } }, t("hw_invite")),
       out,
