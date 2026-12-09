@@ -1,9 +1,9 @@
 /**
  * Handwriting realism rating (docs/runbooks/hw-rating.md). Off unless HW_RATING_ENABLED is "1". Raters are admins and
- * reviewers admitted by a one-time invite; nobody else learns that a session exists. Each rater answers a session's
+ * reviewers admitted by an invite link (up to its number of uses); nobody else learns that a session exists. Each rater answers a session's
  * trials in order, one D1 row per answer, with undo of the last answer.
  */
-import { HW_SCORES, HW_TIE, type HwHome, type HwQueue, type HwTrial } from "../shared/hw_rating";
+import { HW_SCORES, HW_TIE, type HwHome, type HwInvite, type HwQueue, type HwTrial } from "../shared/hw_rating";
 import { TERMS_VERSION } from "../shared/terms";
 import { readSession } from "./auth/session";
 import { base64url, hex } from "./crypto";
@@ -20,6 +20,8 @@ export interface HwCtx {
 }
 
 export const INVITE_TTL_MS = 7 * 24 * 3600 * 1000;
+export const INVITE_DEFAULT_USES = 30;
+export const INVITE_MAX_USES = 100;
 
 const completedSql = `SELECT COUNT(*) FROM hw_rating_answers WHERE session_id=?1 AND rater_id=?2 AND answered_at IS NOT NULL`;
 const revisionSql = `SELECT revision FROM hw_rating_answers WHERE session_id=?1 AND rater_id=?2 AND position=`;
@@ -210,15 +212,18 @@ export async function image(ctx: HwCtx, session: string, position: number, slot:
 
 export async function createInvite(ctx: HwCtx): Promise<Response> {
   const by = await adminOnly(ctx, true);
+  const body = await readJson(ctx.request);
+  const uses = body.max_uses ?? INVITE_DEFAULT_USES;
+  if (typeof uses !== "number" || !Number.isSafeInteger(uses) || uses < 1 || uses > INVITE_MAX_USES) throw new HttpError(400, "invalid_uses");
   const code = base64url(crypto.getRandomValues(new Uint8Array(18)));
   const sha = hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(code)));
   const expires = ctx.now + INVITE_TTL_MS;
-  await ctx.env.DB.prepare("INSERT INTO hw_rating_invites (invite_sha256,created_by,created_at,expires_at) VALUES (?1,?2,?3,?4)")
-    .bind(sha, by, ctx.now, expires).run();
-  return json({ url: `${ctx.url.origin}/app/#hw/join/${code}`, expires_at: new Date(expires).toISOString() });
+  await ctx.env.DB.prepare("INSERT INTO hw_rating_invites (invite_sha256,created_by,created_at,expires_at,max_uses) VALUES (?1,?2,?3,?4,?5)")
+    .bind(sha, by, ctx.now, expires, uses).run();
+  return json({ url: `${ctx.url.origin}/app/#hw/join/${code}`, expires_at: new Date(expires).toISOString(), max_uses: uses } satisfies HwInvite);
 }
 
-/** A signed-in reviewer redeems a one-time invite. An unknown, used or expired code gets one answer. */
+/** A signed-in reviewer redeems an invite, once per reviewer. An unknown, used-up or expired code gets one answer. */
 export async function join(ctx: HwCtx): Promise<Response> {
   enabled(ctx.env);
   const reviewer = await signedIn(ctx);
@@ -228,13 +233,19 @@ export async function join(ctx: HwCtx): Promise<Response> {
   if (await isRater(ctx.env, reviewer.id)) return json({ ok: true });
   if (typeof code !== "string" || !/^[A-Za-z0-9_-]{20,40}$/.test(code)) throw new HttpError(400, "invite_invalid");
   const sha = hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(code)));
+  // One batch (a transaction): the claim row is written only while uses remain, and the count and roster follow it.
+  const claimed = `EXISTS (SELECT 1 FROM hw_rating_invite_claims WHERE invite_sha256=?1 AND reviewer_id=?2 AND claimed_at=?3)`;
   const [claim] = await ctx.env.DB.batch([
-    ctx.env.DB.prepare(`UPDATE hw_rating_invites SET claimed_by=?2, claimed_at=?3
-      WHERE invite_sha256=?1 AND claimed_by IS NULL AND expires_at > ?3`).bind(sha, reviewer.id, ctx.now),
+    ctx.env.DB.prepare(`INSERT INTO hw_rating_invite_claims (invite_sha256,reviewer_id,claimed_at)
+      SELECT ?1, ?2, ?3 FROM hw_rating_invites WHERE invite_sha256=?1 AND uses < max_uses AND expires_at > ?3
+        AND NOT EXISTS (SELECT 1 FROM hw_rating_invite_claims WHERE invite_sha256=?1 AND reviewer_id=?2)`).bind(sha, reviewer.id, ctx.now),
+    ctx.env.DB.prepare(`UPDATE hw_rating_invites SET claimed_by=?2, claimed_at=?3,
+        uses=(SELECT COUNT(*) FROM hw_rating_invite_claims WHERE invite_sha256=?1)
+      WHERE invite_sha256=?1 AND ${claimed}`).bind(sha, reviewer.id, ctx.now),
     ctx.env.DB.prepare(`INSERT OR IGNORE INTO hw_raters (reviewer_id,added_at,invite_sha256)
-      SELECT ?2, ?3, ?1 FROM hw_rating_invites WHERE invite_sha256=?1 AND claimed_by=?2 AND claimed_at=?3`).bind(sha, reviewer.id, ctx.now),
+      SELECT ?2, ?3, ?1 WHERE ${claimed}`).bind(sha, reviewer.id, ctx.now),
   ]);
-  if (!claim?.meta.changes) throw new HttpError(400, "invite_invalid");
+  if (!claim?.meta.changes && !(await isRater(ctx.env, reviewer.id))) throw new HttpError(400, "invite_invalid");
   return json({ ok: true });
 }
 
@@ -246,7 +257,7 @@ export async function roster(ctx: HwCtx): Promise<Response> {
   return json({ raters: results.map((r) => ({ ...r, added_at: new Date(r.added_at).toISOString() })) });
 }
 
-/** Removing a rater keeps their answers; they can rejoin only with a new invite. */
+/** Removing a rater keeps their answers; they can rejoin only with an invite they have not used. */
 export async function removeRater(ctx: HwCtx, id: string): Promise<Response> {
   await adminOnly(ctx, true);
   await ctx.env.DB.prepare("DELETE FROM hw_raters WHERE reviewer_id=?1").bind(id).run();

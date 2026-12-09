@@ -22,15 +22,16 @@ shown first.
 ## Who can rate
 
 The app is hidden (404 on every route) unless `HW_RATING_ENABLED` is `"1"`. Admins (`ADMIN_REVIEWER_IDS`) can always
-rate. Everyone else needs a one-time invite:
+rate. Everyone else needs an invite link:
 
-1. An admin opens `#hw` and clicks **Create invite link**. The link works once, for 7 days. Only its SHA-256 is stored.
-2. The admin sends the link privately to the rater.
+1. An admin opens `#hw` and clicks **Create invite link**. The link admits up to 30 different raters (`max_uses`, 1–100 through
+   the API), for 7 days. Only its SHA-256 is stored, with one claim row per rater (`hw_rating_invite_claims`).
+2. The admin sends the link privately to the raters. Each signs in with their own Google account.
 3. The rater signs in with Google, accepts the terms, and opens the link. The app adds the rater's pseudonym
    (`rv_…`) to `hw_raters`.
 
 No email is stored. Under **Raters**, an admin sees each rater's pseudonym, join date, and answer count. **Remove**
-stops a rater, and their answers stay in the export. A signed-in user without access gets `{"rater":false}` and no
+stops a rater, and their answers stay in the export. A removed rater cannot rejoin with a link they already used. A signed-in user without access gets `{"rater":false}` and no
 rounds.
 
 ## Round bundle
@@ -113,8 +114,8 @@ The file is `hw_ratings_export.v1`, mode 0600. Keep it private, in the consumer'
 
 ## Storage
 
-- D1 tables (migration 0033): `hw_raters`, `hw_rating_invites`, `hw_rating_sessions`, `hw_rating_items`,
-  `hw_rating_trials`, `hw_rating_answers`.
+- D1 tables (migrations 0033–0034): `hw_raters`, `hw_rating_invites`, `hw_rating_invite_claims`, `hw_rating_sessions`,
+  `hw_rating_items`, `hw_rating_trials`, `hw_rating_answers`.
 - Images go to R2 under `hw-rating/`.
 
 To retire a round, close it in the app. Deleting its R2 objects and rows is a manual, admin-approved step.

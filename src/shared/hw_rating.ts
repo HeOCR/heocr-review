@@ -53,6 +53,8 @@ export interface HwAnswer {
 export interface HwInvite {
   url: string;
   expires_at: string;
+  /** How many different raters the link admits. */
+  max_uses: number;
 }
 
 export interface HwRosterEntry {
