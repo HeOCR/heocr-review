@@ -1,0 +1,70 @@
+import { describe, expect, it } from "vitest";
+import { importSql, type PreparedItem } from "../../scripts/import-hw-rating";
+import { hwExport, manifestProblems, parseManifest } from "../../src/tasks/hw_rating/schema";
+
+const sha = (n: number) => n.toString(16).padStart(64, "0");
+type Item = { item_id: string; unit: "glyph" | "line"; path: string; sha256: string; meta?: Record<string, unknown> };
+type Trial = { trial_id: string; kind: string; item_a: string; item_b?: string; prompt?: string };
+const manifest = (): { schema: string; session_id: string; title: string; items: Item[]; trials: Trial[] } => ({
+  schema: "hw_rating_manifest.v1",
+  session_id: "round-1",
+  title: "Glyphs, round 1",
+  items: [
+    { item_id: "real-1", unit: "glyph", path: "images/real-1.png", sha256: sha(1), meta: { source: "real" } },
+    { item_id: "gen-1", unit: "glyph", path: "images/gen-1.png", sha256: sha(2), meta: { arm: "v2" } },
+    { item_id: "line-1", unit: "line", path: "images/line-1.webp", sha256: sha(3) },
+  ],
+  trials: [
+    { trial_id: "p1", kind: "pair", item_a: "real-1", item_b: "gen-1", prompt: "א" },
+    { trial_id: "s1", kind: "score", item_a: "line-1" },
+  ],
+});
+
+describe("hw_rating_manifest.v1", () => {
+  it("accepts a well-formed round", () => {
+    expect(manifestProblems(manifest())).toEqual([]);
+    expect(parseManifest(manifest()).session_id).toBe("round-1");
+  });
+
+  it("names every problem", () => {
+    const m = manifest();
+    m.items.push({ ...m.items[0]!, item_id: "dup-bytes" });
+    m.items.push({ item_id: "odd", unit: "word" as "glyph", path: "../x.png", sha256: "X" });
+    m.trials.push({ trial_id: "p1", kind: "pair", item_a: "real-1", item_b: "line-1" });
+    m.trials.push({ trial_id: "self", kind: "pair", item_a: "gen-1", item_b: "gen-1" });
+    m.trials.push({ trial_id: "s2", kind: "score", item_a: "gen-1", item_b: "real-1" });
+    const problems = manifestProblems(m).join("\n");
+    for (const text of ["repeats the bytes", "unit must be glyph or line", "path must be", "not a lowercase SHA-256",
+      "trial_id p1 is repeated", "compares a glyph with a line", "compares an item with itself", "a score trial has no item_b",
+      "item(s) are in no trial"]) expect(problems).toContain(text);
+    expect(() => parseManifest(m)).toThrow(/invalid hw_rating_manifest.v1/);
+  });
+
+  it("writes one staged round with the trials in manifest order", () => {
+    const m = parseManifest(manifest());
+    const items: PreparedItem[] = m.items.map((i) => ({ item_id: i.item_id, unit: i.unit, file: "", key: `hw-rating/round-1/${i.sha256}.png`,
+      contentType: "image/png", sha256: i.sha256, meta: JSON.stringify(i.meta ?? {}) }));
+    const sql = importSql(m, sha(9), items, "staged", "2026-12-09T00:00:00Z");
+    expect(sql[0]).toContain("'staged'");
+    expect(sql.filter((s) => s.startsWith("INSERT INTO hw_rating_trials"))).toEqual([
+      expect.stringContaining("'round-1',1,'p1','pair','glyph','real-1','gen-1','א'"),
+      expect.stringContaining("'round-1',2,'s1','score','line','line-1',NULL,NULL"),
+    ]);
+  });
+});
+
+describe("hw_ratings_export.v1", () => {
+  it("reports logical outcomes, the side shown first, and ISO times", () => {
+    const base = { trial_id: "p1", position: 1, kind: "pair" as const, unit: "glyph" as const, item_a: "real-1", item_b: "gen-1",
+      prompt: null, rater_id: "rv_00000001", skipped: 0, flagged: 0, latency_ms: 400, answered_at: Date.UTC(2026, 11, 9) };
+    const out = hwExport({ id: "round-1", title: "t", manifest_sha256: sha(9), trials: 2 }, [
+      { ...base, value: 1, swapped: 1 },
+      { ...base, rater_id: "rv_00000002", value: 2, swapped: 0 },
+      { ...base, trial_id: "s1", kind: "score", item_b: null, value: 5, swapped: 0 },
+    ], [], "2026-12-09T12:00:00.000Z");
+    expect(out.raters).toEqual(["rv_00000001", "rv_00000002"]);
+    expect(out.answers[0]).toMatchObject({ outcome: "b", winner_item_id: "gen-1", shown_first: "gen-1", score: null, answered_at: "2026-12-09T00:00:00.000Z" });
+    expect(out.answers[1]).toMatchObject({ outcome: "tie", winner_item_id: null, shown_first: "real-1" });
+    expect(out.answers[2]).toMatchObject({ kind: "score", outcome: null, score: 5 });
+  });
+});

@@ -21,6 +21,7 @@ import { signInView } from "./views/signin";
 import { pagePasteTrainView } from "./views/page_paste_train";
 import { synthRealismView } from "./views/synth_realism";
 import { realismRankingView } from "./views/realism-ranking";
+import { hwHomeView, hwJoinView, hwRateView } from "./views/hw-rating";
 import { termsView } from "./views/terms";
 
 const app = document.getElementById("app")!;
@@ -183,6 +184,16 @@ async function route(): Promise<void> {
   if (hash === "admin" && me.isAdmin) return show("legacy", adminView());
   if (!me.termsCurrent) {
     return show("doc", termsView(me, (next) => signedIn(next)));
+  }
+  if (hash === "hw" || hash.startsWith("hw/")) {
+    const hooks = { needTerms, signedOut, where: (line: string | null) => setWhere(whereTitle, line) };
+    const join = /^hw\/join\/([A-Za-z0-9_-]{20,40})$/.exec(hash);
+    const rate = /^hw\/s\/([A-Za-z0-9._-]{1,100})$/.exec(hash);
+    const view = join ? hwJoinView(join[1]!, hooks) : rate ? hwRateView(rate[1]!, hooks) : hwHomeView(hooks);
+    show("task", view.el);
+    setWhere(t("hw_title"));
+    dispose = view.dispose;
+    return;
   }
   try {
     const { batches } = await get<{ batches: BatchSummary[] }>("/api/batches");

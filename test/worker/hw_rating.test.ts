@@ -1,0 +1,128 @@
+import { env } from "cloudflare:workers";
+import { expect, it } from "vitest";
+import type { HwHome, HwQueue } from "../../src/shared/hw_rating";
+import { handle } from "../../src/worker/index";
+import { Client } from "./helpers";
+
+const session = "hw-fixture";
+const base = `/api/hw-rating/s/${session}`;
+const exec = { waitUntil() {}, passThroughOnException() {}, props: {} } as unknown as ExecutionContext;
+const sha = (n: number) => n.toString(16).padStart(64, "0");
+
+async function fixture() {
+  const owner = new Client();
+  const ownerId = await owner.signIn("hw-owner");
+  await owner.acceptTerms();
+  const ben = new Client();
+  const benId = await ben.signIn("hw-ben");
+  await ben.acceptTerms();
+  const stranger = new Client();
+  await stranger.signIn("hw-stranger");
+  await stranger.acceptTerms();
+  await env.DB.batch([
+    ...["hw_rating_answers", "hw_rating_trials", "hw_rating_items", "hw_rating_sessions", "hw_raters", "hw_rating_invites"]
+      .map((table) => env.DB.prepare(`DELETE FROM ${table}`)),
+    env.DB.prepare(`INSERT INTO hw_rating_sessions (id,title,manifest_sha256,status,trials,imported_at)
+      VALUES (?1,'Fixture round',?2,'open',3,'2026-12-09')`).bind(session, sha(1)),
+    ...["g1", "g2", "l1"].map((item, i) => env.DB.prepare(`INSERT INTO hw_rating_items (session_id,item_id,unit,r2_key,content_type,sha256,meta_json)
+      VALUES (?1,?2,?3,?4,'image/png',?5,?6)`).bind(session, item, item === "l1" ? "line" : "glyph", `hw-rating/${session}/${item}.png`, sha(10 + i),
+      JSON.stringify({ arm: item === "g1" ? "real" : "gen-v2" }))),
+    env.DB.prepare(`INSERT INTO hw_rating_trials (session_id,position,trial_id,kind,unit,item_a,item_b,prompt)
+      VALUES (?1,1,'secret-pair','pair','glyph','g1','g2','א')`).bind(session),
+    env.DB.prepare(`INSERT INTO hw_rating_trials (session_id,position,trial_id,kind,unit,item_a,item_b,prompt)
+      VALUES (?1,2,'score-1','score','glyph','g2',NULL,NULL)`).bind(session),
+    env.DB.prepare(`INSERT INTO hw_rating_trials (session_id,position,trial_id,kind,unit,item_a,item_b,prompt)
+      VALUES (?1,3,'score-2','score','line','l1',NULL,'שלום עולם')`).bind(session),
+  ]);
+  for (const item of ["g1", "g2", "l1"]) await env.RESTRICTED_REFERENCE_MEDIA!.put(`hw-rating/${session}/${item}.png`, `bytes-${item}`);
+  const request = (path: string, opts: { who?: Client | null; enabled?: boolean; body?: unknown; method?: string; origin?: string } = {}) =>
+    handle(new Request("http://localhost" + path, {
+      method: opts.method ?? (opts.body === undefined ? "GET" : "POST"), body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+      headers: { cookie: opts.who === null ? "" : (opts.who ?? owner).cookie, origin: opts.origin ?? "http://localhost", "content-type": "application/json" },
+    }), { ...env, HW_RATING_ENABLED: opts.enabled === false ? "0" : "1", ADMIN_REVIEWER_IDS: ownerId }, exec);
+  const state = async (r: Promise<Response>) => {
+    const res = await r;
+    expect(res.status).toBe(200);
+    return res.json<HwQueue>();
+  };
+  return { owner, ownerId, ben, benId, stranger, request, state };
+}
+
+it("is invisible when off or to anyone who is not a rater, and hides item identity", async () => {
+  const f = await fixture();
+  for (const path of [base + "/next", base + "/t/1/image/0", base + "/export", "/api/hw-rating/raters"]) {
+    expect((await f.request(path, { enabled: false })).status).toBe(404);
+    expect((await f.request(path, { who: null })).status).toBe(401);
+    expect((await f.request(path, { who: f.stranger })).status).toBe(404);
+  }
+  expect(await (await f.request("/api/hw-rating", { who: f.stranger })).json()).toEqual({ rater: false, admin: false, sessions: [] });
+  const home = await (await f.request("/api/hw-rating")).json<HwHome>();
+  expect(home).toMatchObject({ rater: true, admin: true, sessions: [{ id: session, total: 3, completed: 0, status: "open" }] });
+  const first = await f.state(f.request(base + "/next"));
+  expect(first).toMatchObject({ total: 3, completed: 0, previous: null,
+    current: { position: 1, kind: "pair", unit: "glyph", prompt: "א" }, next: { position: 2, kind: "score" } });
+  expect(JSON.stringify(first)).not.toMatch(/g1|g2|secret-pair|real|gen-v2|hw-rating\/hw-fixture\//);
+  const image = await f.request(first.current!.images[0]!);
+  expect(image.headers.get("cache-control")).toBe("private, no-store");
+  expect(["bytes-g1", "bytes-g2"]).toContain(new TextDecoder().decode(await image.arrayBuffer()));
+  expect((await f.request(base + "/t/3/image/0")).status).toBe(404);
+  expect((await f.request(base + "/t/2/image/1")).status).toBe(404);
+});
+
+it("admits a reviewer once with an invite, records answers in order with undo, and exports logical outcomes", async () => {
+  const f = await fixture();
+  const invite = await (await f.request("/api/hw-rating/invites", { body: {} })).json<{ url: string }>();
+  expect((await f.request("/api/hw-rating/invites", { who: f.ben, body: {} })).status).toBe(404);
+  const code = invite.url.split("#hw/join/")[1]!;
+  expect(invite.url.startsWith("http://localhost/app/#hw/join/")).toBe(true);
+  expect((await f.request("/api/hw-rating/join", { who: f.ben, body: { code: "x".repeat(24) } })).status).toBe(400);
+  expect((await f.request("/api/hw-rating/join", { who: f.ben, body: { code }, origin: "https://evil.invalid" })).status).toBe(403);
+  expect((await f.request("/api/hw-rating/join", { who: f.ben, body: { code } })).status).toBe(200);
+  expect((await f.request("/api/hw-rating/join", { who: f.stranger, body: { code } })).status).toBe(400);
+  expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM hw_rating_invites WHERE invite_sha256 = ?1").bind(code).first("n")).toBe(0);
+
+  const answer = (p: number, body: Record<string, unknown>, who = f.ben) => f.state(f.request(`${base}/t/${p}/answer`, { who, body }));
+  expect((await f.request(`${base}/t/1/answer`, { who: f.ben, body: { revision: 0, latency_ms: 5, value: 7 } })).status).toBe(400);
+  expect((await answer(2, { revision: 0, latency_ms: 5, value: 3 })).completed).toBe(0);
+  const [a, b] = await Promise.all([answer(1, { revision: 0, latency_ms: 40, value: 0 }), answer(1, { revision: 0, latency_ms: 40, value: 0 })]);
+  expect(a).toEqual(b);
+  expect(a).toMatchObject({ completed: 1, current: { position: 2 }, previous: { position: 1, revision: 1 } });
+  const undone = await f.state(f.request(`${base}/t/1/undo`, { who: f.ben, body: { revision: 1 } }));
+  expect(undone).toMatchObject({ completed: 0, current: { position: 1, revision: 2 } });
+  const shownFirst = new TextDecoder().decode(await (await f.request(`${base}/t/1/image/0`, { who: f.ben })).arrayBuffer());
+  await answer(1, { revision: 2, latency_ms: 30, value: 0 });
+  expect((await f.request(`${base}/t/2/answer`, { who: f.ben, body: { revision: 0, latency_ms: 20, value: 6 } })).status).toBe(400);
+  await answer(2, { revision: 0, latency_ms: 20, value: 4 });
+  const done = await answer(3, { revision: 0, latency_ms: 20, skip: true, flag: true });
+  expect(done).toMatchObject({ completed: 3, current: null, next: null });
+  await answer(1, { revision: 0, latency_ms: 50, value: 2 }, f.owner);
+
+  const exported = await (await f.request(base + "/export")).json<{ schema: string; raters: string[]; items: unknown[]; answers: Record<string, unknown>[] }>();
+  expect(exported.schema).toBe("hw_ratings_export.v1");
+  expect(exported.raters).toEqual([f.benId, f.ownerId].sort());
+  expect(exported.items).toContainEqual({ item_id: "g1", unit: "glyph", sha256: sha(10), meta: { arm: "real" } });
+  const ben = exported.answers.filter((r) => r.rater === f.benId);
+  const winner = shownFirst === "bytes-g1" ? "g1" : "g2";
+  expect(ben[0]).toMatchObject({ trial_id: "secret-pair", kind: "pair", outcome: winner === "g1" ? "a" : "b", winner_item_id: winner,
+    shown_first: winner, score: null, skipped: false, flagged: false, latency_ms: 30 });
+  expect(ben[1]).toMatchObject({ trial_id: "score-1", kind: "score", outcome: null, score: 4 });
+  expect(ben[2]).toMatchObject({ trial_id: "score-2", unit: "line", skipped: true, flagged: true, score: null, prompt: "שלום עולם" });
+  expect(exported.answers.find((r) => r.rater === f.ownerId)).toMatchObject({ outcome: "tie", winner_item_id: null });
+
+  const roster = await (await f.request("/api/hw-rating/raters")).json<{ raters: { id: string; answers: number }[] }>();
+  expect(roster.raters).toEqual([expect.objectContaining({ id: f.benId, answers: 3 })]);
+  await f.request(`/api/hw-rating/raters/${f.benId}`, { method: "DELETE", body: {} });
+  expect((await f.request(base + "/next", { who: f.ben })).status).toBe(404);
+  expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM hw_rating_answers WHERE rater_id=?1").bind(f.benId).first("n")).toBe(3);
+});
+
+it("stops answers on a closed round and lets the admin reopen it", async () => {
+  const f = await fixture();
+  expect((await f.request(base + "/status", { body: { status: "closed" } })).status).toBe(200);
+  expect((await f.request(base + "/next")).status).toBe(404);
+  expect((await f.request(`${base}/t/1/answer`, { body: { revision: 0, latency_ms: 1, value: 0 } })).status).toBe(404);
+  const home = await (await f.request("/api/hw-rating")).json<HwHome>();
+  expect(home.sessions[0]).toMatchObject({ status: "closed" });
+  expect((await f.request(base + "/status", { body: { status: "open" } })).status).toBe(200);
+  expect((await f.state(f.request(base + "/next"))).current).toMatchObject({ position: 1 });
+});
