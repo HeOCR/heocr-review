@@ -411,6 +411,33 @@ Production's address is `https://review.heocr.org` (a Workers custom domain in `
 `https://heocr-review.heocr.workers.dev` keeps working, so the OAuth client lists both origins. Each host has its
 own session cookie (no `Domain`), so a reviewer signs in once per host.
 
+### Static media in production (state on 2026-12-09)
+
+Production has served **no static media** since at least the #133 deploy (2 December). Every deploy since then
+(#133, #139, #140, #141) ran from a clean clone without `public/media/`, and a deploy replaces the whole asset set.
+Crops under `/media/<batch>/…` return 404. Batches whose `media_json` points at R2 (`"source":"r2"`: every
+`private-ref-*` batch and `midcentury_triage_v1`) and the contribution, PH1 and PH2 flows are unaffected.
+
+These batches still point at static media (`"source":"static"`). Their last decision dates are from the 2026-12-09
+check. No decision has been made in any batch since 2026-11-29.
+
+| Batch | Status | Last decision |
+|---|---|---|
+| `e2d4_reference_audit_v1` | closed 2026-12-09 | 2026-11-09 |
+| `line_verify_v1` | closed 2026-12-09 | 2026-11-20 |
+| `line_verify_v1_pointed` | closed 2026-12-09 | none recorded |
+| `phist_holdout_v2_2page` | closed 2026-12-09 | 2026-11-20 |
+| `phist_holdout_topup_v2_2page` | closed 2026-12-09 | 2026-11-20 |
+| `h_eval_v1_lines` | closed 2026-12-09 | 2026-11-20 |
+| `newprinted_midcentury_v0` | open, restricted roster | 2026-11-18 |
+| `newprinted_midcentury_goldlines_v0` | closed | 2026-11-19 |
+
+On 2026-12-09 the six unrestricted open batches were closed, so they are no longer listed to reviewers. The change
+was one `UPDATE batches SET status='closed'`, with decisions, items and proposals untouched. Before and after
+counts matched: 2,884 decisions, open batches 29 → 23. Held-out sets (`phist_holdout_*`, `h_eval_*`) must never be
+served from a public static path. Do not restore their media. Deploy as before: from a clean clone of `main` with
+no `public/media/`. That changes nothing in media, because none is live.
+
 ## Licence
 
 Code: MIT. Contributed decisions and edited text: CC0 1.0 (since terms `2026-11-12-v1`; decisions under
