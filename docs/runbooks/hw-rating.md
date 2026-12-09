@@ -140,7 +140,7 @@ The file is `hw_ratings_export.v1`, mode 0600. Keep it private, in the consumer'
 
 ## Storage
 
-- D1 tables (migrations 0033–0035): `hw_raters`, `hw_rating_invites`, `hw_rating_invite_claims`, `hw_rating_sessions`,
+- D1 tables (migrations 0033–0036): `hw_raters`, `hw_rating_invites`, `hw_rating_invite_claims`, `hw_rating_sessions`,
   `hw_rating_items`, `hw_rating_trials`, `hw_rating_answers`, `hw_rating_batches`.
 - Images go to R2 under `hw-rating/`.
 
