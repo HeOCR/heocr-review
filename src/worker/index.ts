@@ -62,6 +62,7 @@ const ROUTES: [string, RegExp, Handler][] = [
   ["GET", /^\/api\/realism-ranking\/([A-Za-z0-9._-]{1,100})\/pairs\/(\d+)\/image\/([01])$/, (c, b, p, s) => api.rankingAsset(c, b!, int(p!), s === "0" ? 0 : 1)],
   ["GET", /^\/api\/hw-rating$/, (c) => hw.home(c)],
   ["POST", /^\/api\/hw-rating\/join$/, (c) => hw.join(c)],
+  ["POST", /^\/api\/hw-rating\/batch$/, (c) => hw.batch(c)],
   ["POST", /^\/api\/hw-rating\/invites$/, (c) => hw.createInvite(c)],
   ["GET", /^\/api\/hw-rating\/raters$/, (c) => hw.roster(c)],
   ["DELETE", /^\/api\/hw-rating\/raters\/(rv_[0-9a-f]{8})$/, (c, r) => hw.removeRater(c, r!)],

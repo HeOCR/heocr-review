@@ -1,9 +1,10 @@
 /**
  * Handwriting realism rating (docs/runbooks/hw-rating.md). Off unless HW_RATING_ENABLED is "1". Raters are admins and
- * reviewers admitted by an invite link (up to its number of uses); nobody else learns that a session exists. Each rater answers a session's
- * trials in order, one D1 row per answer, with undo of the last answer.
+ * reviewers admitted by an invite link (up to its number of uses); nobody else learns that a session exists. An admin
+ * answers a whole session; an invited rater one batch of HW_BATCH_SIZE consecutive trials at a time, handed out by
+ * coverage. Trials are answered in order, one D1 row per answer, with undo of the last answer.
  */
-import { HW_SCORES, HW_TIE, type HwHome, type HwInvite, type HwQueue, type HwTrial } from "../shared/hw_rating";
+import { HW_BATCH_SIZE, HW_SCORES, HW_TIE, type HwBatch, type HwHome, type HwInvite, type HwQueue, type HwTrial } from "../shared/hw_rating";
 import { TERMS_VERSION } from "../shared/terms";
 import { readSession } from "./auth/session";
 import { base64url, hex } from "./crypto";
@@ -23,8 +24,16 @@ export const INVITE_TTL_MS = 7 * 24 * 3600 * 1000;
 export const INVITE_DEFAULT_USES = 30;
 export const INVITE_MAX_USES = 100;
 
-const completedSql = `SELECT COUNT(*) FROM hw_rating_answers WHERE session_id=?1 AND rater_id=?2 AND answered_at IS NOT NULL`;
-const revisionSql = `SELECT revision FROM hw_rating_answers WHERE session_id=?1 AND rater_id=?2 AND position=`;
+/** The positions a rater works on in a session: the whole round for an admin, the current batch for anyone else. */
+export interface HwRange { lo: number; hi: number; batch: number | null }
+
+/** Answers by ?2 in session ?1 between the positions bound at `lo` and `hi` (parameter names, e.g. "?3"). */
+const doneSql = (lo: string, hi: string) => `(SELECT COUNT(*) FROM hw_rating_answers WHERE session_id=?1 AND rater_id=?2
+  AND answered_at IS NOT NULL AND position BETWEEN ${lo} AND ${hi})`;
+const revisionSql = (position: string) => `(SELECT revision FROM hw_rating_answers WHERE session_id=?1 AND rater_id=?2 AND position=${position})`;
+/** Answers inside a batch row aliased `b`. */
+const batchDoneSql = `(SELECT COUNT(*) FROM hw_rating_answers a WHERE a.session_id=b.session_id AND a.rater_id=b.rater_id
+  AND a.answered_at IS NOT NULL AND a.position BETWEEN b.first_position AND b.last_position)`;
 
 function enabled(env: Env) {
   if (env.HW_RATING_ENABLED !== "1") throw new HttpError(404, "not_found");
@@ -66,9 +75,25 @@ async function adminOnly(ctx: HwCtx, write: boolean): Promise<string> {
   return reviewer.id;
 }
 
-async function openSession(db: D1Database, id: string) {
-  const row = await db.prepare("SELECT id FROM hw_rating_sessions WHERE id=?1 AND status='open'").bind(id).first<{ id: string }>();
+async function openSession(db: D1Database, id: string): Promise<number> {
+  const row = await db.prepare("SELECT trials FROM hw_rating_sessions WHERE id=?1 AND status='open'").bind(id).first<{ trials: number }>();
   if (!row) throw new HttpError(404, "not_found");
+  return row.trials;
+}
+
+/**
+ * An admin's range is the whole open session. An invited rater's is their unfinished batch in it, else the batch they
+ * finished last (so the last answer can still be undone); a session they have no batch in does not exist for them.
+ */
+async function rangeOf(env: Env, session: string, reviewer: string): Promise<HwRange> {
+  const trials = await openSession(env.DB, session);
+  if (admin(env, reviewer)) return { lo: 1, hi: trials, batch: null };
+  const row = await env.DB.prepare(`SELECT b.batch, b.first_position AS lo, b.last_position AS hi FROM hw_rating_batches b
+    WHERE b.session_id=?1 AND b.rater_id=?2
+    ORDER BY (${batchDoneSql} < b.last_position - b.first_position + 1) DESC, b.assigned_at DESC, b.batch DESC LIMIT 1`)
+    .bind(session, reviewer).first<{ batch: number; lo: number; hi: number }>();
+  if (!row) throw new HttpError(404, "not_found");
+  return row;
 }
 
 /** The display order is fixed per rater and trial, so reloads, retries and undo show the same sides. */
@@ -87,22 +112,25 @@ function trialView(session: string, row: TrialRow, revision: number): HwTrial {
   };
 }
 
-export async function hwState(db: D1Database, session: string, reviewer: string): Promise<HwQueue> {
-  const head = (await db.prepare(`WITH p AS (SELECT (SELECT trials FROM hw_rating_sessions WHERE id=?1) AS total, (${completedSql}) AS completed)
-    SELECT total, completed, (${revisionSql} completed) AS previous_revision,
-      COALESCE((${revisionSql} completed+1),0) AS current_revision, COALESCE((${revisionSql} completed+2),0) AS next_revision
-    FROM p`).bind(session, reviewer).first<{
-      total: number; completed: number; previous_revision: number | null; current_revision: number; next_revision: number;
+export async function hwState(db: D1Database, session: string, reviewer: string, range: HwRange): Promise<HwQueue> {
+  const done = doneSql("?3", "?4");
+  const head = (await db.prepare(`SELECT ${done} AS completed,
+      CASE WHEN ${done} > 0 THEN ${revisionSql(`?3+${done}-1`)} END AS previous_revision,
+      COALESCE(${revisionSql(`?3+${done}`)},0) AS current_revision, COALESCE(${revisionSql(`?3+${done}+1`)},0) AS next_revision`)
+    .bind(session, reviewer, range.lo, range.hi).first<{
+      completed: number; previous_revision: number | null; current_revision: number; next_revision: number;
     }>())!;
+  const first = range.lo + head.completed;
   const { results } = await db.prepare(`SELECT position, kind, unit, prompt FROM hw_rating_trials
-    WHERE session_id=?1 AND position IN (?2, ?3) ORDER BY position`).bind(session, head.completed + 1, head.completed + 2).all<TrialRow>();
+    WHERE session_id=?1 AND position IN (?2, ?3) AND position <= ?4 ORDER BY position`)
+    .bind(session, first, first + 1, range.hi).all<TrialRow>();
   const at = (p: number) => results.find((r) => r.position === p);
-  const current = at(head.completed + 1), next = at(head.completed + 2);
+  const current = at(first), next = at(first + 1);
   return {
-    total: head.total, completed: head.completed,
+    total: range.hi - range.lo + 1, completed: head.completed, batch: range.batch,
     current: current ? trialView(session, current, head.current_revision) : null,
     next: next ? trialView(session, next, head.next_revision) : null,
-    previous: head.previous_revision === null ? null : { position: head.completed, revision: head.previous_revision },
+    previous: head.previous_revision === null ? null : { position: first - 1, revision: head.previous_revision },
   };
 }
 
@@ -111,7 +139,8 @@ function revisionOf(value: unknown): number {
   return value;
 }
 
-export async function hwAnswer(db: D1Database, session: string, reviewer: string, position: number, body: Record<string, unknown>, now: number) {
+export async function hwAnswer(db: D1Database, session: string, reviewer: string, range: HwRange, position: number,
+  body: Record<string, unknown>, now: number) {
   const revision = revisionOf(body.revision);
   const { latency_ms, value, skip, flag } = body;
   if (typeof latency_ms !== "number" || !Number.isSafeInteger(latency_ms) || latency_ms < 0 || latency_ms > 86_400_000 ||
@@ -135,32 +164,36 @@ export async function hwAnswer(db: D1Database, session: string, reviewer: string
   // The position and revision predicates are in the write, so a retry or a stale tab cannot answer another trial.
   await db.prepare(`INSERT INTO hw_rating_answers (session_id,rater_id,position,revision,value,skipped,flagged,swapped,latency_ms,answered_at)
     SELECT ?1,?2,?3,?4+1,?5,?6,?7,?8,?9,?10
-    WHERE ?3=(${completedSql})+1 AND ?4=COALESCE((${revisionSql} ?3),0)
+    WHERE ?3=?11+${doneSql("?11", "?12")} AND ?3<=?12 AND ?4=COALESCE(${revisionSql("?3")},0)
       AND EXISTS (SELECT 1 FROM hw_rating_sessions WHERE id=?1 AND status='open')
     ON CONFLICT(session_id,rater_id,position) DO UPDATE SET revision=excluded.revision, value=excluded.value,
       skipped=excluded.skipped, flagged=excluded.flagged, swapped=excluded.swapped, latency_ms=excluded.latency_ms,
       answered_at=excluded.answered_at`)
-    .bind(session, reviewer, position, revision, stored, skip === true ? 1 : 0, flag === true ? 1 : 0, swap, latency_ms, now).run();
-  return hwState(db, session, reviewer);
+    .bind(session, reviewer, position, revision, stored, skip === true ? 1 : 0, flag === true ? 1 : 0, swap, latency_ms, now,
+      range.lo, range.hi).run();
+  return hwState(db, session, reviewer, range);
 }
 
-export async function hwUndo(db: D1Database, session: string, reviewer: string, position: number, body: Record<string, unknown>) {
+export async function hwUndo(db: D1Database, session: string, reviewer: string, range: HwRange, position: number,
+  body: Record<string, unknown>) {
   const revision = revisionOf(body.revision);
   await db.prepare(`UPDATE hw_rating_answers SET revision=revision+1, value=NULL, skipped=0, flagged=0, latency_ms=NULL, answered_at=NULL
-    WHERE session_id=?1 AND rater_id=?2 AND position=?3 AND revision=?4 AND answered_at IS NOT NULL AND ?3=(${completedSql})
+    WHERE session_id=?1 AND rater_id=?2 AND position=?3 AND revision=?4 AND answered_at IS NOT NULL
+      AND ?3=?5+${doneSql("?5", "?6")}-1 AND ?3>=?5
       AND EXISTS (SELECT 1 FROM hw_rating_sessions WHERE id=?1 AND status='open')`)
-    .bind(session, reviewer, position, revision).run();
-  return hwState(db, session, reviewer);
+    .bind(session, reviewer, position, revision, range.lo, range.hi).run();
+  return hwState(db, session, reviewer, range);
 }
 
 /** Only the previous, current and next trial's images are served, from the private bucket, never cached. */
-export async function hwImage(env: Env, session: string, reviewer: string, position: number, slot: number): Promise<Response> {
+export async function hwImage(env: Env, session: string, reviewer: string, range: HwRange, position: number, slot: number): Promise<Response> {
   const row = await env.DB.prepare(`SELECT t.kind, ia.r2_key AS key_a, ia.content_type AS type_a, ib.r2_key AS key_b, ib.content_type AS type_b
     FROM hw_rating_trials t
       JOIN hw_rating_items ia ON ia.session_id=t.session_id AND ia.item_id=t.item_a
       LEFT JOIN hw_rating_items ib ON ib.session_id=t.session_id AND ib.item_id=t.item_b
-    WHERE t.session_id=?1 AND t.position=?3 AND ?3 BETWEEN (${completedSql}) AND (${completedSql})+2`)
-    .bind(session, reviewer, position).first<{ kind: string; key_a: string; type_a: string; key_b: string | null; type_b: string | null }>();
+    WHERE t.session_id=?1 AND t.position=?3 AND ?3 BETWEEN ?4 AND ?5
+      AND ?3 BETWEEN ?4+${doneSql("?4", "?5")}-1 AND ?4+${doneSql("?4", "?5")}+1`)
+    .bind(session, reviewer, position, range.lo, range.hi).first<{ kind: string; key_a: string; type_a: string; key_b: string | null; type_b: string | null }>();
   if (!row || (row.kind === "score" && slot !== 0) || !env.RESTRICTED_REFERENCE_MEDIA) throw new HttpError(404, "not_found");
   const second = row.kind === "pair" && (slot === 1) !== (await swapped(session, reviewer, position) === 1);
   const object = await env.RESTRICTED_REFERENCE_MEDIA.get(second ? row.key_b! : row.key_a);
@@ -179,6 +212,8 @@ export async function home(ctx: HwCtx): Promise<Response> {
   const isAdmin = admin(ctx.env, reviewer.id);
   if (!(await isRater(ctx.env, reviewer.id))) return json({ rater: false, admin: false, sessions: [] } satisfies HwHome);
   enforce(LIMITS.hwReadMinute, reviewer.id, ctx.now);
+  // Invited raters never see the rounds or batches: the app asks POST /batch for their next batch instead.
+  if (!isAdmin) return json({ rater: true, admin: false, sessions: [] } satisfies HwHome);
   const { results } = await ctx.env.DB.prepare(`SELECT s.id, s.title, s.status, s.trials AS total,
       (SELECT COUNT(*) FROM hw_rating_answers a WHERE a.session_id=s.id AND a.rater_id=?1 AND a.answered_at IS NOT NULL) AS completed
     FROM hw_rating_sessions s WHERE s.status='open' OR (?2=1 AND s.status='closed') ORDER BY s.imported_at DESC, s.id`)
@@ -188,26 +223,55 @@ export async function home(ctx: HwCtx): Promise<Response> {
 
 export async function next(ctx: HwCtx, session: string): Promise<Response> {
   const reviewer = await rater(ctx, false);
-  await openSession(ctx.env.DB, session);
-  return json(await hwState(ctx.env.DB, session, reviewer));
+  return json(await hwState(ctx.env.DB, session, reviewer, await rangeOf(ctx.env, session, reviewer)));
 }
 
 export async function answer(ctx: HwCtx, session: string, position: number): Promise<Response> {
   const reviewer = await rater(ctx, true);
-  await openSession(ctx.env.DB, session);
-  return json(await hwAnswer(ctx.env.DB, session, reviewer, position, await readJson(ctx.request), ctx.now));
+  const range = await rangeOf(ctx.env, session, reviewer);
+  return json(await hwAnswer(ctx.env.DB, session, reviewer, range, position, await readJson(ctx.request), ctx.now));
 }
 
 export async function undo(ctx: HwCtx, session: string, position: number): Promise<Response> {
   const reviewer = await rater(ctx, true);
-  await openSession(ctx.env.DB, session);
-  return json(await hwUndo(ctx.env.DB, session, reviewer, position, await readJson(ctx.request)));
+  const range = await rangeOf(ctx.env, session, reviewer);
+  return json(await hwUndo(ctx.env.DB, session, reviewer, range, position, await readJson(ctx.request)));
 }
 
 export async function image(ctx: HwCtx, session: string, position: number, slot: number): Promise<Response> {
   const reviewer = await rater(ctx, false);
-  await openSession(ctx.env.DB, session);
-  return hwImage(ctx.env, session, reviewer, position, slot);
+  return hwImage(ctx.env, session, reviewer, await rangeOf(ctx.env, session, reviewer), position, slot);
+}
+
+/** Open sessions' batches of this rater with answers still missing. */
+const unfinishedSql = `SELECT b.session_id, b.batch, b.first_position, b.last_position, ${batchDoneSql} AS completed
+  FROM hw_rating_batches b JOIN hw_rating_sessions s ON s.id=b.session_id AND s.status='open'
+  WHERE b.rater_id=?1 AND ${batchDoneSql} < b.last_position - b.first_position + 1`;
+
+/**
+ * An invited rater's current batch: the unfinished one, else a new one. A new batch is the one fewest raters have had,
+ * so every trial gets a rating before any gets a second; ties go to the newest open round, then the earliest batch.
+ * One statement, so a double click cannot hand out two batches.
+ */
+export async function hwAssign(db: D1Database, reviewer: string, now: number): Promise<HwBatch> {
+  await db.prepare(`WITH RECURSIVE n(k) AS (SELECT 1 UNION ALL SELECT k+1 FROM n WHERE k < 1000),
+    cand AS (SELECT o.id AS session_id, n.k AS batch, (n.k-1)*?2+1 AS first_position, MIN(n.k*?2, o.trials) AS last_position,
+        o.imported_at, (SELECT COUNT(*) FROM hw_rating_batches c WHERE c.session_id=o.id AND c.batch=n.k) AS coverage
+      FROM hw_rating_sessions o JOIN n ON (n.k-1)*?2 < o.trials
+      WHERE o.status='open' AND NOT EXISTS (SELECT 1 FROM hw_rating_batches x WHERE x.session_id=o.id AND x.rater_id=?1 AND x.batch=n.k))
+    INSERT INTO hw_rating_batches (session_id, rater_id, batch, first_position, last_position, assigned_at)
+    SELECT session_id, ?1, batch, first_position, last_position, ?3 FROM cand
+    WHERE NOT EXISTS (${unfinishedSql})
+    ORDER BY coverage, imported_at DESC, session_id, batch LIMIT 1`).bind(reviewer, HW_BATCH_SIZE, now).run();
+  const row = await db.prepare(`${unfinishedSql} ORDER BY b.assigned_at DESC, b.batch DESC LIMIT 1`).bind(reviewer)
+    .first<{ session_id: string; batch: number; first_position: number; last_position: number; completed: number }>();
+  return row ? { session: row.session_id, total: row.last_position - row.first_position + 1, completed: row.completed } : { session: null, total: 0, completed: 0 };
+}
+
+export async function batch(ctx: HwCtx): Promise<Response> {
+  const reviewer = await rater(ctx, true);
+  if (admin(ctx.env, reviewer)) throw new HttpError(404, "not_found");
+  return json(await hwAssign(ctx.env.DB, reviewer, ctx.now));
 }
 
 export async function createInvite(ctx: HwCtx): Promise<Response> {
