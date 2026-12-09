@@ -322,33 +322,46 @@ main#app.task .state { padding-inline: 16px; }
 
 /* Handwriting rating (src/web/views/hw-rating.ts): big targets, fast on a phone. */
 .hw .ranking-bar { flex-wrap: wrap; }
-.hw-prompt { margin: 0 0 12px; color: var(--muted); }
-.hw-prompt-text { color: var(--text); font-size: 1.4rem; font-weight: 650; }
+.hw-prompt { margin: 0 0 12px; }
+.hw-prompt-text { color: var(--text); font-size: clamp(1.4rem, 4vw, 2rem); font-weight: 650; }
 .hw-stage { display: grid; gap: clamp(8px, 2vw, 16px); }
-.hw-glyph.hw-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.hw-line.hw-pair, .hw-stage.hw-score { grid-template-columns: minmax(0, 1fr); }
+.hw-pair.hw-side { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.hw-pair.hw-stack, .hw-line, .hw-sheet { grid-template-columns: minmax(0, 1fr); }
 .hw-sample { display: grid; gap: 6px; margin: 0; min-width: 0; }
 .hw-image { display: grid; place-items: center; min-height: 0; padding: 8px; background: #fff; border: 1px solid var(--line-strong); border-radius: 6px; }
 .hw-image img { display: block; max-width: 100%; object-fit: contain; }
-.hw-glyph .hw-image { height: clamp(140px, 34vh, 300px); }
-.hw-glyph .hw-image img { height: 100%; width: auto; }
-.hw-line .hw-image img { width: 100%; max-height: 28vh; }
-.hw-choose, .hw-tie, .hw-scorebtn { min-height: 48px; }
-.hw-answers { display: grid; gap: 6px; margin-block: 10px; }
-.hw-pair .hw-answers, .hw-answers:has(.hw-tie) { justify-items: center; }
-.hw-answers:has(.hw-scorebtn) { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.hw-side .hw-image { height: clamp(140px, 34vh, 300px); }
+.hw-side .hw-image img { height: 100%; width: auto; }
+.hw-stack .hw-image img, .hw-line .hw-image img { width: 100%; max-height: 26vh; }
+.hw-choose, .hw-tie, .hw-scorebtn, .hw-yn, .hw-submit { min-height: 48px; }
+.hw-choose { font-weight: 700; font-size: 1.1rem; }
+.hw-answers { display: grid; gap: 6px; margin-block: 10px; justify-items: stretch; }
+.hw-answers:has(.hw-tie) { justify-items: center; }
+.hw-scores { display: grid; gap: 6px; grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .hw-scorebtn { display: grid; gap: 2px; place-items: center; padding: 6px 2px; font-variant-numeric: tabular-nums; }
 .hw-score-n { font-size: 1.3rem; font-weight: 700; }
 .hw-score-label { font-size: .75rem; line-height: 1.15; text-align: center; }
+.hw-yesno { display: grid; gap: 6px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.hw-subq { margin: 6px 0 0; font-weight: 600; }
+.hw [aria-pressed="true"] { outline: 3px solid var(--accent, #2563eb); outline-offset: -3px; background: color-mix(in srgb, var(--accent, #2563eb) 14%, transparent); }
+.hw-submit { justify-self: center; min-width: 10rem; }
+.hw-sheet-image { position: relative; display: block; width: fit-content; max-width: 100%; justify-self: center; padding: 0; }
+.hw-sheet-image img { width: auto; height: auto; max-width: 100%; max-height: 62vh; object-fit: fill; }
+.hw-grid { position: absolute; inset: 0; display: grid; }
+.hw-cell { all: unset; cursor: pointer; border: 1px dashed transparent; }
+.hw-cell:hover, .hw-cell:focus-visible { border-color: var(--line-strong); }
+.hw-cell[aria-pressed="true"] { border: 3px solid #dc2626; background: rgba(220, 38, 38, .14); outline: none; }
+.hw-marked { min-height: 1.4em; margin: 0; }
 .hw-extras { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
 .hw-sessions { display: grid; gap: 10px; padding: 0; list-style: none; }
 .hw-sessions li { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 10px; border: 1px solid var(--line); border-radius: 6px; }
 .hw-session-title { flex: 1 1 12rem; font-weight: 650; }
+.hw-done-by { flex-basis: 100%; margin: 0; }
 .hw-admin-tools { display: flex; gap: 6px; flex-wrap: wrap; }
 .hw-admin { margin-block-start: 24px; padding-block-start: 12px; border-block-start: 1px solid var(--line); }
 .hw-invite-url { width: 100%; padding: 8px; font: inherit; border: 1px solid var(--control-line); border-radius: 5px; background: var(--bg); color: var(--text); }
 .hw-raters { padding-inline-start: 1.2em; }
-@media (max-width: 520px) {
+@media (max-width: 640px) {
   .hw-keys { display: none; }
   .hw-score-label { font-size: .68rem; }
 }

@@ -1,11 +1,12 @@
 /**
- * Handwriting realism rating (docs/runbooks/hw-rating.md). Off unless HW_RATING_ENABLED is "1". Raters are admins and
- * reviewers admitted by a one-time invite; nobody else learns that a session exists. Each rater answers a session's
- * trials in order, one D1 row per answer, with undo of the last answer.
+ * Handwriting rating (docs/runbooks/hw-rating.md). Off unless HW_RATING_ENABLED is "1". Raters are admins and
+ * reviewers admitted by a one-time invite; nobody else learns that a round exists. Each rater gets their own random
+ * order of a round's trials (hidden repeats placed apart from their originals) and answers it step by step, one D1
+ * row per answer, and can go back step by step to change an answer.
  */
-import { HW_SCORES, HW_TIE, type HwHome, type HwQueue, type HwTrial } from "../shared/hw_rating";
+import { HW_SAME, HW_SCORES, type HwHome, type HwQueue, type HwTrial, type HwType } from "../shared/hw_rating";
 import { TERMS_VERSION } from "../shared/terms";
-import { HW_EXPORT_FILE, HW_EXPORT_SQL, hwExport, type HwExportRow } from "../tasks/hw_rating/schema";
+import { HW_EXPORT_FILE, HW_EXPORT_SQL, buildOrder, hwExportLines, type HwExportRow } from "../tasks/hw_rating/schema";
 import { readSession } from "./auth/session";
 import { base64url, hex } from "./crypto";
 import { getReviewer, type ReviewerRow } from "./db";
@@ -21,9 +22,12 @@ export interface HwCtx {
 }
 
 export const INVITE_TTL_MS = 7 * 24 * 3600 * 1000;
+/** Pairs wider than this (width / height) are lines, shown one above the other. */
+const STACK_RATIO = 2.2;
+const PRIVATE = { "cache-control": "private, no-store", "x-robots-tag": "noindex, nofollow" };
 
-const completedSql = `SELECT COUNT(*) FROM hw_rating_answers WHERE session_id=?1 AND rater_id=?2 AND answered_at IS NOT NULL`;
-const revisionSql = `SELECT revision FROM hw_rating_answers WHERE session_id=?1 AND rater_id=?2 AND position=`;
+const completedSql = `SELECT COUNT(*) FROM hw_rating_answers WHERE round_id=?1 AND rater_id=?2 AND answered_at IS NOT NULL`;
+const revisionSql = `SELECT revision FROM hw_rating_answers WHERE round_id=?1 AND rater_id=?2 AND step=`;
 
 function enabled(env: Env) {
   if (env.HW_RATING_ENABLED !== "1") throw new HttpError(404, "not_found");
@@ -45,7 +49,7 @@ async function isRater(env: Env, id: string) {
   return admin(env, id) || (await env.DB.prepare("SELECT 1 AS ok FROM hw_raters WHERE reviewer_id=?1").bind(id).first("ok")) === 1;
 }
 
-/** A rater who accepted the current terms. Anyone else gets the same 404 as a missing session. */
+/** A rater who accepted the current terms. Anyone else gets the same 404 as a missing round. */
 async function rater(ctx: HwCtx, write: boolean): Promise<string> {
   enabled(ctx.env);
   const reviewer = await signedIn(ctx);
@@ -65,43 +69,70 @@ async function adminOnly(ctx: HwCtx, write: boolean): Promise<string> {
   return reviewer.id;
 }
 
-async function openSession(db: D1Database, id: string) {
-  const row = await db.prepare("SELECT id FROM hw_rating_sessions WHERE id=?1 AND status='open'").bind(id).first<{ id: string }>();
+async function openRound(db: D1Database, id: string) {
+  const row = await db.prepare("SELECT id FROM hw_rating_rounds WHERE id=?1 AND status='open'").bind(id).first<{ id: string }>();
   if (!row) throw new HttpError(404, "not_found");
 }
 
-/** The display order is fixed per rater and trial, so reloads, retries and undo show the same sides. */
-async function swapped(session: string, reviewer: string, position: number): Promise<number> {
-  const salt = new TextEncoder().encode(JSON.stringify(["hw", session, reviewer, position]));
+const random = () => crypto.getRandomValues(new Uint32Array(1))[0]! / 2 ** 32;
+
+/** Write the rater's order of the round the first time they open it. A concurrent second call writes nothing. */
+export async function ensureOrder(db: D1Database, round: string, reviewer: string, rand: () => number = random) {
+  const has = await db.prepare("SELECT 1 AS ok FROM hw_rating_order WHERE round_id=?1 AND rater_id=?2 LIMIT 1").bind(round, reviewer).first("ok");
+  if (has === 1) return;
+  const { results } = await db.prepare("SELECT position, task_id, repeat FROM hw_rating_trials WHERE round_id=?1")
+    .bind(round).all<{ position: number; task_id: string; repeat: number }>();
+  const original = new Map(results.filter((r) => !r.repeat).map((r) => [r.task_id, r.position]));
+  const order = buildOrder(results.map((r) => ({ position: r.position, repeatOf: r.repeat ? original.get(r.task_id) ?? null : null })), rand);
+  await db.prepare(`INSERT OR IGNORE INTO hw_rating_order (round_id, rater_id, step, position)
+    SELECT ?1, ?2, CAST(key AS INTEGER) + 1, value FROM json_each(?3)
+    WHERE NOT EXISTS (SELECT 1 FROM hw_rating_order WHERE round_id=?1 AND rater_id=?2)`).bind(round, reviewer, JSON.stringify(order)).run();
+}
+
+/** The display order is fixed per rater and trial, so reloads, retries and going back show the same sides. */
+async function swapped(round: string, reviewer: string, position: number): Promise<number> {
+  const salt = new TextEncoder().encode(JSON.stringify(["hw", round, reviewer, position]));
   return new Uint8Array(await crypto.subtle.digest("SHA-256", salt))[0]! % 2;
 }
 
-interface TrialRow { position: number; kind: "pair" | "score"; unit: "glyph" | "line"; prompt: string | null }
+interface TrialRow {
+  step: number; position: number; type: HwType; text: string | null; cells: number | null; grid_cols: number | null;
+  grid_rows: number | null; labels: string | null; cell_order: "rtl" | "ltr" | null; width: number; height: number;
+}
 
-function trialView(session: string, row: TrialRow, revision: number): HwTrial {
-  const base = `/api/hw-rating/s/${session}/t/${row.position}/image`;
+function trialView(round: string, row: TrialRow, revision: number): HwTrial {
+  const base = `/api/hw-rating/r/${round}/t/${row.step}/image`;
   return {
-    position: row.position, revision, kind: row.kind, unit: row.unit, prompt: row.prompt,
-    images: row.kind === "pair" ? [`${base}/0`, `${base}/1`] : [`${base}/0`],
+    step: row.step, revision, type: row.type, text: row.text,
+    images: row.type === "pair" ? [`${base}/0`, `${base}/1`] : [`${base}/0`],
+    layout: row.width / row.height > STACK_RATIO ? "stack" : "side",
+    grid: row.type === "sheet" ? { cells: row.cells!, cols: row.grid_cols!, rows: row.grid_rows!,
+      labels: JSON.parse(row.labels!) as string[], order: row.cell_order ?? "rtl" } : null,
   };
 }
 
-export async function hwState(db: D1Database, session: string, reviewer: string): Promise<HwQueue> {
-  const head = (await db.prepare(`WITH p AS (SELECT (SELECT trials FROM hw_rating_sessions WHERE id=?1) AS total, (${completedSql}) AS completed)
+export async function hwState(db: D1Database, round: string, reviewer: string): Promise<HwQueue> {
+  const head = (await db.prepare(`WITH p AS (SELECT (SELECT trials FROM hw_rating_rounds WHERE id=?1) AS total, (${completedSql}) AS completed)
     SELECT total, completed, (${revisionSql} completed) AS previous_revision,
-      COALESCE((${revisionSql} completed+1),0) AS current_revision, COALESCE((${revisionSql} completed+2),0) AS next_revision
-    FROM p`).bind(session, reviewer).first<{
-      total: number; completed: number; previous_revision: number | null; current_revision: number; next_revision: number;
+      COALESCE((${revisionSql} completed+1),0) AS current_revision, COALESCE((${revisionSql} completed+2),0) AS next_revision,
+      (SELECT AVG(latency_ms) FROM hw_rating_answers WHERE round_id=?1 AND rater_id=?2 AND answered_at IS NOT NULL AND skipped=0) AS avg_ms
+    FROM p`).bind(round, reviewer).first<{
+      total: number; completed: number; previous_revision: number | null; current_revision: number; next_revision: number; avg_ms: number | null;
     }>())!;
-  const { results } = await db.prepare(`SELECT position, kind, unit, prompt FROM hw_rating_trials
-    WHERE session_id=?1 AND position IN (?2, ?3) ORDER BY position`).bind(session, head.completed + 1, head.completed + 2).all<TrialRow>();
-  const at = (p: number) => results.find((r) => r.position === p);
+  const { results } = await db.prepare(`SELECT o.step, t.position, t.type, t.text, t.cells, t.grid_cols, t.grid_rows, t.labels, t.cell_order,
+      i.width, i.height
+    FROM hw_rating_order o JOIN hw_rating_trials t ON t.round_id=o.round_id AND t.position=o.position
+      JOIN hw_rating_images i ON i.round_id=t.round_id AND i.path=t.image_a
+    WHERE o.round_id=?1 AND o.rater_id=?2 AND o.step IN (?3, ?4) ORDER BY o.step`)
+    .bind(round, reviewer, head.completed + 1, head.completed + 2).all<TrialRow>();
+  const at = (s: number) => results.find((r) => r.step === s);
   const current = at(head.completed + 1), next = at(head.completed + 2);
   return {
     total: head.total, completed: head.completed,
-    current: current ? trialView(session, current, head.current_revision) : null,
-    next: next ? trialView(session, next, head.next_revision) : null,
-    previous: head.previous_revision === null ? null : { position: head.completed, revision: head.previous_revision },
+    avg_s: head.avg_ms === null ? null : Math.round(head.avg_ms / 100) / 10,
+    current: current ? trialView(round, current, head.current_revision) : null,
+    next: next ? trialView(round, next, head.next_revision) : null,
+    previous: head.previous_revision === null ? null : { step: head.completed, revision: head.previous_revision },
   };
 }
 
@@ -110,63 +141,77 @@ function revisionOf(value: unknown): number {
   return value;
 }
 
-export async function hwAnswer(db: D1Database, session: string, reviewer: string, position: number, body: Record<string, unknown>, now: number) {
+const bad = () => new HttpError(400, "invalid_answer");
+const score = (x: unknown) => { if (!HW_SCORES.includes(x as 1)) throw bad(); return x as number; };
+
+export async function hwAnswer(db: D1Database, round: string, reviewer: string, step: number, body: Record<string, unknown>, now: number) {
   const revision = revisionOf(body.revision);
-  const { latency_ms, value, skip, flag } = body;
+  const { latency_ms, choice, readable, realism, bad_cells, skip, broken } = body;
   if (typeof latency_ms !== "number" || !Number.isSafeInteger(latency_ms) || latency_ms < 0 || latency_ms > 86_400_000 ||
-    (skip !== undefined && typeof skip !== "boolean") || (flag !== undefined && typeof flag !== "boolean")) {
-    throw new HttpError(400, "invalid_answer");
-  }
-  const trial = await db.prepare("SELECT kind FROM hw_rating_trials WHERE session_id=?1 AND position=?2")
-    .bind(session, position).first<{ kind: "pair" | "score" }>();
+    (skip !== undefined && typeof skip !== "boolean") || (broken !== undefined && typeof broken !== "boolean")) throw bad();
+  const trial = await db.prepare(`SELECT t.position, t.type, t.cells FROM hw_rating_order o
+      JOIN hw_rating_trials t ON t.round_id=o.round_id AND t.position=o.position
+    WHERE o.round_id=?1 AND o.rater_id=?2 AND o.step=?3`).bind(round, reviewer, step).first<{ position: number; type: HwType; cells: number | null }>();
   if (!trial) throw new HttpError(404, "not_found");
-  const swap = trial.kind === "pair" ? await swapped(session, reviewer, position) : 0;
-  let stored: number | null = null;
-  if (skip === true) {
-    if (value !== undefined) throw new HttpError(400, "invalid_answer");
-  } else if (trial.kind === "pair") {
-    if (value !== 0 && value !== 1 && value !== HW_TIE) throw new HttpError(400, "invalid_answer");
-    stored = value === HW_TIE ? HW_TIE : value ^ swap;
+  const swap = trial.type === "pair" ? await swapped(round, reviewer, trial.position) : 0;
+  const answer = { choice: null as number | null, readable: null as number | null, realism: null as number | null, bad_cells: null as string | null };
+  if (skip === true || broken === true) {
+    if ([choice, readable, realism, bad_cells].some((x) => x !== undefined)) throw bad();
+  } else if (trial.type === "pair") {
+    if (choice !== 0 && choice !== 1 && choice !== HW_SAME) throw bad();
+    answer.choice = choice === HW_SAME ? HW_SAME : choice ^ swap;
+  } else if (trial.type === "line") {
+    if (typeof readable !== "boolean") throw bad();
+    answer.readable = readable ? 1 : 0;
+    answer.realism = score(realism);
   } else {
-    if (!HW_SCORES.includes(value as 1)) throw new HttpError(400, "invalid_answer");
-    stored = value as number;
+    answer.realism = score(realism);
+    const cells = bad_cells ?? [];
+    if (!Array.isArray(cells) || cells.length > trial.cells! || new Set(cells).size !== cells.length ||
+      !cells.every((c) => Number.isInteger(c) && c >= 0 && c < trial.cells!)) throw bad();
+    answer.bad_cells = JSON.stringify([...(cells as number[])].sort((a, b) => a - b));
   }
-  // The position and revision predicates are in the write, so a retry or a stale tab cannot answer another trial.
-  await db.prepare(`INSERT INTO hw_rating_answers (session_id,rater_id,position,revision,value,skipped,flagged,swapped,latency_ms,answered_at)
-    SELECT ?1,?2,?3,?4+1,?5,?6,?7,?8,?9,?10
-    WHERE ?3=(${completedSql})+1 AND ?4=COALESCE((${revisionSql} ?3),0)
-      AND EXISTS (SELECT 1 FROM hw_rating_sessions WHERE id=?1 AND status='open')
-    ON CONFLICT(session_id,rater_id,position) DO UPDATE SET revision=excluded.revision, value=excluded.value,
-      skipped=excluded.skipped, flagged=excluded.flagged, swapped=excluded.swapped, latency_ms=excluded.latency_ms,
-      answered_at=excluded.answered_at`)
-    .bind(session, reviewer, position, revision, stored, skip === true ? 1 : 0, flag === true ? 1 : 0, swap, latency_ms, now).run();
-  return hwState(db, session, reviewer);
+  // The step and revision predicates are in the write, so a retry or a stale tab cannot answer another trial.
+  await db.prepare(`INSERT INTO hw_rating_answers (round_id,rater_id,step,position,revision,choice,readable,realism,bad_cells,
+      skipped,broken,swapped,changed,latency_ms,answered_at)
+    SELECT ?1,?2,?3,?4,?5+1,?6,?7,?8,?9,?10,?11,?12,0,?13,?14
+    WHERE ?3=(${completedSql})+1 AND ?5=COALESCE((${revisionSql} ?3),0)
+      AND EXISTS (SELECT 1 FROM hw_rating_rounds WHERE id=?1 AND status='open')
+    ON CONFLICT(round_id,rater_id,step) DO UPDATE SET revision=excluded.revision, choice=excluded.choice,
+      readable=excluded.readable, realism=excluded.realism, bad_cells=excluded.bad_cells, skipped=excluded.skipped,
+      broken=excluded.broken, swapped=excluded.swapped, changed=hw_rating_answers.changed+1,
+      latency_ms=excluded.latency_ms, answered_at=excluded.answered_at`)
+    .bind(round, reviewer, step, trial.position, revision, answer.choice, answer.readable, answer.realism, answer.bad_cells,
+      skip === true || broken === true ? 1 : 0, broken === true ? 1 : 0, swap, latency_ms, now).run();
+  return hwState(db, round, reviewer);
 }
 
-export async function hwUndo(db: D1Database, session: string, reviewer: string, position: number, body: Record<string, unknown>) {
+/** Go back one step: the last answer is cleared and its trial shown again; answering it again counts as a change. */
+export async function hwUndo(db: D1Database, round: string, reviewer: string, step: number, body: Record<string, unknown>) {
   const revision = revisionOf(body.revision);
-  await db.prepare(`UPDATE hw_rating_answers SET revision=revision+1, value=NULL, skipped=0, flagged=0, latency_ms=NULL, answered_at=NULL
-    WHERE session_id=?1 AND rater_id=?2 AND position=?3 AND revision=?4 AND answered_at IS NOT NULL AND ?3=(${completedSql})
-      AND EXISTS (SELECT 1 FROM hw_rating_sessions WHERE id=?1 AND status='open')`)
-    .bind(session, reviewer, position, revision).run();
-  return hwState(db, session, reviewer);
+  await db.prepare(`UPDATE hw_rating_answers SET revision=revision+1, choice=NULL, readable=NULL, realism=NULL, bad_cells=NULL,
+      skipped=0, broken=0, latency_ms=NULL, answered_at=NULL
+    WHERE round_id=?1 AND rater_id=?2 AND step=?3 AND revision=?4 AND answered_at IS NOT NULL AND ?3=(${completedSql})
+      AND EXISTS (SELECT 1 FROM hw_rating_rounds WHERE id=?1 AND status='open')`)
+    .bind(round, reviewer, step, revision).run();
+  return hwState(db, round, reviewer);
 }
 
-/** Only the previous, current and next trial's images are served, from the private bucket, never cached. */
-export async function hwImage(env: Env, session: string, reviewer: string, position: number, slot: number): Promise<Response> {
-  const row = await env.DB.prepare(`SELECT t.kind, ia.r2_key AS key_a, ia.content_type AS type_a, ib.r2_key AS key_b, ib.content_type AS type_b
-    FROM hw_rating_trials t
-      JOIN hw_rating_items ia ON ia.session_id=t.session_id AND ia.item_id=t.item_a
-      LEFT JOIN hw_rating_items ib ON ib.session_id=t.session_id AND ib.item_id=t.item_b
-    WHERE t.session_id=?1 AND t.position=?3 AND ?3 BETWEEN (${completedSql}) AND (${completedSql})+2`)
-    .bind(session, reviewer, position).first<{ kind: string; key_a: string; type_a: string; key_b: string | null; type_b: string | null }>();
-  if (!row || (row.kind === "score" && slot !== 0) || !env.RESTRICTED_REFERENCE_MEDIA) throw new HttpError(404, "not_found");
-  const second = row.kind === "pair" && (slot === 1) !== (await swapped(session, reviewer, position) === 1);
+/** Only the previous, current and next step's images are served, from the private bucket, never cached or indexed. */
+export async function hwImage(env: Env, round: string, reviewer: string, step: number, slot: number): Promise<Response> {
+  const row = await env.DB.prepare(`SELECT t.position, t.type, ia.r2_key AS key_a, ia.content_type AS type_a, ib.r2_key AS key_b, ib.content_type AS type_b
+    FROM hw_rating_order o JOIN hw_rating_trials t ON t.round_id=o.round_id AND t.position=o.position
+      JOIN hw_rating_images ia ON ia.round_id=t.round_id AND ia.path=t.image_a
+      LEFT JOIN hw_rating_images ib ON ib.round_id=t.round_id AND ib.path=t.image_b
+    WHERE o.round_id=?1 AND o.rater_id=?2 AND o.step=?3 AND ?3 BETWEEN (${completedSql}) AND (${completedSql})+2`)
+    .bind(round, reviewer, step).first<{ position: number; type: HwType; key_a: string; type_a: string; key_b: string | null; type_b: string | null }>();
+  if (!row || (row.type !== "pair" && slot !== 0) || !env.RESTRICTED_REFERENCE_MEDIA) throw new HttpError(404, "not_found");
+  const second = row.type === "pair" && (slot === 1) !== (await swapped(round, reviewer, row.position) === 1);
   const object = await env.RESTRICTED_REFERENCE_MEDIA.get(second ? row.key_b! : row.key_a);
   if (!object) throw new HttpError(404, "not_found");
   return new Response(object.body, { headers: {
-    "content-type": (second ? row.type_b : row.type_a) ?? "application/octet-stream",
-    "cache-control": "private, no-store", "x-content-type-options": "nosniff", "cross-origin-resource-policy": "same-origin",
+    ...PRIVATE, "content-type": (second ? row.type_b : row.type_a) ?? "application/octet-stream",
+    "x-content-type-options": "nosniff", "cross-origin-resource-policy": "same-origin",
   } });
 }
 
@@ -176,37 +221,46 @@ export async function home(ctx: HwCtx): Promise<Response> {
   enabled(ctx.env);
   const reviewer = await signedIn(ctx);
   const isAdmin = admin(ctx.env, reviewer.id);
-  if (!(await isRater(ctx.env, reviewer.id))) return json({ rater: false, admin: false, sessions: [] } satisfies HwHome);
+  if (!(await isRater(ctx.env, reviewer.id))) return json({ rater: false, admin: false, self: null, rounds: [] } satisfies HwHome);
   enforce(LIMITS.hwReadMinute, reviewer.id, ctx.now);
-  const { results } = await ctx.env.DB.prepare(`SELECT s.id, s.title, s.status, s.trials AS total,
-      (SELECT COUNT(*) FROM hw_rating_answers a WHERE a.session_id=s.id AND a.rater_id=?1 AND a.answered_at IS NOT NULL) AS completed
-    FROM hw_rating_sessions s WHERE s.status='open' OR (?2=1 AND s.status='closed') ORDER BY s.imported_at DESC, s.id`)
-    .bind(reviewer.id, isAdmin ? 1 : 0).all<HwHome["sessions"][number]>();
-  return json({ rater: true, admin: isAdmin, sessions: results } satisfies HwHome);
+  const [rounds, done] = await ctx.env.DB.batch([
+    ctx.env.DB.prepare(`SELECT id, title, status, trials AS total FROM hw_rating_rounds
+      WHERE status='open' OR (?1=1 AND status='closed') ORDER BY imported_at DESC, id`).bind(isAdmin ? 1 : 0),
+    ctx.env.DB.prepare(`SELECT a.round_id, a.rater_id AS id, COUNT(*) AS done FROM hw_rating_answers a
+      JOIN hw_rating_rounds r ON r.id=a.round_id AND (r.status='open' OR (?1=1 AND r.status='closed'))
+      WHERE a.answered_at IS NOT NULL GROUP BY a.round_id, a.rater_id ORDER BY a.rater_id`).bind(isAdmin ? 1 : 0),
+  ]);
+  const counts = done!.results as { round_id: string; id: string; done: number }[];
+  const list = (rounds!.results as { id: string; title: string; status: "open" | "closed"; total: number }[]).map((r) => {
+    const raters = counts.filter((c) => c.round_id === r.id).map(({ id, done: n }) => ({ id, done: n }));
+    return { ...r, completed: raters.find((c) => c.id === reviewer.id)?.done ?? 0, raters };
+  });
+  return json({ rater: true, admin: isAdmin, self: reviewer.id, rounds: list } satisfies HwHome);
 }
 
-export async function next(ctx: HwCtx, session: string): Promise<Response> {
+export async function next(ctx: HwCtx, round: string): Promise<Response> {
   const reviewer = await rater(ctx, false);
-  await openSession(ctx.env.DB, session);
-  return json(await hwState(ctx.env.DB, session, reviewer));
+  await openRound(ctx.env.DB, round);
+  await ensureOrder(ctx.env.DB, round, reviewer);
+  return json(await hwState(ctx.env.DB, round, reviewer));
 }
 
-export async function answer(ctx: HwCtx, session: string, position: number): Promise<Response> {
+export async function answer(ctx: HwCtx, round: string, step: number): Promise<Response> {
   const reviewer = await rater(ctx, true);
-  await openSession(ctx.env.DB, session);
-  return json(await hwAnswer(ctx.env.DB, session, reviewer, position, await readJson(ctx.request), ctx.now));
+  await openRound(ctx.env.DB, round);
+  return json(await hwAnswer(ctx.env.DB, round, reviewer, step, await readJson(ctx.request), ctx.now));
 }
 
-export async function undo(ctx: HwCtx, session: string, position: number): Promise<Response> {
+export async function undo(ctx: HwCtx, round: string, step: number): Promise<Response> {
   const reviewer = await rater(ctx, true);
-  await openSession(ctx.env.DB, session);
-  return json(await hwUndo(ctx.env.DB, session, reviewer, position, await readJson(ctx.request)));
+  await openRound(ctx.env.DB, round);
+  return json(await hwUndo(ctx.env.DB, round, reviewer, step, await readJson(ctx.request)));
 }
 
-export async function image(ctx: HwCtx, session: string, position: number, slot: number): Promise<Response> {
+export async function image(ctx: HwCtx, round: string, step: number, slot: number): Promise<Response> {
   const reviewer = await rater(ctx, false);
-  await openSession(ctx.env.DB, session);
-  return hwImage(ctx.env, session, reviewer, position, slot);
+  await openRound(ctx.env.DB, round);
+  return hwImage(ctx.env, round, reviewer, step, slot);
 }
 
 export async function createInvite(ctx: HwCtx): Promise<Response> {
@@ -254,30 +308,28 @@ export async function removeRater(ctx: HwCtx, id: string): Promise<Response> {
   return roster(ctx);
 }
 
-export async function setStatus(ctx: HwCtx, session: string): Promise<Response> {
+export async function setStatus(ctx: HwCtx, round: string): Promise<Response> {
   await adminOnly(ctx, true);
   const { status } = await readJson(ctx.request);
   if (status !== "open" && status !== "closed") throw new HttpError(400, "invalid_status");
-  const res = await ctx.env.DB.prepare("UPDATE hw_rating_sessions SET status=?2 WHERE id=?1").bind(session, status).run();
+  const res = await ctx.env.DB.prepare("UPDATE hw_rating_rounds SET status=?2 WHERE id=?1").bind(round, status).run();
   if (!res.meta.changes) throw new HttpError(404, "not_found");
   return json({ ok: true, status });
 }
 
-export async function exportRatings(db: D1Database, session: string, now: number) {
-  const meta = await db.prepare("SELECT id, title, manifest_sha256, trials FROM hw_rating_sessions WHERE id=?1")
-    .bind(session).first<{ id: string; title: string; manifest_sha256: string; trials: number }>();
+export async function exportLines(db: D1Database, round: string): Promise<string[]> {
+  const meta = await db.prepare("SELECT id, round_sha256, manifest_sha256 FROM hw_rating_rounds WHERE id=?1")
+    .bind(round).first<{ id: string; round_sha256: string; manifest_sha256: string | null }>();
   if (!meta) throw new HttpError(404, "not_found");
-  const [rows, items] = await db.batch([
-    db.prepare(HW_EXPORT_SQL).bind(session),
-    db.prepare("SELECT item_id, unit, sha256, meta_json FROM hw_rating_items WHERE session_id=?1 ORDER BY item_id").bind(session),
-  ]);
-  return hwExport(meta, rows!.results as unknown as HwExportRow[],
-    items!.results as unknown as { item_id: string; unit: "glyph" | "line"; sha256: string; meta_json: string }[], new Date(now).toISOString());
+  const { results } = await db.prepare(HW_EXPORT_SQL).bind(round).all<HwExportRow>();
+  return hwExportLines(meta, results);
 }
 
-export async function exportRoute(ctx: HwCtx, session: string): Promise<Response> {
+export async function exportRoute(ctx: HwCtx, round: string): Promise<Response> {
   await adminOnly(ctx, false);
-  return json(await exportRatings(ctx.env.DB, session, ctx.now), 200, {
-    "content-disposition": `attachment; filename="${session}-${HW_EXPORT_FILE}"`, "cache-control": "private, no-store",
-  });
+  const lines = await exportLines(ctx.env.DB, round);
+  return new Response(lines.map((l) => l + "\n").join(""), { headers: {
+    ...PRIVATE, "content-type": "application/x-ndjson; charset=utf-8",
+    "content-disposition": `attachment; filename="${round}-${HW_EXPORT_FILE}"`,
+  } });
 }

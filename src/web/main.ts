@@ -188,7 +188,7 @@ async function route(): Promise<void> {
   if (hash === "hw" || hash.startsWith("hw/")) {
     const hooks = { needTerms, signedOut, where: (line: string | null) => setWhere(whereTitle, line) };
     const join = /^hw\/join\/([A-Za-z0-9_-]{20,40})$/.exec(hash);
-    const rate = /^hw\/s\/([A-Za-z0-9._-]{1,100})$/.exec(hash);
+    const rate = /^hw\/r\/([A-Za-z0-9._-]{1,100})$/.exec(hash);
     const view = join ? hwJoinView(join[1]!, hooks) : rate ? hwRateView(rate[1]!, hooks) : hwHomeView(hooks);
     show("task", view.el);
     setWhere(t("hw_title"));

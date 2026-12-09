@@ -1436,10 +1436,6 @@
   "אמור להיות: {text}",
   "Meant to show: {text}"
  ],
- "hw_this_one": [
-  "זה",
-  "This one"
- ],
  "hw_tie": [
   "אותו הדבר",
   "About the same"
@@ -1475,18 +1471,6 @@
  "hw_flag_hint": [
   "אות או טקסט שגויים, לא קריא, או חיתוך גרוע",
   "Wrong letter or text, unreadable, or a bad crop"
- ],
- "hw_keys_pair_glyph": [
-  "מקשים: ← או → לבחירה, ↑ או = לאותו הדבר, S דילוג, X פגום, Backspace ביטול.",
-  "Keys: ← or → to choose, ↑ or = for about the same, S skip, X broken, Backspace undo."
- ],
- "hw_keys_pair_line": [
-  "מקשים: ↑ לעליון, ↓ לתחתון, = לאותו הדבר, S דילוג, X פגום, Backspace ביטול.",
-  "Keys: ↑ for the top one, ↓ for the bottom one, = for about the same, S skip, X broken, Backspace undo."
- ],
- "hw_keys_score": [
-  "מקשים: 1–5 לציון, S דילוג, X פגום, Backspace ביטול.",
-  "Keys: 1–5 to score, S skip, X broken, Backspace undo."
  ],
  "hw_admin_h": [
   "ניהול",
@@ -1531,5 +1515,49 @@
  "hw_close": [
   "סגירה",
   "Close"
+ ],
+ "hw_line_q": [
+  "האם זה קריא כטקסט?",
+  "Readable as the text?"
+ ],
+ "hw_yes": [
+  "כן",
+  "Yes"
+ ],
+ "hw_no": [
+  "לא",
+  "No"
+ ],
+ "hw_sheet_q": [
+  "סמנו כל אות שגויה או לא טבעית",
+  "Tap any letter that is wrong or unnatural"
+ ],
+ "hw_submit": [
+  "סיום",
+  "Done"
+ ],
+ "hw_marked": [
+  "סומנו: {list}",
+  "Marked: {list}"
+ ],
+ "hw_avg": [
+  "{s} שניות לפריט",
+  "{s} s per item"
+ ],
+ "hw_done_by": [
+  "בוצעו לפי מדרג:",
+  "Done per rater:"
+ ],
+ "hw_keys_pair": [
+  "מקשים: A או ← ל־A, ‏B או → ל־B, = לאותו הדבר, S דילוג, X פגום, Backspace חזרה.",
+  "Keys: A or ← for A, B or → for B, = for about the same, S skip, X broken, Backspace back."
+ ],
+ "hw_keys_line": [
+  "מקשים: Y או N לקריאוּת, 1–5 לציון, S דילוג, X פגום, Backspace חזרה.",
+  "Keys: Y or N for readable, 1–5 to score, S skip, X broken, Backspace back."
+ ],
+ "hw_keys_sheet": [
+  "מקשים: 1–5 לציון הסגנון, הקשה על אות לסימון, Enter לסיום, S דילוג, X פגום, Backspace חזרה.",
+  "Keys: 1–5 for the style, tap a letter to mark it, Enter when done, S skip, X broken, Backspace back."
  ]
 }

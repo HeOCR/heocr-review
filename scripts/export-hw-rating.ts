@@ -1,12 +1,12 @@
 /**
- * Export a handwriting rating round (docs/runbooks/hw-rating.md) as hw_ratings_export.v1, written in mode 0600.
+ * Export a handwriting rating round (docs/runbooks/hw-rating.md) as JSONL, one row per rater and task, mode 0600.
  *
- *   npx tsx scripts/export-hw-rating.ts --session <id> --out <file> [--target local|production --yes-production]
+ *   npx tsx scripts/export-hw-rating.ts --round <id> --out <file.jsonl> [--target local|production --yes-production]
  *
- * It reads D1 only. The same file is available to an admin in the app (Download ratings).
+ * It reads D1 only. An admin can download the same file in the app (Download ratings).
  */
 import { chmodSync, writeFileSync } from "node:fs";
-import { HW_EXPORT_SQL, hwExport, type HwExportRow } from "../src/tasks/hw_rating/schema";
+import { HW_EXPORT_SQL, hwExportLines, type HwExportRow } from "../src/tasks/hw_rating/schema";
 import { parseArgs, str, target } from "./lib/args";
 import { inline, lit } from "./lib/sql";
 import { d1Query } from "./lib/wrangler";
@@ -14,19 +14,18 @@ import { d1Query } from "./lib/wrangler";
 function main() {
   const { flags } = parseArgs(process.argv.slice(2));
   const t = target(flags);
-  const session = str(flags, "session");
-  if (!/^[A-Za-z0-9._-]{1,100}$/.test(session)) throw new Error("invalid --session");
+  const round = str(flags, "round");
+  if (!/^[A-Za-z0-9._-]{1,100}$/.test(round)) throw new Error("invalid --round");
   const out = str(flags, "out");
-  const [[meta]] = d1Query<{ id: string; title: string; manifest_sha256: string; trials: number }>(t,
-    `SELECT id, title, manifest_sha256, trials FROM hw_rating_sessions WHERE id=${lit(session)}`) as [[{ id: string; title: string; manifest_sha256: string; trials: number }]];
-  if (!meta) throw new Error(`no round ${session}`);
-  const [rows] = d1Query<HwExportRow>(t, inline(HW_EXPORT_SQL, session));
-  const [items] = d1Query<{ item_id: string; unit: "glyph" | "line"; sha256: string; meta_json: string }>(t,
-    `SELECT item_id, unit, sha256, meta_json FROM hw_rating_items WHERE session_id=${lit(session)} ORDER BY item_id`);
-  const data = hwExport(meta, rows ?? [], items ?? [], new Date().toISOString());
-  writeFileSync(out, JSON.stringify(data, null, 1) + "\n", { mode: 0o600 });
+  type Meta = { id: string; round_sha256: string; manifest_sha256: string | null; trials: number };
+  const [[meta]] = d1Query<Meta>(t, `SELECT id, round_sha256, manifest_sha256, trials FROM hw_rating_rounds WHERE id=${lit(round)}`) as [[Meta]];
+  if (!meta) throw new Error(`no round ${round}`);
+  const [rows] = d1Query<HwExportRow>(t, inline(HW_EXPORT_SQL, round));
+  const lines = hwExportLines(meta, rows ?? []);
+  writeFileSync(out, lines.map((l) => l + "\n").join(""), { mode: 0o600 });
   chmodSync(out, 0o600);
-  console.log(`${out}: ${data.answers.length} answers by ${data.raters.length} rater(s) on ${meta.trials} trials`);
+  const raters = new Set((rows ?? []).map((r) => r.rater_id)).size;
+  console.log(`${out}: ${lines.length} rows by ${raters} rater(s) on ${meta.trials} trials`);
 }
 
 try { main(); } catch (e) { console.error(e instanceof Error ? e.message : e); process.exit(1); }

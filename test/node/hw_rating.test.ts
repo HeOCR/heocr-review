@@ -1,70 +1,114 @@
 import { describe, expect, it } from "vitest";
-import { importSql, type PreparedItem } from "../../scripts/import-hw-rating";
-import { hwExport, manifestProblems, parseManifest } from "../../src/tasks/hw_rating/schema";
+import { dimensions, importSql, repeatsOf, type PreparedImage } from "../../scripts/import-hw-rating";
+import { cellIndex } from "../../src/shared/hw_rating";
+import { buildOrder, hwExportLines, parseRound, type HwExportRow } from "../../src/tasks/hw_rating/schema";
 
 const sha = (n: number) => n.toString(16).padStart(64, "0");
-type Item = { item_id: string; unit: "glyph" | "line"; path: string; sha256: string; meta?: Record<string, unknown> };
-type Trial = { trial_id: string; kind: string; item_a: string; item_b?: string; prompt?: string };
-const manifest = (): { schema: string; session_id: string; title: string; items: Item[]; trials: Trial[] } => ({
-  schema: "hw_rating_manifest.v1",
-  session_id: "round-1",
-  title: "Glyphs, round 1",
-  items: [
-    { item_id: "real-1", unit: "glyph", path: "images/real-1.png", sha256: sha(1), meta: { source: "real" } },
-    { item_id: "gen-1", unit: "glyph", path: "images/gen-1.png", sha256: sha(2), meta: { arm: "v2" } },
-    { item_id: "line-1", unit: "line", path: "images/line-1.webp", sha256: sha(3) },
-  ],
-  trials: [
-    { trial_id: "p1", kind: "pair", item_a: "real-1", item_b: "gen-1", prompt: "א" },
-    { trial_id: "s1", kind: "score", item_a: "line-1" },
+const round = (): Record<string, unknown> & { tasks: Record<string, unknown>[] } => ({
+  round: "hw-r04", created: "2026-12-09", manifest_sha256: "abc123",
+  tasks: [
+    { id: "p-0001", type: "pair", a: "img/p-0001-a.png", b: "img/p-0001-b.png", text: "שורת יעד", question: "realism" },
+    { id: "l-0001", type: "line", image: "img/l-0001.png", text: "שורת יעד", anchor: "real" },
+    { id: "s-0001", type: "sheet", image: "img/s-0001.png", cells: 27, grid: [9, 3], labels: "אבגדהוזחטיכךלמםנןסעפףצץקרשת" },
   ],
 });
 
-describe("hw_rating_manifest.v1", () => {
-  it("accepts a well-formed round", () => {
-    expect(manifestProblems(manifest())).toEqual([]);
-    expect(parseManifest(manifest()).session_id).toBe("round-1");
+describe("round.json", () => {
+  it("accepts heocr-hw's example and keeps the other fields as metadata", () => {
+    const r = parseRound(round());
+    expect(r).toMatchObject({ round: "hw-r04", title: "hw-r04", manifest_sha256: "abc123" });
+    expect(r.images).toEqual(["img/p-0001-a.png", "img/p-0001-b.png", "img/l-0001.png", "img/s-0001.png"]);
+    expect(r.tasks[0]).toMatchObject({ type: "pair", a: "img/p-0001-a.png", b: "img/p-0001-b.png", meta: { question: "realism" } });
+    expect(r.tasks[1]).toMatchObject({ type: "line", a: "img/l-0001.png", b: null, meta: { anchor: "real" } });
+    expect(r.tasks[2]!.sheet).toMatchObject({ cells: 27, cols: 9, rows: 3, order: "rtl" });
+    expect(r.tasks[2]!.sheet!.labels).toHaveLength(27);
   });
 
   it("names every problem", () => {
-    const m = manifest();
-    m.items.push({ ...m.items[0]!, item_id: "dup-bytes" });
-    m.items.push({ item_id: "odd", unit: "word" as "glyph", path: "../x.png", sha256: "X" });
-    m.trials.push({ trial_id: "p1", kind: "pair", item_a: "real-1", item_b: "line-1" });
-    m.trials.push({ trial_id: "self", kind: "pair", item_a: "gen-1", item_b: "gen-1" });
-    m.trials.push({ trial_id: "s2", kind: "score", item_a: "gen-1", item_b: "real-1" });
-    const problems = manifestProblems(m).join("\n");
-    for (const text of ["repeats the bytes", "unit must be glyph or line", "path must be", "not a lowercase SHA-256",
-      "trial_id p1 is repeated", "compares a glyph with a line", "compares an item with itself", "a score trial has no item_b",
-      "item(s) are in no trial"]) expect(problems).toContain(text);
-    expect(() => parseManifest(m)).toThrow(/invalid hw_rating_manifest.v1/);
-  });
-
-  it("writes one staged round with the trials in manifest order", () => {
-    const m = parseManifest(manifest());
-    const items: PreparedItem[] = m.items.map((i) => ({ item_id: i.item_id, unit: i.unit, file: "", key: `hw-rating/round-1/${i.sha256}.png`,
-      contentType: "image/png", sha256: i.sha256, meta: JSON.stringify(i.meta ?? {}) }));
-    const sql = importSql(m, sha(9), items, "staged", "2026-12-09T00:00:00Z");
-    expect(sql[0]).toContain("'staged'");
-    expect(sql.filter((s) => s.startsWith("INSERT INTO hw_rating_trials"))).toEqual([
-      expect.stringContaining("'round-1',1,'p1','pair','glyph','real-1','gen-1','א'"),
-      expect.stringContaining("'round-1',2,'s1','score','line','line-1',NULL,NULL"),
-    ]);
+    const r = round();
+    r.tasks.push({ id: "p-0001", type: "pair", a: "img/x.png", b: "img/x.png" });
+    r.tasks.push({ id: "bad-path", type: "line", image: "../secret.png" });
+    r.tasks.push({ id: "bad-grid", type: "sheet", image: "img/s.png", cells: 27, grid: [4, 3], labels: "אבג" });
+    r.tasks.push({ id: "bad-labels", type: "sheet", image: "img/s.png", cells: 3, grid: [3, 1], labels: "אב" });
+    r.tasks.push({ id: "odd", type: "word", image: "img/w.png" });
+    const message = (() => { try { parseRound(r); return ""; } catch (e) { return (e as Error).message; } })();
+    for (const text of ["id p-0001 is repeated", "a pair needs two different images", "bad-path: image must be a relative",
+      "bad-grid: grid must be", "bad-labels: labels must give one label per cell", "odd: type must be"]) expect(message).toContain(text);
   });
 });
 
-describe("hw_ratings_export.v1", () => {
-  it("reports logical outcomes, the side shown first, and ISO times", () => {
-    const base = { trial_id: "p1", position: 1, kind: "pair" as const, unit: "glyph" as const, item_a: "real-1", item_b: "gen-1",
-      prompt: null, rater_id: "rv_00000001", skipped: 0, flagged: 0, latency_ms: 400, answered_at: Date.UTC(2026, 11, 9) };
-    const out = hwExport({ id: "round-1", title: "t", manifest_sha256: sha(9), trials: 2 }, [
-      { ...base, value: 1, swapped: 1 },
-      { ...base, rater_id: "rv_00000002", value: 2, swapped: 0 },
-      { ...base, trial_id: "s1", kind: "score", item_b: null, value: 5, swapped: 0 },
-    ], [], "2026-12-09T12:00:00.000Z");
-    expect(out.raters).toEqual(["rv_00000001", "rv_00000002"]);
-    expect(out.answers[0]).toMatchObject({ outcome: "b", winner_item_id: "gen-1", shown_first: "gen-1", score: null, answered_at: "2026-12-09T00:00:00.000Z" });
-    expect(out.answers[1]).toMatchObject({ outcome: "tie", winner_item_id: null, shown_first: "real-1" });
-    expect(out.answers[2]).toMatchObject({ kind: "score", outcome: null, score: 5 });
+describe("order and repeats", () => {
+  it("shuffles every task once and puts each repeat after its original", () => {
+    let seed = 7;
+    const rand = () => ((seed = (seed * 48271) % 2147483647) / 2147483647);
+    const trials = [...Array.from({ length: 40 }, (_, i) => ({ position: i + 1, repeatOf: null })),
+      { position: 41, repeatOf: 3 }, { position: 42, repeatOf: 40 }];
+    for (let k = 0; k < 20; k++) {
+      const order = buildOrder(trials, rand);
+      expect([...order].sort((a, b) => a - b)).toEqual(trials.map((t) => t.position));
+      expect(order.indexOf(41)).toBeGreaterThan(order.indexOf(3) + 1);
+      expect(order.indexOf(42)).toBeGreaterThan(order.indexOf(40) + 1);
+    }
+  });
+
+  it("repeats about 5% of the tasks, the same ones on a re-run", () => {
+    const r = round();
+    r.tasks = Array.from({ length: 200 }, (_, i) => ({ id: `l-${i}`, type: "line", image: `img/l-${i}.png` }));
+    const parsed = parseRound(r);
+    const picked = repeatsOf(parsed, sha(5), 0.05);
+    expect(picked).toHaveLength(10);
+    expect(repeatsOf(parsed, sha(5), 0.05)).toEqual(picked);
+    expect(repeatsOf(parseRound(round()), sha(5), 0.05)).toEqual([]);
+  });
+
+  it("writes the tasks then the hidden repeats", () => {
+    const r = parseRound(round());
+    const images: PreparedImage[] = r.images.map((path, i) => ({ path, file: "", key: `hw-rating/hw-r04/${sha(i)}.png`,
+      contentType: "image/png", sha256: sha(i), width: 10, height: 10 }));
+    const sql = importSql(r, sha(9), images, ["l-0001"], "staged", "2026-12-09T00:00:00Z");
+    expect(sql[0]).toContain("'staged',4,");
+    const trials = sql.filter((s) => s.startsWith("INSERT INTO hw_rating_trials"));
+    expect(trials).toHaveLength(4);
+    expect(trials[3]).toContain("'hw-r04',4,'l-0001',1,'line'");
+    expect(trials[2]).toContain(`'["א","ב"`);
+  });
+});
+
+describe("images and cells", () => {
+  it("reads PNG, JPEG and WebP sizes and refuses other bytes", () => {
+    const png = Buffer.alloc(24);
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(png);
+    png.writeUInt32BE(640, 16); png.writeUInt32BE(80, 20);
+    expect(dimensions(png, "image/png")).toEqual({ width: 640, height: 80 });
+    const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x04, 0, 0, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x00, 0x50, 0x02, 0x80, 0, 0, 0]);
+    expect(dimensions(jpeg, "image/jpeg")).toEqual({ width: 640, height: 80 });
+    const webp = Buffer.alloc(30);
+    webp.write("RIFF", 0, "latin1"); webp.write("WEBPVP8X", 8, "latin1"); webp.writeUIntLE(639, 24, 3); webp.writeUIntLE(79, 27, 3);
+    expect(dimensions(webp, "image/webp")).toEqual({ width: 640, height: 80 });
+    expect(dimensions(png, "image/jpeg")).toBeNull();
+  });
+
+  it("counts sheet cells from the top right by default", () => {
+    expect(cellIndex({ cols: 9, order: "rtl" }, 0, 8)).toBe(0);
+    expect(cellIndex({ cols: 9, order: "rtl" }, 1, 0)).toBe(17);
+    expect(cellIndex({ cols: 9, order: "ltr" }, 1, 0)).toBe(9);
+  });
+});
+
+describe("JSONL export", () => {
+  it("writes heocr-hw's row shapes", () => {
+    const base: HwExportRow = { task_id: "p-0001", repeat: 0, type: "pair", meta_json: "{}", rater_id: "rv_00000001", choice: 1, readable: null,
+      realism: null, bad_cells: null, skipped: 0, broken: 0, swapped: 1, changed: 0, latency_ms: 2840, answered_at: Date.UTC(2026, 11, 9, 18, 2, 11, 345) };
+    const lines = hwExportLines({ id: "hw-r04", round_sha256: sha(9), manifest_sha256: "abc123" }, [
+      base,
+      { ...base, task_id: "l-0001", type: "line", meta_json: '{"anchor":"real"}', choice: null, swapped: 0, readable: 1, realism: 4 },
+      { ...base, task_id: "s-0001", type: "sheet", choice: null, swapped: 0, realism: 3, bad_cells: "[4,17]", changed: 2 },
+      { ...base, repeat: 1, choice: null, skipped: 1, broken: 1, swapped: 0 },
+    ]).map((l) => JSON.parse(l));
+    expect(lines[0]).toEqual({ round: "hw-r04", task: "p-0001", type: "pair", rater: "rv_00000001", ms: 2840, ts: "2026-12-09T18:02:11Z",
+      changed: 0, answer: "B", shown_left: "b", manifest_sha256: "abc123", round_sha256: sha(9) });
+    expect(lines[1]).toMatchObject({ type: "line", correct: true, realism: 4, anchor: "real" });
+    expect(lines[2]).toMatchObject({ type: "sheet", realism: 3, bad_cells: [4, 17], changed: 2 });
+    expect(lines[3]).toMatchObject({ repeat: true, skipped: true, broken: true, answer: null, shown_left: "a" });
   });
 });

@@ -1,30 +1,41 @@
 # Handwriting rating
 
-A private rating app for generated handwriting at `https://review.heocr.org/app/#hw`. Raters judge glyph and
-line images in rounds. A round mixes two trial kinds:
+A private rating app for generated handwriting at `https://review.heocr.org/app/#hw`, built to heocr-hw's spec
+(2026-12-09). Raters judge generated Hebrew handwriting in rounds. Their ratings train a realism scorer. Raters never
+type text. A round can mix three task types:
 
-- **pair**: which of two samples looks more like real handwriting, or about the same (a tie);
-- **score**: how real a single sample looks, from 1 (clearly generated) to 5 (cannot tell it from real).
+| Type | Question | Keys (buttons on a phone) |
+| --- | --- | --- |
+| pair | Which of two samples (A, B) looks more like real handwriting, or about the same | `A` / `←` / `1`, `B` / `→` / `2`, `=` / `0` |
+| line | Readable as the text? Yes or no, plus realism 1–5 (sent when both are given) | `Y` / `N`, `1`–`5` |
+| sheet | Realism 1–5 for the whole style, plus a tap on every wrong or unnatural letter in the grid | `1`–`5`, tap or Space, `Enter` |
 
-Every trial can be skipped (`S`) or skipped and marked broken (`X`, a bad crop or the wrong letter), on any keyboard layout. `Backspace`
-undoes the last answer, also after the last trial. On a phone, every action is a button.
+Every task can be skipped (`S`) or marked as a broken image (`X`). Letter keys work on any keyboard layout.
+`Backspace` goes back one step to change an answer. The export keeps the last answer and a `changed` count.
 
-| Trial | Keys |
-| --- | --- |
-| glyph pair (side by side) | `←` / `1` left, `→` / `2` right, `↑` / `=` / `0` about the same |
-| line pair (stacked) | `↑` / `1` upper, `↓` / `2` lower, `=` / `0` about the same |
-| score | `1`–`5` |
+The rest of the behaviour:
 
-The answer times start at the first frame after the images decode. Pair sides are swapped per rater and trial by a
-stable hash, so a rater never learns which side is item A. The export reports logical items, plus which one was
-shown first.
+- **Target text.** The task's `text` is shown above the image, right to left, in a large font.
+- **Pair layout.** Wide line images are stacked A over B, with `↑` and `↓` as extra keys. Other pairs sit side by side,
+  with `↑` meaning "about the same".
+- **Sides.** A and B are swapped per rater and task by a stable hash. The export reports the logical answer and
+  `shown_left`.
+- **Order.** Each rater gets the whole round in their own random order, written once when they first open it.
+- **Hidden repeats.** About 5% of the tasks are repeated in secret for test-retest, at least a few steps after the
+  original.
+- **Anchors.** Tasks marked `"anchor": "real"` look like any other task. The field comes back in the export.
+- **Progress.** The screen shows n of N and the average seconds per item. The rounds page shows how many items each
+  rater has done, with counts only and no scores.
+- **Times.** The answer time starts at the first frame after the images decode.
+- **Saving.** Every answer is saved at once on the server, so a rater can resume on any device.
 
 ## Who can rate
 
 The app is hidden (404 on every route) unless `HW_RATING_ENABLED` is `"1"`. Admins (`ADMIN_REVIEWER_IDS`) can always
 rate. Everyone else needs a one-time invite:
 
-1. An admin opens `#hw` and clicks **Create invite link**. The link works once, for 7 days. Only its SHA-256 is stored.
+1. An admin opens `#hw` and clicks **Create invite link**. The link works once, for 7 days, and only its SHA-256 is
+   stored.
 2. The admin sends the link privately to the rater.
 3. The rater signs in with Google, accepts the terms, and opens the link. The app adds the rater's pseudonym
    (`rv_…`) to `hw_raters`.
@@ -33,88 +44,85 @@ No email is stored. Under **Raters**, an admin sees each rater's pseudonym, join
 stops a rater, and their answers stay in the export. A signed-in user without access gets `{"rater":false}` and no
 rounds.
 
-## Round bundle
+## Round package (heocr-hw → app)
 
-The round lives in a directory holding `manifest.json` and an `images/` folder:
+The package is a directory with `round.json` and the images it names:
 
 ```json
-{
-  "schema": "hw_rating_manifest.v1",
-  "session_id": "hw-r04-glyphs",
-  "title": "Round 4: glyphs",
-  "items": [
-    {"item_id": "real-17", "unit": "glyph", "path": "images/real-17.png", "sha256": "<sha256>", "meta": {"source": "real"}},
-    {"item_id": "gen-17", "unit": "glyph", "path": "images/gen-17.png", "sha256": "<sha256>", "meta": {"arm": "v3"}},
-    {"item_id": "line-2", "unit": "line", "path": "images/line-2.webp", "sha256": "<sha256>"}
-  ],
-  "trials": [
-    {"trial_id": "p-17", "kind": "pair", "item_a": "real-17", "item_b": "gen-17", "prompt": "א"},
-    {"trial_id": "s-2", "kind": "score", "item_a": "line-2", "prompt": "הפגישה נדחתה"}
-  ]
-}
+{"round": "hw-r04", "created": "2026-12-09", "manifest_sha256": "…", "title": "optional, defaults to round",
+ "tasks": [
+  {"id": "p-0001", "type": "pair",  "a": "img/p-0001-a.png", "b": "img/p-0001-b.png", "text": "שורת יעד", "question": "realism"},
+  {"id": "l-0001", "type": "line",  "image": "img/l-0001.png", "text": "שורת יעד", "anchor": "real"},
+  {"id": "s-0001", "type": "sheet", "image": "img/s-0001.png", "cells": 27, "grid": [9, 3], "labels": "אבגדהוזחטיכךלמםנןסעפףצץקרשת"}
+ ]}
 ```
 
-The rules:
+The fields:
 
-- `unit` is `glyph` or `line`.
-- Images are PNG, JPEG, or WebP, at most 2 MB each, with no repeated bytes.
-- A pair compares two items of the same unit.
-- Every item is in a trial.
-- The limits are 5000 items and 5000 trials.
-- Trials are shown in manifest order, so shuffle and interleave them before import.
-- `prompt` is optional text shown above the images (the intended letter or line).
-- `meta` is free JSON, never shown to raters and returned in the export. Put arms, real/generated, and seeds here.
-- Never include personal data or real people's handwriting that is not cleared for this use.
+- `round` and the task ids are 1–100 of `A-Z a-z 0-9 . _ -`.
+- Images are relative paths inside the directory, PNG, JPEG, or WebP, at most 4 MB each. The same file may be used
+  by several tasks.
+- For a sheet:
+  - `grid` is `[columns, rows]`;
+  - `labels` is a string or a list with one label per cell;
+  - cell 0 is at the top right, and cells go row by row to the left. Set `"cell_order": "ltr"` on a task for top-left.
+  - the tap grid is laid over the image in equal cells, so draw the letters in an even grid.
+- Every other task field (`question`, `anchor`, …) is kept as metadata, never shown, and returned in the export.
+- Up to 5000 tasks.
 
 ## Import
 
 Test on a local Worker first (`npm run dev` with `.dev.vars`). There is no preview environment.
 
 ```bash
-npx tsx scripts/import-hw-rating.ts --bundle <dir> --manifest-sha256 <sha256 of manifest.json> --dry-run
-npx tsx scripts/import-hw-rating.ts --bundle <dir> --manifest-sha256 <sha256> --target local --open
-npx tsx scripts/import-hw-rating.ts --bundle <dir> --manifest-sha256 <sha256> --target production --yes-production --open
+npx tsx scripts/import-hw-rating.ts --round <dir> --round-sha256 <sha256 of round.json> --dry-run
+npx tsx scripts/import-hw-rating.ts --round <dir> --round-sha256 <sha256> --target local --open
+npx tsx scripts/import-hw-rating.ts --round <dir> --round-sha256 <sha256> --target production --yes-production --open
 ```
 
-The import checks every image's hash and type and refuses an existing round id. In production it also checks the D1
-daily write budget, which is about two writes per item and per trial. It puts each image in the private
-`heocr-review-protected` bucket at `hw-rating/<session_id>/<sha256>.<ext>`, which the Worker serves only to raters.
-It then writes the round and reads the counts back.
+The import does the following:
 
-Without `--open`, the round is staged and invisible. An admin can open or close a round on the `#hw` page.
+1. Checks `round.json` against the pin, and checks every image's type, size, and dimensions.
+2. Adds the hidden repeats. `--repeats 0.05` is the default; use 0 for none.
+3. Refuses a round id that already exists.
+4. In production, checks the D1 daily write budget. That is about two writes per image and per task, plus one write
+   per task for each rater who opens the round.
+5. Puts each image in the private `heocr-review-protected` bucket at `hw-rating/<round>/<sha256>.<ext>`. The Worker
+   serves images only to raters, `no-store` and `noindex`, and only for the current step and the next one.
+6. Writes the round and reads the counts back.
 
-## Export
+Without `--open`, the round is staged and invisible. An admin can open or close a round on the `#hw` page. Tell the
+raters (through the lead) when a round opens.
+
+## Export (app → heocr-hw)
 
 An admin can download the ratings from the `#hw` page (**Download ratings**). On the command line:
 
 ```bash
-npx tsx scripts/export-hw-rating.ts --session <id> --out <file> --target production --yes-production
+npx tsx scripts/export-hw-rating.ts --round <id> --out <file.jsonl> --target production --yes-production
 ```
 
-The file is `hw_ratings_export.v1`, mode 0600. Keep it private, in the consumer's workspace:
+The file is JSONL, mode 0600, with one row per rater and task. A hidden repeat is its own row, marked
+`"repeat": true`. Rows for tasks a rater has not reached are left out.
 
 ```json
-{
-  "schema": "hw_ratings_export.v1",
-  "session_id": "hw-r04-glyphs", "title": "…", "manifest_sha256": "…", "exported_at": "…", "trials": 2,
-  "raters": ["rv_…"],
-  "items": [{"item_id": "gen-17", "unit": "glyph", "sha256": "…", "meta": {"arm": "v3"}}],
-  "answers": [{
-    "trial_id": "p-17", "position": 1, "kind": "pair", "unit": "glyph", "item_a": "real-17", "item_b": "gen-17",
-    "prompt": "א", "rater": "rv_…", "outcome": "b", "winner_item_id": "gen-17", "score": null,
-    "skipped": false, "flagged": false, "shown_first": "gen-17", "latency_ms": 1840, "answered_at": "…"
-  }]
-}
+{"round":"hw-r04","task":"p-0001","type":"pair","rater":"rv_…","ms":2840,"ts":"2026-12-09T18:02:11Z","changed":0,"answer":"A","shown_left":"b","manifest_sha256":"…","round_sha256":"…"}
+{"round":"hw-r04","task":"l-0001","type":"line","rater":"rv_…","ms":5100,"ts":"…","changed":0,"correct":true,"realism":4,"anchor":"real","manifest_sha256":"…","round_sha256":"…"}
+{"round":"hw-r04","task":"s-0001","type":"sheet","rater":"rv_…","ms":9000,"ts":"…","changed":1,"realism":3,"bad_cells":[4,17],"manifest_sha256":"…","round_sha256":"…"}
 ```
 
-- `outcome` is `a`, `b`, or `tie` for pairs, and `null` for scores and skips.
-- `score` is 1–5 for score trials.
-- `flagged` marks a broken sample. Drop or inspect it rather than counting it as a rating.
+The fields:
 
-## Storage
+- `answer` is `A`, `B`, or `same` (logical images), and `null` when skipped.
+- `shown_left` is the image shown first (left, or top when stacked).
+- A skipped row has `"skipped": true` and its answer fields set to `null`. A broken image also has `"broken": true`.
+- `manifest_sha256` is the round's own field, verbatim. `round_sha256` is the hash of `round.json`.
 
-- D1 tables (migration 0033): `hw_raters`, `hw_rating_invites`, `hw_rating_sessions`, `hw_rating_items`,
-  `hw_rating_trials`, `hw_rating_answers`.
-- Images go to R2 under `hw-rating/`.
+## Storage and retention
 
-To retire a round, close it in the app. Deleting its R2 objects and rows is a manual, admin-approved step.
+- D1 tables (migrations 0033 and 0034):
+  - `hw_raters` and `hw_rating_invites`;
+  - `hw_rating_rounds`, `hw_rating_images`, `hw_rating_trials`, `hw_rating_order`, `hw_rating_answers`.
+- Images go to R2 under `hw-rating/<round>/`.
+- When heocr-hw has exported a round and acknowledged it, close the round and delete its `hw-rating/<round>/` objects.
+  This is a manual, admin-approved step. The ratings rows stay.
