@@ -70,7 +70,6 @@ const ROUTES: [string, RegExp, Handler][] = [
   ["POST", /^\/api\/hw-rating\/s\/([A-Za-z0-9._-]{1,100})\/t\/(\d+)\/undo$/, (c, s, p) => hw.undo(c, s!, int(p!))],
   ["GET", /^\/api\/hw-rating\/s\/([A-Za-z0-9._-]{1,100})\/t\/(\d+)\/image\/([01])$/, (c, s, p, i) => hw.image(c, s!, int(p!), Number(i))],
   ["POST", /^\/api\/hw-rating\/s\/([A-Za-z0-9._-]{1,100})\/status$/, (c, s) => hw.setStatus(c, s!)],
-  ["GET", /^\/api\/hw-rating\/s\/([A-Za-z0-9._-]{1,100})\/export$/, (c, s) => hw.exportRoute(c, s!)],
   ["GET", /^\/api\/admin\/progress$/, (c) => api.adminProgress(c)],
   ["GET", /^\/api\/admin\/batches\/([A-Za-z0-9._-]{1,100})\/export$/, (c, b) => api.adminExport(c, b!)],
   ["GET", /^\/api\/admin\/batches\/([A-Za-z0-9._-]{1,100})\/volunteers$/, (c, b) => api.adminVolunteers(c, b!)],

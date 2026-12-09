@@ -28,7 +28,7 @@ async function withTerms<T>(hooks: ReviewHooks, call: () => Promise<T>): Promise
   }
 }
 
-/** #hw: the rounds the rater can work on and, for an admin, invites, the roster, export and open/close. */
+/** #hw: the rounds the rater can work on and, for an admin, invites, the roster and open/close. Exports go only through scripts/export-hw-rating.ts. */
 export function hwHomeView(hooks: ReviewHooks): ReviewScreen {
   const root = h("section", { class: "realism hw", "aria-labelledby": "hw-heading" });
   let disposed = false;
@@ -59,7 +59,6 @@ export function hwHomeView(hooks: ReviewHooks): ReviewScreen {
 
   function adminSessionTools(id: string, status: "open" | "closed") {
     return h("span", { class: "hw-admin-tools" },
-      h("a", { class: "act quiet", href: `${API}/s/${encodeURIComponent(id)}/export`, download: `${id}-hw_ratings.json` }, t("hw_export")),
       h("button", { type: "button", class: "act quiet", onclick: async () => {
         await post(`${API}/s/${encodeURIComponent(id)}/status`, { status: status === "open" ? "closed" : "open" });
         void load();

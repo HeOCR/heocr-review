@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { expect, it } from "vitest";
 import type { HwHome, HwQueue } from "../../src/shared/hw_rating";
+import { HW_EXPORT_SQL, hwExport, type HwExportRow } from "../../src/tasks/hw_rating/schema";
 import { handle } from "../../src/worker/index";
 import { Client } from "./helpers";
 
@@ -50,7 +51,7 @@ async function fixture() {
 
 it("is invisible when off or to anyone who is not a rater, and hides item identity", async () => {
   const f = await fixture();
-  for (const path of [base + "/next", base + "/t/1/image/0", base + "/export", "/api/hw-rating/raters"]) {
+  for (const path of [base + "/next", base + "/t/1/image/0", "/api/hw-rating/raters"]) {
     expect((await f.request(path, { enabled: false })).status).toBe(404);
     expect((await f.request(path, { who: null })).status).toBe(401);
     expect((await f.request(path, { who: f.stranger })).status).toBe(404);
@@ -97,7 +98,15 @@ it("admits a reviewer once with an invite, records answers in order with undo, a
   expect(done).toMatchObject({ completed: 3, current: null, next: null });
   await answer(1, { revision: 0, latency_ms: 50, value: 2 }, f.owner);
 
-  const exported = await (await f.request(base + "/export")).json<{ schema: string; raters: string[]; items: unknown[]; answers: Record<string, unknown>[] }>();
+  // The app has no export route; scripts/export-hw-rating.ts runs these same queries against D1.
+  expect((await f.request(base + "/export")).status).toBe(404);
+  const meta = (await env.DB.prepare("SELECT id, title, manifest_sha256, trials FROM hw_rating_sessions WHERE id=?1").bind(session)
+    .first<{ id: string; title: string; manifest_sha256: string; trials: number }>())!;
+  const rows = (await env.DB.prepare(HW_EXPORT_SQL).bind(session).all<HwExportRow>()).results;
+  const items = (await env.DB.prepare("SELECT item_id, unit, sha256, meta_json FROM hw_rating_items WHERE session_id=?1 ORDER BY item_id")
+    .bind(session).all<{ item_id: string; unit: "glyph" | "line"; sha256: string; meta_json: string }>()).results;
+  const exported = hwExport(meta, rows, items, new Date(0).toISOString()) as unknown as
+    { schema: string; raters: string[]; items: unknown[]; answers: Record<string, unknown>[] };
   expect(exported.schema).toBe("hw_ratings_export.v1");
   expect(exported.raters).toEqual([f.benId, f.ownerId].sort());
   expect(exported.items).toContainEqual({ item_id: "g1", unit: "glyph", sha256: sha(10), meta: { arm: "real" } });

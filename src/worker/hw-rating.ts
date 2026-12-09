@@ -5,7 +5,6 @@
  */
 import { HW_SCORES, HW_TIE, type HwHome, type HwQueue, type HwTrial } from "../shared/hw_rating";
 import { TERMS_VERSION } from "../shared/terms";
-import { HW_EXPORT_FILE, HW_EXPORT_SQL, hwExport, type HwExportRow } from "../tasks/hw_rating/schema";
 import { readSession } from "./auth/session";
 import { base64url, hex } from "./crypto";
 import { getReviewer, type ReviewerRow } from "./db";
@@ -261,23 +260,4 @@ export async function setStatus(ctx: HwCtx, session: string): Promise<Response> 
   const res = await ctx.env.DB.prepare("UPDATE hw_rating_sessions SET status=?2 WHERE id=?1").bind(session, status).run();
   if (!res.meta.changes) throw new HttpError(404, "not_found");
   return json({ ok: true, status });
-}
-
-export async function exportRatings(db: D1Database, session: string, now: number) {
-  const meta = await db.prepare("SELECT id, title, manifest_sha256, trials FROM hw_rating_sessions WHERE id=?1")
-    .bind(session).first<{ id: string; title: string; manifest_sha256: string; trials: number }>();
-  if (!meta) throw new HttpError(404, "not_found");
-  const [rows, items] = await db.batch([
-    db.prepare(HW_EXPORT_SQL).bind(session),
-    db.prepare("SELECT item_id, unit, sha256, meta_json FROM hw_rating_items WHERE session_id=?1 ORDER BY item_id").bind(session),
-  ]);
-  return hwExport(meta, rows!.results as unknown as HwExportRow[],
-    items!.results as unknown as { item_id: string; unit: "glyph" | "line"; sha256: string; meta_json: string }[], new Date(now).toISOString());
-}
-
-export async function exportRoute(ctx: HwCtx, session: string): Promise<Response> {
-  await adminOnly(ctx, false);
-  return json(await exportRatings(ctx.env.DB, session, ctx.now), 200, {
-    "content-disposition": `attachment; filename="${session}-${HW_EXPORT_FILE}"`, "cache-control": "private, no-store",
-  });
 }
