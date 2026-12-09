@@ -104,7 +104,15 @@ it("admits a reviewer once with an invite, records answers in order with undo, a
   await answer(1, { revision: 2, latency_ms: 30, value: 0 });
   expect((await f.request(`${base}/t/2/answer`, { who: f.ben, body: { revision: 0, latency_ms: 20, value: 6 } })).status).toBe(400);
   await answer(2, { revision: 0, latency_ms: 20, value: 4 });
-  const done = await answer(3, { revision: 0, latency_ms: 20, skip: true, flag: true });
+  // A flag may carry one reason from the list, and only with flag: true.
+  for (const bad of [{ skip: true, flag_reason: "blob" }, { skip: true, flag: true, flag_reason: "ugly" }, { skip: true, flag: false, flag_reason: "other" }]) {
+    expect((await f.request(`${base}/t/3/answer`, { who: f.ben, body: { revision: 0, latency_ms: 20, ...bad } })).status).toBe(400);
+  }
+  await answer(3, { revision: 0, latency_ms: 20, skip: true, flag: true, flag_reason: "broken_letter" });
+  await f.state(f.request(`${base}/t/3/undo`, { who: f.ben, body: { revision: 1 } }));
+  expect(await env.DB.prepare("SELECT flagged, flag_reason FROM hw_rating_answers WHERE rater_id=?1 AND position=3").bind(f.benId).first())
+    .toEqual({ flagged: 0, flag_reason: null });
+  const done = await answer(3, { revision: 2, latency_ms: 20, skip: true, flag: true, flag_reason: "blob" });
   expect(done).toMatchObject({ completed: 3, batch: 1, current: null, next: null });
   expect(await f.batch(f.ben)).toEqual({ session: null, total: 0, completed: 0 });
   await answer(1, { revision: 0, latency_ms: 50, value: 2 }, f.owner);
@@ -126,9 +134,9 @@ it("admits a reviewer once with an invite, records answers in order with undo, a
   const ben = exported.answers.filter((r) => r.rater === f.benId);
   const winner = shownFirst === "bytes-g1" ? "g1" : "g2";
   expect(ben[0]).toMatchObject({ trial_id: "secret-pair", kind: "pair", outcome: winner === "g1" ? "a" : "b", winner_item_id: winner,
-    shown_first: winner, score: null, skipped: false, flagged: false, latency_ms: 30, rater_role: "rater", batch: 1 });
+    shown_first: winner, score: null, skipped: false, flagged: false, flag_reason: null, latency_ms: 30, rater_role: "rater", batch: 1 });
   expect(ben[1]).toMatchObject({ trial_id: "score-1", kind: "score", outcome: null, score: 4 });
-  expect(ben[2]).toMatchObject({ trial_id: "score-2", unit: "line", skipped: true, flagged: true, score: null, prompt: "שלום עולם" });
+  expect(ben[2]).toMatchObject({ trial_id: "score-2", unit: "line", skipped: true, flagged: true, flag_reason: "blob", score: null, prompt: "שלום עולם" });
   expect(exported.answers.find((r) => r.rater === f.ownerId)).toMatchObject({ outcome: "tie", winner_item_id: null, rater_role: "admin", batch: null });
 
   const roster = await (await f.request("/api/hw-rating/raters")).json<{ raters: { id: string; answers: number }[] }>();

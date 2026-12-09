@@ -3,7 +3,7 @@
  * screen. Keyboard first: a pair is answered with the arrows (or 1/2, = for a tie), a score with 1–5; S skips,
  * X marks a broken sample, Backspace undoes the last answer. On a phone every answer is a large button.
  */
-import { HW_TIE, type HwBatch, type HwHome, type HwInvite, type HwQueue, type HwRosterEntry, type HwTrial } from "../../shared/hw_rating";
+import { HW_FLAG_REASONS, HW_TIE, type HwBatch, type HwHome, type HwInvite, type HwQueue, type HwRosterEntry, type HwTrial } from "../../shared/hw_rating";
 import { ApiFailure, del, get, post } from "../api";
 import { bdi, h, mount } from "../dom";
 import { t, type StringKey } from "../i18n";
@@ -229,9 +229,20 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
     const prompt = trial.prompt ? h("p", { class: "hw-prompt" }, t("hw_prompt", { text: "" }), h("bdi", { class: "hw-prompt-text", dir: "auto" }, trial.prompt)) : null;
     const stage = h("div", { class: `hw-stage hw-${trial.unit} hw-${trial.kind}`, dir: "ltr" });
     const answers = h("div", { class: "hw-answers" });
+    // A flag takes one more tap: why the sample is broken (keys 1–5 while the reasons show; Esc or X closes them).
+    let picking = false;
+    const reasons = h("div", { class: "hw-reasons", hidden: true, role: "group", "aria-label": t("hw_flag_why") },
+      h("span", { class: "hw-reasons-q" }, t("hw_flag_why")),
+      ...HW_FLAG_REASONS.map((reason, i) => button(`${i + 1} · ${t(`hw_reason_${reason}`)}`, String(i + 1),
+        () => send({ skip: true, flag: true, flag_reason: reason }), "act quiet hw-reason")));
+    const pick = (open: boolean) => {
+      picking = open;
+      reasons.hidden = !open;
+      if (open) reasons.querySelector<HTMLButtonElement>(".hw-reason")?.focus();
+    };
     const extras = h("div", { class: "hw-extras" },
       button(t("hw_skip"), "S", () => send({ skip: true }), "act quiet"),
-      button(t("hw_flag"), "X", () => send({ skip: true, flag: true }), "act quiet", t("hw_flag_hint")));
+      button(t("hw_flag"), "X", () => pick(!picking), "act quiet", t("hw_flag_hint")), reasons);
     const hint = h("p", { class: "ranking-keys hw-keys" }, t(!pair ? "hw_keys_score" : line ? "hw_keys_pair_line" : "hw_keys_pair_glyph"));
 
     function button(label: string, key: string | null, onclick: () => void, cls = "act", title?: string) {
@@ -275,8 +286,13 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
         keys = (event) => {
           const k = event.key;
           if (k === "Backspace" && previous) { void save(`${base}/t/${previous.position}/undo`, { revision: previous.revision }); return true; }
+          if (picking) {
+            if (/^[1-5]$/.test(k)) { send({ skip: true, flag: true, flag_reason: HW_FLAG_REASONS[Number(k) - 1] }); return true; }
+            if (k === "Escape" || k === "x" || k === "X" || event.code === "KeyX") { pick(false); return true; }
+            return false;
+          }
           if (k === "s" || k === "S" || event.code === "KeyS") { send({ skip: true }); return true; }
-          if (k === "x" || k === "X" || event.code === "KeyX") { send({ skip: true, flag: true }); return true; }
+          if (k === "x" || k === "X" || event.code === "KeyX") { pick(true); return true; }
           if (pair) {
             const first = line ? "ArrowUp" : "ArrowLeft", second = line ? "ArrowDown" : "ArrowRight";
             if (k === first || k === "1") { send({ value: 0 }); return true; }

@@ -54,7 +54,13 @@ export interface HwAnswer {
   skip?: boolean;
   /** A broken sample: wrong letter or text, unreadable, or a bad crop. */
   flag?: boolean;
+  /** Why the sample is broken, one tap after the flag. Only with flag. */
+  flag_reason?: HwFlagReason;
 }
+
+/** The reasons a rater can give for a flag, in the order the app shows them (keys 1–5). */
+export const HW_FLAG_REASONS = ["broken_letter", "blob", "stray_marks", "digits", "other"] as const;
+export type HwFlagReason = (typeof HW_FLAG_REASONS)[number];
 
 export interface HwInvite {
   url: string;
