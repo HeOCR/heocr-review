@@ -19,7 +19,9 @@ describe("public pages (Google branding URLs)", () => {
     expect(html).toContain("HeOCR open-source project");
     expect(html).toContain(CONTACT_EMAIL);
     expect(html).toContain("https://github.com/HeOCR/heocr-review");
-    expect(html).not.toMatch(/<script/i);
+    // One script only: /landing.js forwards a link with a #target to /app/. The page itself reads fully without it.
+    expect(html.replace('<script src="/landing.js"></script>', "")).not.toMatch(/<script/i);
+    expect(page("landing.js").replace(/^\/\/.*$/gm, "").trim()).toBe('if (location.hash.length > 1) location.replace("/app/" + location.hash);');
   });
 
   it.each([

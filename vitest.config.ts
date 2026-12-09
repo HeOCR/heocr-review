@@ -137,6 +137,7 @@ export default defineConfig(async () => {
                   REVIEWER_ID_SECRET: "test-reviewer-id-secret-0123456789abcdef012345",
                   GOOGLE_CLIENT_ID: "test-client.apps.googleusercontent.com",
                   ADMIN_REVIEWER_IDS: "",
+                  RATERS_HW_ONLY: "0",
                   TEST_MIGRATIONS: migrations,
                   TEST_HANDWRITING_MIGRATIONS: intakeMigrations,
                   TEST_FIXTURE_SQL: fixtureStatements(1),

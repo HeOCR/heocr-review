@@ -35,6 +35,25 @@ let dispose: (() => void) | null = null;
 let prefs: Prefs = loadPrefs();
 let writerLanguage = contributorLanguage();
 const currentHash = () => location.hash.slice(1);
+/** Where a signed-out visitor was going (#hw/s/<round>, say): kept across the Google sign-in, put back after it. */
+const AFTER_SIGN_IN = "heocr-review.after-sign-in";
+function keepTarget(hash: string): void {
+  try {
+    if (hash) sessionStorage.setItem(AFTER_SIGN_IN, hash);
+  } catch {
+    /* storage blocked: the hash in the address bar still carries it */
+  }
+}
+function restoreTarget(): void {
+  try {
+    const kept = sessionStorage.getItem(AFTER_SIGN_IN);
+    sessionStorage.removeItem(AFTER_SIGN_IN);
+    if (kept && !currentHash()) history.replaceState(null, "", `#${kept}`);
+  } catch {
+    /* nothing kept */
+  }
+}
+const hwRoute = (hash: string) => hash === "hw" || hash.startsWith("hw/");
 const contributorRoute = (hash = currentHash()) =>
   hash === "contributor" || hash === "contributor/settings" || me?.contributorWriter === true;
 const viewPrefs = () => contributorRoute() ? { ...prefs, lang: writerLanguage } : prefs;
@@ -89,6 +108,7 @@ function renderNav(): void {
       h("button", { type: "button", class: "act quiet", lang: other, onclick: () => setPrefs({ ...prefs, lang: other }) }, other === "en" ? "English" : "עברית"));
     return;
   }
+  if (me.hwOnly) return nav.replaceChildren(link("hw", "tasks", t("hw_title")), link("settings", "settings", t("settings")));
   const links = [link("tasks", "tasks", t("tasks")), link("conventions", "conventions", t("conv"))];
   if (config?.contributorEnabled) links.push(link("contributor", "tasks", contributorTitle()));
   if (me.isAdmin) links.push(link("admin", null, t("admin")));
@@ -137,6 +157,7 @@ function conventionsView(): HTMLElement {
 }
 
 function signedIn(next: MeResponse): void {
+  restoreTarget();
   me = next;
   renderNav();
   route();
@@ -144,6 +165,7 @@ function signedIn(next: MeResponse): void {
 
 function signedOut(): void {
   if (contributorRoute()) history.replaceState(null, "", "#contributor");
+  else keepTarget(currentHash());
   me = null;
   renderNav();
   show("doc", signInView(config, signedIn, contributorRoute()));
@@ -185,7 +207,12 @@ async function route(): Promise<void> {
   if (!me.termsCurrent) {
     return show("doc", termsView(me, (next) => signedIn(next)));
   }
-  if (hash === "hw" || hash.startsWith("hw/")) {
+  // A rater with only the handwriting rating: every other address goes to their rating.
+  if (me.hwOnly && !hwRoute(hash)) {
+    history.replaceState(null, "", "#hw");
+    return route();
+  }
+  if (hwRoute(hash)) {
     const hooks = { needTerms, signedOut, where: (line: string | null) => setWhere(whereTitle, line) };
     const join = /^hw\/join\/([A-Za-z0-9_-]{20,40})$/.exec(hash);
     const rate = /^hw\/s\/([A-Za-z0-9._-]{1,100})$/.exec(hash);

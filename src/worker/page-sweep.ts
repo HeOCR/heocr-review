@@ -1,3 +1,4 @@
+import { hwOnly } from "./admins";
 import { CONSENSUS_ON, referenceConsensusActive } from "./reference-consensus";
 import { PAGE_SWEEP_BATCHES, type SweepLine, type SweepPage } from "../shared/page-sweep";
 import { imageUrl, type Box } from "../shared/media";
@@ -38,7 +39,7 @@ async function access(c: Ctx, batchId: string, write: boolean) {
   const reviewer = await readSession(c.env, c.request, c.now);
   if (!reviewer) throw new HttpError(401, "sign_in_required");
   const [user, batch] = await Promise.all([getReviewer(c.env.DB, reviewer), getBatch(c.env.DB, batchId)]);
-  if (!user || user.blocked || batch?.status !== "open" || (!canSweep(c.env, c.url, reviewer, batch) || await referenceConsensusActive(c.env.DB, batch))) throw missing();
+  if (!user || user.blocked || hwOnly(c.env, reviewer) || batch?.status !== "open" || (!canSweep(c.env, c.url, reviewer, batch) || await referenceConsensusActive(c.env.DB, batch))) throw missing();
   if (write && user.terms_version !== TERMS_VERSION) throw new HttpError(403, "terms_required");
   enforce(write ? LIMITS.writeMinute : LIMITS.readMinute, reviewer, c.now);
   return { reviewer, batch };
