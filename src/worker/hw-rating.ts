@@ -248,15 +248,30 @@ const unfinishedSql = `SELECT b.session_id, b.batch, b.first_position, b.last_po
   FROM hw_rating_batches b JOIN hw_rating_sessions s ON s.id=b.session_id AND s.status='open'
   WHERE b.rater_id=?1 AND ${batchDoneSql} < b.last_position - b.first_position + 1`;
 
+/** After this long, a batch no longer counts toward coverage unless it is finished, or half done and touched since. */
+export const HW_BATCH_STALE_MS = 24 * 3600 * 1000;
+
 /**
- * An invited rater's current batch: the unfinished one, else a new one. A new batch is the one fewest raters have had,
- * so every trial gets a rating before any gets a second; ties go to the newest open round, then the earliest batch.
- * One statement, so a double click cannot hand out two batches.
+ * Batch rows aliased `c` that still count toward coverage at time ?3: finished, assigned in the last day, or at least
+ * half answered with an answer in the last day. Any other batch is back in the pool; its answers stay.
+ */
+const liveBatchSql = (() => {
+  const inBatch = `FROM hw_rating_answers a WHERE a.session_id=c.session_id AND a.rater_id=c.rater_id
+    AND a.answered_at IS NOT NULL AND a.position BETWEEN c.first_position AND c.last_position`;
+  const done = `(SELECT COUNT(*) ${inBatch})`, size = `(c.last_position - c.first_position + 1)`;
+  return `(${done} >= ${size} OR c.assigned_at > ?3 - ${HW_BATCH_STALE_MS}
+    OR (${done} * 2 >= ${size} AND (SELECT MAX(a.answered_at) ${inBatch}) > ?3 - ${HW_BATCH_STALE_MS}))`;
+})();
+
+/**
+ * An invited rater's current batch: the unfinished one, else a new one. A new batch is the one fewest raters are
+ * covering (liveBatchSql), so every trial gets a rating before any gets a second; ties go to the newest open round,
+ * then the earliest batch. A rater never gets the same batch twice. One statement, so a double click cannot hand out two.
  */
 export async function hwAssign(db: D1Database, reviewer: string, now: number): Promise<HwBatch> {
   await db.prepare(`WITH RECURSIVE n(k) AS (SELECT 1 UNION ALL SELECT k+1 FROM n WHERE k < 1000),
     cand AS (SELECT o.id AS session_id, n.k AS batch, (n.k-1)*?2+1 AS first_position, MIN(n.k*?2, o.trials) AS last_position,
-        o.imported_at, (SELECT COUNT(*) FROM hw_rating_batches c WHERE c.session_id=o.id AND c.batch=n.k) AS coverage
+        o.imported_at, (SELECT COUNT(*) FROM hw_rating_batches c WHERE c.session_id=o.id AND c.batch=n.k AND ${liveBatchSql}) AS coverage
       FROM hw_rating_sessions o JOIN n ON (n.k-1)*?2 < o.trials
       WHERE o.status='open' AND NOT EXISTS (SELECT 1 FROM hw_rating_batches x WHERE x.session_id=o.id AND x.rater_id=?1 AND x.batch=n.k))
     INSERT INTO hw_rating_batches (session_id, rater_id, batch, first_position, last_position, assigned_at)

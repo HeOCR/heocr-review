@@ -239,3 +239,55 @@ it("gives invited raters one batch at a time, unrated batches first, newest roun
   expect((await f.request(bigBase + "/status", { body: { status: "closed" } })).status).toBe(200);
   expect(await f.batch(r1)).toEqual({ session, total: 3, completed: 0 });
 });
+
+it("returns a batch to the pool after a day unless it is finished, or half done and touched in the last day", async () => {
+  const f = await fixture();
+  const big = "hw-big", bigBase = `/api/hw-rating/s/${big}`;
+  await env.DB.batch([
+    env.DB.prepare(`INSERT INTO hw_rating_sessions (id,title,manifest_sha256,status,trials,imported_at) VALUES (?1,'Big',?2,'open',120,'2026-12-10')`)
+      .bind(big, sha(2)),
+    env.DB.prepare(`INSERT INTO hw_rating_items (session_id,item_id,unit,r2_key,content_type,sha256) VALUES (?1,'x','line','hw-rating/hw-big/x.png','image/png',?2)`)
+      .bind(big, sha(30)),
+    ...Array.from({ length: 120 }, (_, i) => env.DB.prepare(`INSERT INTO hw_rating_trials (session_id,position,trial_id,kind,unit,item_a)
+      VALUES (?1,?2,?3,'score','line','x')`).bind(big, i + 1, `s${i + 1}`)),
+    env.DB.prepare("UPDATE hw_rating_sessions SET status='closed' WHERE id=?1").bind(session),
+  ]);
+  const invite = await (await f.request("/api/hw-rating/invites", { body: {} })).json<{ url: string }>();
+  const code = invite.url.split("#hw/join/")[1]!;
+  const raters = [f.ben, f.stranger];
+  for (const name of ["hw-r3", "hw-r4", "hw-r5", "hw-r6"]) {
+    const c = new Client();
+    await c.signIn(name);
+    await c.acceptTerms();
+    raters.push(c);
+  }
+  for (const r of raters) expect((await f.request("/api/hw-rating/join", { who: r, body: { code } })).status).toBe(200);
+  const [r1, r2, r3, r4, r5, r6] = raters as [Client, Client, Client, Client, Client, Client];
+  const firstOf = async (who: Client) => {
+    await f.batch(who);
+    return (await f.state(f.request(bigBase + "/next", { who }))).current?.position;
+  };
+  expect(await firstOf(r1)).toBe(1);
+  expect(await firstOf(r2)).toBe(41);
+  expect(await firstOf(r3)).toBe(81);
+  const answerAll = async (who: Client, from: number, to: number) => {
+    for (let p = from; p <= to; p++) await f.state(f.request(`${bigBase}/t/${p}/answer`, { who, body: { revision: 0, latency_ms: 5, value: 3 } }));
+  };
+  await answerAll(r1, 1, 19); // under half
+  await answerAll(r2, 41, 60); // half
+  await answerAll(r3, 81, 120); // finished
+  const day = 24 * 3600 * 1000, now = Date.now();
+  // All three were assigned more than a day ago; r2 also answered more than a day ago.
+  await env.DB.batch([
+    env.DB.prepare("UPDATE hw_rating_batches SET assigned_at=?1 WHERE session_id=?2").bind(now - day - 60_000, big),
+    env.DB.prepare("UPDATE hw_rating_answers SET answered_at=?1 WHERE session_id=?2 AND position BETWEEN 41 AND 80").bind(now - day - 30_000, big),
+  ]);
+  // r1's batch is under half done after a day and r2's untouched for a day: both are back in the pool, earliest first.
+  expect(await firstOf(r4)).toBe(1);
+  expect(await firstOf(r5)).toBe(41);
+  // Every batch is covered once again (r4, r5, and r3's finished one), so r6 gets a second rating of the earliest.
+  expect(await firstOf(r6)).toBe(1);
+  // The first raters keep their partial answers and can still finish their own batch.
+  expect(await f.state(f.request(bigBase + "/next", { who: r1 }))).toMatchObject({ completed: 19, current: { position: 20 } });
+  expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM hw_rating_answers WHERE session_id=?1 AND answered_at IS NOT NULL").bind(big).first("n")).toBe(79);
+});

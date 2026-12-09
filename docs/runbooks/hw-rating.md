@@ -41,7 +41,11 @@ their current batch of 40 consecutive trials (`HW_BATCH_SIZE`). When they finish
 
 A new batch is the one the fewest raters have had, across all open rounds, so every trial gets one rating from an
 invited rater before any gets a second. Ties go to the newest round, then the earliest batch. A rater never gets the
-same batch twice. A batch in a closed round does not block the next one. With a 200-trial round, five raters cover it
+same batch twice. A batch in a closed round does not block the next one.
+
+A batch goes back to the pool 24 hours after it was handed out (`HW_BATCH_STALE_MS`) unless it is finished, or at
+least half answered with an answer in the last 24 hours. The next rater may then get it. Its answers stay, and its
+first rater can still finish it. With a 200-trial round, five raters cover it
 once; admins' ratings come on top.
 
 ## Round bundle
