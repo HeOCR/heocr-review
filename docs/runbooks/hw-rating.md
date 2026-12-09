@@ -125,7 +125,7 @@ The file is `hw_ratings_export.v1`, mode 0600. Keep it private, in the consumer'
   "answers": [{
     "trial_id": "p-17", "position": 1, "kind": "pair", "unit": "glyph", "item_a": "real-17", "item_b": "gen-17",
     "prompt": "א", "rater": "rv_…", "rater_role": "rater", "batch": 1, "outcome": "b", "winner_item_id": "gen-17", "score": null,
-    "skipped": false, "flagged": false, "shown_first": "gen-17", "latency_ms": 1840, "answered_at": "…"
+    "skipped": false, "flagged": false, "flag_reason": null, "shown_first": "gen-17", "latency_ms": 1840, "answered_at": "…"
   }]
 }
 ```
@@ -136,10 +136,11 @@ The file is `hw_ratings_export.v1`, mode 0600. Keep it private, in the consumer'
   assigned, and how many of its trials were answered.
 - `score` is 1–5 for score trials.
 - `flagged` marks a broken sample. Drop or inspect it rather than counting it as a rating.
+- `flag_reason` says why, from one tap after the flag (keys 1–5 in the app): `broken_letter`, `blob` (a blob or too-thick stroke), `stray_marks`, `digits` or `other`. It is null for answers that are not flags and for flags given before 2026-12-09, when reasons came in (migration 0036).
 
 ## Storage
 
-- D1 tables (migrations 0033–0035): `hw_raters`, `hw_rating_invites`, `hw_rating_invite_claims`, `hw_rating_sessions`,
+- D1 tables (migrations 0033–0036): `hw_raters`, `hw_rating_invites`, `hw_rating_invite_claims`, `hw_rating_sessions`,
   `hw_rating_items`, `hw_rating_trials`, `hw_rating_answers`, `hw_rating_batches`.
 - Images go to R2 under `hw-rating/`.
 

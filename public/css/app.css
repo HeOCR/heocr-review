@@ -341,6 +341,9 @@ main#app.task .state { padding-inline: 16px; }
 .hw-score-n { font-size: 1.3rem; font-weight: 700; }
 .hw-score-label { font-size: .75rem; line-height: 1.15; text-align: center; }
 .hw-extras { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+.hw-reasons { flex-basis: 100%; display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; align-items: center; }
+.hw-reasons[hidden] { display: none; }
+.hw-reasons-q { font-weight: 600; }
 .hw-sessions { display: grid; gap: 10px; padding: 0; list-style: none; }
 .hw-sessions li { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 10px; border: 1px solid var(--line); border-radius: 6px; }
 .hw-session-title { flex: 1 1 12rem; font-weight: 650; }

@@ -56,11 +56,11 @@ describe("hw_rating_manifest.v1", () => {
 describe("hw_ratings_export.v1", () => {
   it("reports logical outcomes, the side shown first, and ISO times", () => {
     const base = { trial_id: "p1", position: 1, kind: "pair" as const, unit: "glyph" as const, item_a: "real-1", item_b: "gen-1",
-      prompt: null, rater_id: "rv_00000001", skipped: 0, flagged: 0, latency_ms: 400, answered_at: Date.UTC(2026, 11, 9), batch: null };
+      prompt: null, rater_id: "rv_00000001", skipped: 0, flagged: 0, flag_reason: null, latency_ms: 400, answered_at: Date.UTC(2026, 11, 9), batch: null };
     const out = hwExport({ id: "round-1", title: "t", manifest_sha256: sha(9), trials: 2 }, [
       { ...base, value: 1, swapped: 1 },
       { ...base, rater_id: "rv_00000002", value: 2, swapped: 0, batch: 1 },
-      { ...base, trial_id: "s1", kind: "score", item_b: null, value: 5, swapped: 0 },
+      { ...base, trial_id: "s1", kind: "score", item_b: null, value: null, swapped: 0, skipped: 1, flagged: 1, flag_reason: "digits" },
     ], [], "2026-12-09T12:00:00.000Z",
     [{ rater_id: "rv_00000002", batch: 1, first_position: 1, last_position: 2, assigned_at: Date.UTC(2026, 11, 9), answered: 1 }]);
     expect(out.raters).toEqual(["rv_00000001", "rv_00000002"]);
@@ -70,6 +70,7 @@ describe("hw_ratings_export.v1", () => {
     expect(out.answers[0]).toMatchObject({ outcome: "b", winner_item_id: "gen-1", shown_first: "gen-1", score: null, answered_at: "2026-12-09T00:00:00.000Z" });
     expect(out.answers[0]).toMatchObject({ rater_role: "admin", batch: null });
     expect(out.answers[1]).toMatchObject({ outcome: "tie", winner_item_id: null, shown_first: "real-1", rater_role: "rater", batch: 1 });
-    expect(out.answers[2]).toMatchObject({ kind: "score", outcome: null, score: 5 });
+    expect(out.answers[2]).toMatchObject({ kind: "score", outcome: null, score: null, flagged: true, flag_reason: "digits" });
+    expect(out.answers[0]).toMatchObject({ flagged: false, flag_reason: null });
   });
 });

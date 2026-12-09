@@ -1476,17 +1476,41 @@
   "אות או טקסט שגויים, לא קריא, או חיתוך גרוע",
   "Wrong letter or text, unreadable, or a bad crop"
  ],
+ "hw_flag_why": [
+  "למה פגומה?",
+  "What's wrong?"
+ ],
+ "hw_reason_broken_letter": [
+  "אות שבורה",
+  "Broken letter"
+ ],
+ "hw_reason_blob": [
+  "כתם או קו עבה מדי",
+  "Blob or too thick"
+ ],
+ "hw_reason_stray_marks": [
+  "סימנים מיותרים",
+  "Stray marks"
+ ],
+ "hw_reason_digits": [
+  "ספרות",
+  "Digits"
+ ],
+ "hw_reason_other": [
+  "אחר",
+  "Other"
+ ],
  "hw_keys_pair_glyph": [
-  "מקשים: ← או → לבחירה, ↑ או = לאותו הדבר, S דילוג, X פגום, Backspace ביטול.",
-  "Keys: ← or → to choose, ↑ or = for about the same, S skip, X broken, Backspace undo."
+  "מקשים: ← או → לבחירה, ↑ או = לאותו הדבר, S דילוג, X פגום (ואז 1–5 לסיבה), Backspace ביטול.",
+  "Keys: ← or → to choose, ↑ or = for about the same, S skip, X broken (then 1–5 for why), Backspace undo."
  ],
  "hw_keys_pair_line": [
-  "מקשים: ↑ לעליון, ↓ לתחתון, = לאותו הדבר, S דילוג, X פגום, Backspace ביטול.",
-  "Keys: ↑ for the top one, ↓ for the bottom one, = for about the same, S skip, X broken, Backspace undo."
+  "מקשים: ↑ לעליון, ↓ לתחתון, = לאותו הדבר, S דילוג, X פגום (ואז 1–5 לסיבה), Backspace ביטול.",
+  "Keys: ↑ for the top one, ↓ for the bottom one, = for about the same, S skip, X broken (then 1–5 for why), Backspace undo."
  ],
  "hw_keys_score": [
-  "מקשים: 1–5 לציון, S דילוג, X פגום, Backspace ביטול.",
-  "Keys: 1–5 to score, S skip, X broken, Backspace undo."
+  "מקשים: 1–5 לציון, S דילוג, X פגום (ואז 1–5 לסיבה), Backspace ביטול.",
+  "Keys: 1–5 to score, S skip, X broken (then 1–5 for why), Backspace undo."
  ],
  "hw_admin_h": [
   "ניהול",

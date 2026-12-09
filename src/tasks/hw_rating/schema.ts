@@ -123,6 +123,7 @@ export interface HwExportRow {
   value: number | null;
   skipped: number;
   flagged: number;
+  flag_reason: string | null;
   swapped: number;
   latency_ms: number | null;
   answered_at: number;
@@ -140,7 +141,7 @@ export interface HwBatchRow {
 }
 
 export const HW_EXPORT_SQL = `SELECT t.trial_id, t.position, t.kind, t.unit, t.item_a, t.item_b, t.prompt,
-    a.rater_id, a.value, a.skipped, a.flagged, a.swapped, a.latency_ms, a.answered_at, b.batch
+    a.rater_id, a.value, a.skipped, a.flagged, a.flag_reason, a.swapped, a.latency_ms, a.answered_at, b.batch
   FROM hw_rating_answers a JOIN hw_rating_trials t ON t.session_id = a.session_id AND t.position = a.position
     LEFT JOIN hw_rating_batches b ON b.session_id = a.session_id AND b.rater_id = a.rater_id
       AND a.position BETWEEN b.first_position AND b.last_position
@@ -188,6 +189,7 @@ export function hwExport(session: { id: string; title: string; manifest_sha256: 
         score: !pair ? r.value : null,
         skipped: r.skipped === 1,
         flagged: r.flagged === 1,
+        flag_reason: r.flag_reason,
         shown_first: pair ? (r.swapped ? r.item_b : r.item_a) : r.item_a,
         latency_ms: r.latency_ms,
         answered_at: new Date(r.answered_at).toISOString(),

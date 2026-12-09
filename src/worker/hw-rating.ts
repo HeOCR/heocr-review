@@ -4,7 +4,7 @@
  * answers a whole session; an invited rater one batch of HW_BATCH_SIZE consecutive trials at a time, handed out by
  * coverage. Trials are answered in order, one D1 row per answer, with undo of the last answer.
  */
-import { HW_BATCH_SIZE, HW_SCORES, HW_TIE, type HwBatch, type HwHome, type HwInvite, type HwQueue, type HwTrial } from "../shared/hw_rating";
+import { HW_BATCH_SIZE, HW_FLAG_REASONS, HW_SCORES, HW_TIE, type HwBatch, type HwFlagReason, type HwHome, type HwInvite, type HwQueue, type HwTrial } from "../shared/hw_rating";
 import { TERMS_VERSION } from "../shared/terms";
 import { readSession } from "./auth/session";
 import { base64url, hex } from "./crypto";
@@ -142,11 +142,13 @@ function revisionOf(value: unknown): number {
 export async function hwAnswer(db: D1Database, session: string, reviewer: string, range: HwRange, position: number,
   body: Record<string, unknown>, now: number) {
   const revision = revisionOf(body.revision);
-  const { latency_ms, value, skip, flag } = body;
+  const { latency_ms, value, skip, flag, flag_reason } = body;
   if (typeof latency_ms !== "number" || !Number.isSafeInteger(latency_ms) || latency_ms < 0 || latency_ms > 86_400_000 ||
-    (skip !== undefined && typeof skip !== "boolean") || (flag !== undefined && typeof flag !== "boolean")) {
+    (skip !== undefined && typeof skip !== "boolean") || (flag !== undefined && typeof flag !== "boolean") ||
+    (flag_reason !== undefined && (flag !== true || !HW_FLAG_REASONS.includes(flag_reason as HwFlagReason)))) {
     throw new HttpError(400, "invalid_answer");
   }
+  const reason = flag === true && flag_reason !== undefined ? (flag_reason as HwFlagReason) : null;
   const trial = await db.prepare("SELECT kind FROM hw_rating_trials WHERE session_id=?1 AND position=?2")
     .bind(session, position).first<{ kind: "pair" | "score" }>();
   if (!trial) throw new HttpError(404, "not_found");
@@ -162,22 +164,23 @@ export async function hwAnswer(db: D1Database, session: string, reviewer: string
     stored = value as number;
   }
   // The position and revision predicates are in the write, so a retry or a stale tab cannot answer another trial.
-  await db.prepare(`INSERT INTO hw_rating_answers (session_id,rater_id,position,revision,value,skipped,flagged,swapped,latency_ms,answered_at)
-    SELECT ?1,?2,?3,?4+1,?5,?6,?7,?8,?9,?10
+  await db.prepare(`INSERT INTO hw_rating_answers (session_id,rater_id,position,revision,value,skipped,flagged,flag_reason,swapped,latency_ms,answered_at)
+    SELECT ?1,?2,?3,?4+1,?5,?6,?7,?13,?8,?9,?10
     WHERE ?3=?11+${doneSql("?11", "?12")} AND ?3<=?12 AND ?4=COALESCE(${revisionSql("?3")},0)
       AND EXISTS (SELECT 1 FROM hw_rating_sessions WHERE id=?1 AND status='open')
     ON CONFLICT(session_id,rater_id,position) DO UPDATE SET revision=excluded.revision, value=excluded.value,
-      skipped=excluded.skipped, flagged=excluded.flagged, swapped=excluded.swapped, latency_ms=excluded.latency_ms,
+      skipped=excluded.skipped, flagged=excluded.flagged, flag_reason=excluded.flag_reason, swapped=excluded.swapped,
+      latency_ms=excluded.latency_ms,
       answered_at=excluded.answered_at`)
     .bind(session, reviewer, position, revision, stored, skip === true ? 1 : 0, flag === true ? 1 : 0, swap, latency_ms, now,
-      range.lo, range.hi).run();
+      range.lo, range.hi, reason).run();
   return hwState(db, session, reviewer, range);
 }
 
 export async function hwUndo(db: D1Database, session: string, reviewer: string, range: HwRange, position: number,
   body: Record<string, unknown>) {
   const revision = revisionOf(body.revision);
-  await db.prepare(`UPDATE hw_rating_answers SET revision=revision+1, value=NULL, skipped=0, flagged=0, latency_ms=NULL, answered_at=NULL
+  await db.prepare(`UPDATE hw_rating_answers SET revision=revision+1, value=NULL, skipped=0, flagged=0, flag_reason=NULL, latency_ms=NULL, answered_at=NULL
     WHERE session_id=?1 AND rater_id=?2 AND position=?3 AND revision=?4 AND answered_at IS NOT NULL
       AND ?3=?5+${doneSql("?5", "?6")}-1 AND ?3>=?5
       AND EXISTS (SELECT 1 FROM hw_rating_sessions WHERE id=?1 AND status='open')`)
