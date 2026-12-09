@@ -423,20 +423,20 @@ check. No decision has been made in any batch since 2026-11-29.
 
 | Batch | Status | Last decision |
 |---|---|---|
-| `e2d4_reference_audit_v1` | open | 2026-11-09 |
-| `line_verify_v1` | open | 2026-11-20 |
-| `line_verify_v1_pointed` | open | none recorded |
-| `phist_holdout_v2_2page` | open | 2026-11-20 |
-| `phist_holdout_topup_v2_2page` | open | 2026-11-20 |
-| `h_eval_v1_lines` | open | 2026-11-20 |
+| `e2d4_reference_audit_v1` | closed 2026-12-09 | 2026-11-09 |
+| `line_verify_v1` | closed 2026-12-09 | 2026-11-20 |
+| `line_verify_v1_pointed` | closed 2026-12-09 | none recorded |
+| `phist_holdout_v2_2page` | closed 2026-12-09 | 2026-11-20 |
+| `phist_holdout_topup_v2_2page` | closed 2026-12-09 | 2026-11-20 |
+| `h_eval_v1_lines` | closed 2026-12-09 | 2026-11-20 |
 | `newprinted_midcentury_v0` | open, restricted roster | 2026-11-18 |
 | `newprinted_midcentury_goldlines_v0` | closed | 2026-11-19 |
 
-The open ones are still listed to signed-in reviewers, with broken images. Before a deploy that restores static
-media, either close these batches or rebuild `public/media/` with exactly their files. `deploy.ts` refuses the
-restricted directories. The held-out sets (`phist_holdout_*`, `h_eval_*`) are public on a static path, so eval must
-agree before they are served again. Until that decision, deploy as before: from a clean clone of `main` with no
-`public/media/`. That changes nothing in media, because none is live.
+On 2026-12-09 the six unrestricted open batches were closed, so they are no longer listed to reviewers. The change
+was one `UPDATE batches SET status='closed'`, with decisions, items and proposals untouched. Before and after
+counts matched: 2,884 decisions, open batches 29 → 23. Held-out sets (`phist_holdout_*`, `h_eval_*`) must never be
+served from a public static path. Do not restore their media. Deploy as before: from a clean clone of `main` with
+no `public/media/`. That changes nothing in media, because none is live.
 
 ## Licence
 
