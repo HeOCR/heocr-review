@@ -26,6 +26,7 @@ import { reviewerIdFor } from "./auth/pseudonym";
 import { clearSessionCookie, createSessionCookie, readSession } from "./auth/session";
 import { randomId } from "./crypto";
 import { exportRows, getBatch, getProposal, getReviewer, listBatches, type ReviewerRow } from "./db";
+import { hwOnly, isAdmin } from "./admins";
 import type { Env } from "./env";
 import { checkDraft } from "./drafts";
 import { HttpError, MAX_PAGE_BODY_BYTES, assertSameOrigin, json, readJson } from "./http";
@@ -65,13 +66,7 @@ export interface Ctx {
 const iso = (ms: number) => new Date(ms).toISOString();
 const day = (ms: number) => iso(ms).slice(0, 10);
 
-export function isAdmin(env: Env, reviewerId: string): boolean {
-  return (env.ADMIN_REVIEWER_IDS ?? "")
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean)
-    .includes(reviewerId);
-}
+export { isAdmin } from "./admins";
 
 async function requireReviewer(ctx: Ctx): Promise<ReviewerRow> {
   const id = await readSession(ctx.env, ctx.request, ctx.now);
@@ -89,6 +84,7 @@ function me(env: Env, r: ReviewerRow): MeResponse {
     termsCurrent: r.terms_version === TERMS_VERSION,
     displayName: r.display_name,
     isAdmin: isAdmin(env, r.id),
+    ...(hwOnly(env, r.id) ? { hwOnly: true } : {}),
   };
 }
 
@@ -194,6 +190,7 @@ export async function setDisplayName(ctx: Ctx): Promise<Response> {
 export async function batches(ctx: Ctx): Promise<Response> {
   const reviewer = await requireReviewer(ctx);
   enforce(LIMITS.readMinute, reviewer.id, ctx.now);
+  if (hwOnly(ctx.env, reviewer.id)) return json({ batches: [] });
   const list = await listBatches(ctx.env.DB, true);
   const out: BatchSummary[] = [];
   for (const b of list) {
@@ -245,7 +242,7 @@ export async function batches(ctx: Ctx): Promise<Response> {
 
 async function openBatch(ctx: Ctx, id: string, reviewerId: string) {
   const batch = await getBatch(ctx.env.DB, id);
-  if (!batch || batch.status !== "open" || batch.source.contributor_scope === "train" || !taskType(batch.taskType) ||
+  if (hwOnly(ctx.env, reviewerId) || !batch || batch.status !== "open" || batch.source.contributor_scope === "train" || !taskType(batch.taskType) ||
     !canReadReference(ctx.env, ctx.url, reviewerId, batch)) throw new HttpError(404, "not_found");
   if (isConsensus(batch)) assertConsensusEnabled(ctx.env);
   return usesUnplantedReview(ctx.env, ctx.url, reviewerId, batch) ? { ...batch, unplantedReview: true } : batch;
@@ -791,7 +788,7 @@ export async function adminExport(ctx: Ctx, batchId: string): Promise<Response> 
 async function consensusBatch(ctx: Ctx, batchId: string, reviewerId: string) {
   assertConsensusEnabled(ctx.env);
   const batch = await getBatch(ctx.env.DB, batchId);
-  if (!batch || !isConsensus(batch) || !canReadReference(ctx.env, ctx.url, reviewerId, batch)) throw new HttpError(404, "not_found");
+  if (hwOnly(ctx.env, reviewerId) || !batch || !isConsensus(batch) || !canReadReference(ctx.env, ctx.url, reviewerId, batch)) throw new HttpError(404, "not_found");
   return batch;
 }
 

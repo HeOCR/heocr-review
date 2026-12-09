@@ -18,6 +18,8 @@ export interface MeResponse {
   displayName: string | null;
   isAdmin: boolean;
   contributorWriter?: boolean;
+  /** Only the handwriting rating is open to this reviewer (RATERS_HW_ONLY, not an admin). */
+  hwOnly?: boolean;
 }
 
 export interface Label {

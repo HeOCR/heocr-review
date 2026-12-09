@@ -34,6 +34,12 @@ No email is stored. Under **Raters**, an admin sees each rater's pseudonym, join
 stops a rater, and their answers stay in the export. A removed rater cannot rejoin with a link they already used. A signed-in user without access gets `{"rater":false}` and no
 rounds.
 
+A round's own link is `https://review.heocr.org/app/#hw/s/<session_id>`. A link from the root
+(`https://review.heocr.org/#hw/s/<session_id>`) forwards to it, and the target survives the Google sign-in.
+
+With `RATERS_HW_ONLY=1` (wrangler.jsonc, on since 2026-12-09) everyone but the admins gets only the handwriting rating:
+the other review batches are hidden and their API answers 404. Set it to `"0"` and deploy to give them back.
+
 ## Batches
 
 Admins rate whole rounds and see the list of rounds. An invited rater never sees the rounds: `#hw` takes them straight to

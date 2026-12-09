@@ -26,6 +26,8 @@
     "ENVIRONMENT": "production",
     "SYNTH_REALISM_ENABLED": "1",
     "HW_RATING_ENABLED": "1",
+    // Non-admins get only the handwriting rating (Shay, 2026-12-09); "0" gives them the review batches again.
+    "RATERS_HW_ONLY": "1",
     "CONTRIBUTOR_ROSTER_REVIEWER_ID": "eval-operator",
     // Public OAuth client id (not a secret); set by scripts/deploy.ts from ~/.config/heocr/cloudflare.env.
     "GOOGLE_CLIENT_ID": ""

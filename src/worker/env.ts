@@ -7,6 +7,8 @@ export interface Env {
   RESTRICTED_REFERENCE_REVIEWER_ID?: string;
   /** "1" turns on the private handwriting rating (docs/runbooks/hw-rating.md). Images live in RESTRICTED_REFERENCE_MEDIA. */
   HW_RATING_ENABLED?: string;
+  /** "1": non-admins get only the handwriting rating; every other task is hidden and refused (admins.ts hwOnly). */
+  RATERS_HW_ONLY?: string;
   /** Set only after lead approval and private eval registration. */
   REGISTERED_CAPTURE_ENABLED?: string;
   REGISTERED_CAPTURE_ROSTER_SHA256?: string;
