@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { expect, it } from "vitest";
-import type { HwHome, HwQueue } from "../../src/shared/hw_rating";
-import { HW_EXPORT_SQL, hwExport, type HwExportRow } from "../../src/tasks/hw_rating/schema";
+import type { HwBatch, HwHome, HwQueue } from "../../src/shared/hw_rating";
+import { HW_BATCHES_SQL, HW_EXPORT_SQL, hwExport, type HwBatchRow, type HwExportRow } from "../../src/tasks/hw_rating/schema";
 import { handle } from "../../src/worker/index";
 import { Client } from "./helpers";
 
@@ -21,7 +21,8 @@ async function fixture() {
   await stranger.signIn("hw-stranger");
   await stranger.acceptTerms();
   await env.DB.batch([
-    ...["hw_rating_answers", "hw_rating_trials", "hw_rating_items", "hw_rating_sessions", "hw_raters", "hw_rating_invites", "hw_rating_invite_claims"]
+    ...["hw_rating_answers", "hw_rating_trials", "hw_rating_items", "hw_rating_sessions", "hw_raters", "hw_rating_invites", "hw_rating_invite_claims",
+      "hw_rating_batches"]
       .map((table) => env.DB.prepare(`DELETE FROM ${table}`)),
     env.DB.prepare(`INSERT INTO hw_rating_sessions (id,title,manifest_sha256,status,trials,imported_at)
       VALUES (?1,'Fixture round',?2,'open',3,'2026-12-09')`).bind(session, sha(1)),
@@ -46,7 +47,12 @@ async function fixture() {
     expect(res.status).toBe(200);
     return res.json<HwQueue>();
   };
-  return { owner, ownerId, ben, benId, stranger, request, state };
+  const batch = async (who: Client) => {
+    const res = await request("/api/hw-rating/batch", { who, body: {} });
+    expect(res.status).toBe(200);
+    return res.json<HwBatch>();
+  };
+  return { owner, ownerId, ben, benId, stranger, request, state, batch };
 }
 
 it("is invisible when off or to anyone who is not a rater, and hides item identity", async () => {
@@ -82,6 +88,9 @@ it("admits a reviewer once with an invite, records answers in order with undo, a
   expect((await f.request("/api/hw-rating/join", { who: f.ben, body: { code } })).status).toBe(200);
   expect((await f.request("/api/hw-rating/join", { who: f.stranger, body: { code } })).status).toBe(400);
   expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM hw_rating_invites WHERE invite_sha256 = ?1").bind(code).first("n")).toBe(0);
+  expect(await (await f.request("/api/hw-rating", { who: f.ben })).json()).toEqual({ rater: true, admin: false, sessions: [] });
+  expect((await f.request(base + "/next", { who: f.ben })).status).toBe(404);
+  expect(await f.batch(f.ben)).toEqual({ session, total: 3, completed: 0 });
 
   const answer = (p: number, body: Record<string, unknown>, who = f.ben) => f.state(f.request(`${base}/t/${p}/answer`, { who, body }));
   expect((await f.request(`${base}/t/1/answer`, { who: f.ben, body: { revision: 0, latency_ms: 5, value: 7 } })).status).toBe(400);
@@ -96,7 +105,8 @@ it("admits a reviewer once with an invite, records answers in order with undo, a
   expect((await f.request(`${base}/t/2/answer`, { who: f.ben, body: { revision: 0, latency_ms: 20, value: 6 } })).status).toBe(400);
   await answer(2, { revision: 0, latency_ms: 20, value: 4 });
   const done = await answer(3, { revision: 0, latency_ms: 20, skip: true, flag: true });
-  expect(done).toMatchObject({ completed: 3, current: null, next: null });
+  expect(done).toMatchObject({ completed: 3, batch: 1, current: null, next: null });
+  expect(await f.batch(f.ben)).toEqual({ session: null, total: 0, completed: 0 });
   await answer(1, { revision: 0, latency_ms: 50, value: 2 }, f.owner);
 
   // The app has no export route; scripts/export-hw-rating.ts runs these same queries against D1.
@@ -106,18 +116,20 @@ it("admits a reviewer once with an invite, records answers in order with undo, a
   const rows = (await env.DB.prepare(HW_EXPORT_SQL).bind(session).all<HwExportRow>()).results;
   const items = (await env.DB.prepare("SELECT item_id, unit, sha256, meta_json FROM hw_rating_items WHERE session_id=?1 ORDER BY item_id")
     .bind(session).all<{ item_id: string; unit: "glyph" | "line"; sha256: string; meta_json: string }>()).results;
-  const exported = hwExport(meta, rows, items, new Date(0).toISOString()) as unknown as
-    { schema: string; raters: string[]; items: unknown[]; answers: Record<string, unknown>[] };
+  const batches = (await env.DB.prepare(HW_BATCHES_SQL).bind(session).all<HwBatchRow>()).results;
+  const exported = hwExport(meta, rows, items, new Date(0).toISOString(), batches) as unknown as
+    { schema: string; raters: string[]; items: unknown[]; answers: Record<string, unknown>[]; batches: Record<string, unknown>[] };
+  expect(exported.batches).toEqual([expect.objectContaining({ rater: f.benId, batch: 1, first_position: 1, last_position: 3, answered: 3 })]);
   expect(exported.schema).toBe("hw_ratings_export.v1");
   expect(exported.raters).toEqual([f.benId, f.ownerId].sort());
   expect(exported.items).toContainEqual({ item_id: "g1", unit: "glyph", sha256: sha(10), meta: { arm: "real" } });
   const ben = exported.answers.filter((r) => r.rater === f.benId);
   const winner = shownFirst === "bytes-g1" ? "g1" : "g2";
   expect(ben[0]).toMatchObject({ trial_id: "secret-pair", kind: "pair", outcome: winner === "g1" ? "a" : "b", winner_item_id: winner,
-    shown_first: winner, score: null, skipped: false, flagged: false, latency_ms: 30 });
+    shown_first: winner, score: null, skipped: false, flagged: false, latency_ms: 30, rater_role: "rater", batch: 1 });
   expect(ben[1]).toMatchObject({ trial_id: "score-1", kind: "score", outcome: null, score: 4 });
   expect(ben[2]).toMatchObject({ trial_id: "score-2", unit: "line", skipped: true, flagged: true, score: null, prompt: "שלום עולם" });
-  expect(exported.answers.find((r) => r.rater === f.ownerId)).toMatchObject({ outcome: "tie", winner_item_id: null });
+  expect(exported.answers.find((r) => r.rater === f.ownerId)).toMatchObject({ outcome: "tie", winner_item_id: null, rater_role: "admin", batch: null });
 
   const roster = await (await f.request("/api/hw-rating/raters")).json<{ raters: { id: string; answers: number }[] }>();
   expect(roster.raters).toEqual([expect.objectContaining({ id: f.benId, answers: 3 })]);
@@ -153,6 +165,7 @@ it("admits up to max_uses different raters with one link, once each, and never a
   expect((await f.request("/api/hw-rating/join", { who: f.stranger, body: { code } })).status).toBe(200);
   expect((await f.request("/api/hw-rating/join", { who: third, body: { code } })).status).toBe(400);
   expect(await env.DB.prepare("SELECT uses FROM hw_rating_invites WHERE max_uses=2").first("uses")).toBe(2);
+  await f.batch(f.stranger);
   expect((await f.state(f.request(base + "/next", { who: f.stranger }))).current).toMatchObject({ position: 1 });
 
   const roomy = await (await f.request("/api/hw-rating/invites", { body: { max_uses: 5 } })).json<{ url: string }>();
@@ -165,4 +178,64 @@ it("admits up to max_uses different raters with one link, once each, and never a
   ]);
   expect(both.status).toBe(200);
   expect(await env.DB.prepare("SELECT uses FROM hw_rating_invites WHERE max_uses=5").first("uses")).toBe(2);
+});
+
+it("gives invited raters one batch at a time, unrated batches first, newest round first, and keeps them inside it", async () => {
+  const f = await fixture();
+  const big = "hw-big", bigBase = `/api/hw-rating/s/${big}`;
+  await env.DB.batch([
+    env.DB.prepare(`INSERT INTO hw_rating_sessions (id,title,manifest_sha256,status,trials,imported_at) VALUES (?1,'Big',?2,'open',100,'2026-12-10')`)
+      .bind(big, sha(2)),
+    env.DB.prepare(`INSERT INTO hw_rating_items (session_id,item_id,unit,r2_key,content_type,sha256) VALUES (?1,'x','line','hw-rating/hw-big/x.png','image/png',?2)`)
+      .bind(big, sha(30)),
+    ...Array.from({ length: 100 }, (_, i) => env.DB.prepare(`INSERT INTO hw_rating_trials (session_id,position,trial_id,kind,unit,item_a)
+      VALUES (?1,?2,?3,'score','line','x')`).bind(big, i + 1, `s${i + 1}`)),
+  ]);
+  await env.RESTRICTED_REFERENCE_MEDIA!.put("hw-rating/hw-big/x.png", "bytes-x");
+  const invite = await (await f.request("/api/hw-rating/invites", { body: {} })).json<{ url: string }>();
+  const code = invite.url.split("#hw/join/")[1]!;
+  const raters = [f.ben, f.stranger];
+  for (const name of ["hw-third", "hw-fourth"]) {
+    const c = new Client();
+    await c.signIn(name);
+    await c.acceptTerms();
+    raters.push(c);
+  }
+  for (const r of raters) expect((await f.request("/api/hw-rating/join", { who: r, body: { code } })).status).toBe(200);
+  const [r1, r2, r3, r4] = raters as [Client, Client, Client, Client];
+
+  expect((await f.request("/api/hw-rating/batch", { body: {} })).status).toBe(404);
+  expect(await f.batch(r1)).toEqual({ session: big, total: 40, completed: 0 });
+  expect(await f.batch(r1)).toEqual({ session: big, total: 40, completed: 0 });
+  expect(await f.batch(r2)).toEqual({ session: big, total: 40, completed: 0 });
+  expect(await f.batch(r3)).toEqual({ session: big, total: 20, completed: 0 });
+  expect(await f.batch(r4)).toEqual({ session, total: 3, completed: 0 });
+  expect((await f.state(f.request(bigBase + "/next", { who: r2 }))).current).toMatchObject({ position: 41 });
+  expect((await f.state(f.request(bigBase + "/next", { who: r3 }))).next).toMatchObject({ position: 82 });
+  expect((await f.request(bigBase + "/next", { who: r4 })).status).toBe(404);
+  expect((await f.request(bigBase + "/t/1/image/0", { who: r2 })).status).toBe(404);
+  expect((await f.request(bigBase + "/t/41/image/0", { who: r2 })).status).toBe(200);
+  // The admin still sees and rates the whole round.
+  expect(await f.state(f.request(bigBase + "/next"))).toMatchObject({ total: 100, batch: null, current: { position: 1 } });
+
+  let state = await f.state(f.request(bigBase + "/next", { who: r1 }));
+  expect(state).toMatchObject({ total: 40, completed: 0, batch: 1, previous: null });
+  for (let p = 1; p <= 40; p++) {
+    state = await f.state(f.request(`${bigBase}/t/${p}/answer`, { who: r1, body: { revision: 0, latency_ms: 5, value: 3 } }));
+  }
+  expect(state).toMatchObject({ completed: 40, current: null, next: null, previous: { position: 40 } });
+  expect(await f.state(f.request(`${bigBase}/t/41/answer`, { who: r1, body: { revision: 0, latency_ms: 5, value: 3 } })))
+    .toMatchObject({ completed: 40, current: null });
+  expect(await f.state(f.request(`${bigBase}/t/40/undo`, { who: r1, body: { revision: 1 } }))).toMatchObject({ completed: 39, current: { position: 40 } });
+  expect(await f.batch(r1)).toEqual({ session: big, total: 40, completed: 39 });
+  await f.state(f.request(`${bigBase}/t/40/answer`, { who: r1, body: { revision: 2, latency_ms: 5, value: 4 } }));
+
+  // Every batch now has one rater; r1's second batch is the newest round's first one they have not had.
+  expect(await f.batch(r1)).toEqual({ session: big, total: 40, completed: 0 });
+  expect(await f.state(f.request(bigBase + "/next", { who: r1 }))).toMatchObject({ batch: 2, previous: null, current: { position: 41 } });
+  expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM hw_rating_answers WHERE rater_id=?1 AND answered_at IS NOT NULL").bind(f.benId).first("n"))).toBe(40);
+
+  // A batch in a closed round does not hold a rater back.
+  expect((await f.request(bigBase + "/status", { body: { status: "closed" } })).status).toBe(200);
+  expect(await f.batch(r1)).toEqual({ session, total: 3, completed: 0 });
 });

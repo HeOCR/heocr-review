@@ -2,7 +2,7 @@
  * The handwriting rating contract: `hw_rating_manifest.v1` in (from the handwriting session), `hw_ratings_export.v1`
  * out. Item metadata is kept server-side and returned only in the admin export.
  */
-import type { HwKind, HwUnit } from "../../shared/hw_rating";
+import { HW_BATCH_SIZE, type HwKind, type HwUnit } from "../../shared/hw_rating";
 
 export const HW_MANIFEST_SCHEMA = "hw_rating_manifest.v1";
 export const HW_EXPORT_SCHEMA = "hw_ratings_export.v1";
@@ -126,16 +126,37 @@ export interface HwExportRow {
   swapped: number;
   latency_ms: number | null;
   answered_at: number;
+  /** The rater's batch holding this position; null for an admin, who rates the whole round. */
+  batch: number | null;
+}
+
+export interface HwBatchRow {
+  rater_id: string;
+  batch: number;
+  first_position: number;
+  last_position: number;
+  assigned_at: number;
+  answered: number;
 }
 
 export const HW_EXPORT_SQL = `SELECT t.trial_id, t.position, t.kind, t.unit, t.item_a, t.item_b, t.prompt,
-    a.rater_id, a.value, a.skipped, a.flagged, a.swapped, a.latency_ms, a.answered_at
+    a.rater_id, a.value, a.skipped, a.flagged, a.swapped, a.latency_ms, a.answered_at, b.batch
   FROM hw_rating_answers a JOIN hw_rating_trials t ON t.session_id = a.session_id AND t.position = a.position
+    LEFT JOIN hw_rating_batches b ON b.session_id = a.session_id AND b.rater_id = a.rater_id
+      AND a.position BETWEEN b.first_position AND b.last_position
   WHERE a.session_id = ?1 AND a.answered_at IS NOT NULL
   ORDER BY t.position, a.rater_id`;
 
+/** Every batch handed out in a round, with how many of its trials were answered. */
+export const HW_BATCHES_SQL = `SELECT b.rater_id, b.batch, b.first_position, b.last_position, b.assigned_at,
+    (SELECT COUNT(*) FROM hw_rating_answers a WHERE a.session_id = b.session_id AND a.rater_id = b.rater_id
+      AND a.answered_at IS NOT NULL AND a.position BETWEEN b.first_position AND b.last_position) AS answered
+  FROM hw_rating_batches b WHERE b.session_id = ?1
+  ORDER BY b.batch, b.assigned_at, b.rater_id`;
+
 export function hwExport(session: { id: string; title: string; manifest_sha256: string; trials: number },
-  rows: HwExportRow[], items: { item_id: string; unit: HwUnit; sha256: string; meta_json: string }[], exportedAt: string) {
+  rows: HwExportRow[], items: { item_id: string; unit: HwUnit; sha256: string; meta_json: string }[], exportedAt: string,
+  batches: HwBatchRow[] = []) {
   return {
     schema: HW_EXPORT_SCHEMA,
     session_id: session.id,
@@ -144,6 +165,9 @@ export function hwExport(session: { id: string; title: string; manifest_sha256: 
     exported_at: exportedAt,
     trials: session.trials,
     raters: [...new Set(rows.map((r) => r.rater_id))].sort(),
+    batch_size: HW_BATCH_SIZE,
+    batches: batches.map((b) => ({ rater: b.rater_id, batch: b.batch, first_position: b.first_position, last_position: b.last_position,
+      assigned_at: new Date(b.assigned_at).toISOString(), answered: b.answered })),
     items: items.map((i) => ({ item_id: i.item_id, unit: i.unit, sha256: i.sha256, meta: JSON.parse(i.meta_json) as unknown })),
     answers: rows.map((r) => {
       const pair = r.kind === "pair";
@@ -157,6 +181,8 @@ export function hwExport(session: { id: string; title: string; manifest_sha256: 
         item_b: r.item_b,
         prompt: r.prompt,
         rater: r.rater_id,
+        rater_role: r.batch === null ? "admin" : "rater",
+        batch: r.batch,
         outcome,
         winner_item_id: outcome === "a" ? r.item_a : outcome === "b" ? r.item_b : null,
         score: !pair ? r.value : null,

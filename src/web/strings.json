@@ -1492,6 +1492,18 @@
   "ניהול",
   "Admin"
  ],
+ "hw_batch_done": [
+  "סיימת את המקבץ הזה, תודה! אפשר לעצור כאן או להמשיך למקבץ הבא.",
+  "You finished this batch, thank you! You can stop here or go on to the next batch."
+ ],
+ "hw_next_batch": [
+  "למקבץ הבא",
+  "Next batch"
+ ],
+ "hw_all_done": [
+  "אין כרגע עוד מה לדרג. תודה רבה על העזרה!",
+  "There is nothing more to rate right now. Thank you for your help!"
+ ],
  "hw_invite": [
   "יצירת קישור הזמנה",
   "Create invite link"

@@ -3,7 +3,7 @@
  * screen. Keyboard first: a pair is answered with the arrows (or 1/2, = for a tie), a score with 1–5; S skips,
  * X marks a broken sample, Backspace undoes the last answer. On a phone every answer is a large button.
  */
-import { HW_TIE, type HwHome, type HwInvite, type HwQueue, type HwRosterEntry, type HwTrial } from "../../shared/hw_rating";
+import { HW_TIE, type HwBatch, type HwHome, type HwInvite, type HwQueue, type HwRosterEntry, type HwTrial } from "../../shared/hw_rating";
 import { ApiFailure, del, get, post } from "../api";
 import { bdi, h, mount } from "../dom";
 import { t, type StringKey } from "../i18n";
@@ -28,7 +28,10 @@ async function withTerms<T>(hooks: ReviewHooks, call: () => Promise<T>): Promise
   }
 }
 
-/** #hw: the rounds the rater can work on and, for an admin, invites, the roster and open/close. Exports go only through scripts/export-hw-rating.ts. */
+/**
+ * #hw: for an admin, the rounds, invites, the roster and open/close; an invited rater goes straight to their current batch
+ * and never sees the list. Exports go only through scripts/export-hw-rating.ts.
+ */
 export function hwHomeView(hooks: ReviewHooks): ReviewScreen {
   const root = h("section", { class: "realism hw", "aria-labelledby": "hw-heading" });
   let disposed = false;
@@ -37,10 +40,19 @@ export function hwHomeView(hooks: ReviewHooks): ReviewScreen {
     mount(root, h("p", { role: "status" }, t("loading")));
     try {
       const home = await get<HwHome>(API);
-      if (!disposed) draw(home);
+      if (disposed) return;
+      if (home.rater && !home.admin) return await toBatch();
+      draw(home);
     } catch (error) {
       if (!disposed) failure(root, hooks, error, () => void load());
     }
+  }
+
+  async function toBatch() {
+    const next = await withTerms(hooks, () => post<HwBatch>(`${API}/batch`));
+    if (disposed) return;
+    if (next.session) return location.replace(`#hw/s/${encodeURIComponent(next.session)}`);
+    mount(root, h("h1", { id: "hw-heading" }, t("hw_title")), h("p", {}, t("hw_all_done")));
   }
 
   function draw(home: HwHome) {
@@ -159,12 +171,13 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
 
   function draw(state: HwQueue) {
     keys = null;
-    const { current, next, previous, total, completed } = state;
+    const { current, next, previous, total, completed, batch } = state;
     for (const position of [...cache.keys()]) {
       if (![current?.position, next?.position].includes(position)) drop(position);
     }
     const status = h("p", { class: "realism-status", role: "status" });
-    const back = h("a", { href: "#hw", class: "act quiet" }, t("hw_back"));
+    // An invited rater has no list to go back to: #hw would send them to this same batch.
+    const back = batch === null ? h("a", { href: "#hw", class: "act quiet" }, t("hw_back")) : null;
     const undoButton = previous ? h("button", { type: "button", class: "act quiet ranking-undo", "aria-keyshortcuts": "Backspace",
       onclick: () => void save(`${base}/t/${previous.position}/undo`, { revision: previous.revision }) }, t("hw_undo")) : null;
     const counter = h("div", { class: "realism-counter", role: "status" },
@@ -197,7 +210,8 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
         void save(`${base}/t/${previous.position}/undo`, { revision: previous.revision });
         return true;
       };
-      mount(root, bar, h("h1", { id: "hw-heading" }, t("hw_done")), status, h("a", { href: "#hw", class: "act primary" }, t("hw_back")));
+      mount(root, bar, h("h1", { id: "hw-heading" }, t(batch === null ? "hw_done" : "hw_batch_done")), status,
+        h("a", { href: "#hw", class: "act primary" }, t(batch === null ? "hw_back" : "hw_next_batch")));
       return;
     }
 

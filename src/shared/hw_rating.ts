@@ -7,6 +7,9 @@ export type HwKind = "pair" | "score";
 export const HW_TIE = 2;
 export const HW_SCORES = [1, 2, 3, 4, 5] as const;
 
+/** An invited rater gets this many consecutive trials at a time; admins rate whole rounds. */
+export const HW_BATCH_SIZE = 40;
+
 export interface HwTrial {
   position: number;
   revision: number;
@@ -19,8 +22,11 @@ export interface HwTrial {
 }
 
 export interface HwQueue {
+  /** Trials in this queue: the whole round for an admin, the batch for an invited rater. */
   total: number;
   completed: number;
+  /** The batch number for an invited rater, null for an admin's whole round. */
+  batch: number | null;
   current: HwTrial | null;
   next: HwTrial | null;
   previous: { position: number; revision: number } | null;
@@ -61,4 +67,11 @@ export interface HwRosterEntry {
   id: string;
   added_at: string;
   answers: number;
+}
+
+/** POST /api/hw-rating/batch: an invited rater's current batch, or session null when nothing is left to rate. */
+export interface HwBatch {
+  session: string | null;
+  total: number;
+  completed: number;
 }

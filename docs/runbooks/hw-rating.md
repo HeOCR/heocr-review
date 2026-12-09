@@ -34,6 +34,16 @@ No email is stored. Under **Raters**, an admin sees each rater's pseudonym, join
 stops a rater, and their answers stay in the export. A removed rater cannot rejoin with a link they already used. A signed-in user without access gets `{"rater":false}` and no
 rounds.
 
+## Batches
+
+Admins rate whole rounds and see the list of rounds. An invited rater never sees the rounds: `#hw` takes them straight to
+their current batch of 40 consecutive trials (`HW_BATCH_SIZE`). When they finish it, **Next batch** opens another.
+
+A new batch is the one the fewest raters have had, across all open rounds, so every trial gets one rating from an
+invited rater before any gets a second. Ties go to the newest round, then the earliest batch. A rater never gets the
+same batch twice. A batch in a closed round does not block the next one. With a 200-trial round, five raters cover it
+once; admins' ratings come on top.
+
 ## Round bundle
 
 The round lives in a directory holding `manifest.json` and an `images/` folder:
@@ -99,23 +109,28 @@ The file is `hw_ratings_export.v1`, mode 0600. Keep it private, in the consumer'
   "schema": "hw_ratings_export.v1",
   "session_id": "hw-r04-glyphs", "title": "…", "manifest_sha256": "…", "exported_at": "…", "trials": 2,
   "raters": ["rv_…"],
+  "batch_size": 40,
+  "batches": [{"rater": "rv_…", "batch": 1, "first_position": 1, "last_position": 40, "assigned_at": "…", "answered": 40}],
   "items": [{"item_id": "gen-17", "unit": "glyph", "sha256": "…", "meta": {"arm": "v3"}}],
   "answers": [{
     "trial_id": "p-17", "position": 1, "kind": "pair", "unit": "glyph", "item_a": "real-17", "item_b": "gen-17",
-    "prompt": "א", "rater": "rv_…", "outcome": "b", "winner_item_id": "gen-17", "score": null,
+    "prompt": "א", "rater": "rv_…", "rater_role": "rater", "batch": 1, "outcome": "b", "winner_item_id": "gen-17", "score": null,
     "skipped": false, "flagged": false, "shown_first": "gen-17", "latency_ms": 1840, "answered_at": "…"
   }]
 }
 ```
 
 - `outcome` is `a`, `b`, or `tie` for pairs, and `null` for scores and skips.
+- `rater_role` is `admin` (rated the whole round, `batch` null) or `rater` (`batch` is the 1-based batch number).
+- `batch_size` and `batches` list every batch handed out: rater, number, first and last position, when it was
+  assigned, and how many of its trials were answered.
 - `score` is 1–5 for score trials.
 - `flagged` marks a broken sample. Drop or inspect it rather than counting it as a rating.
 
 ## Storage
 
-- D1 tables (migrations 0033–0034): `hw_raters`, `hw_rating_invites`, `hw_rating_invite_claims`, `hw_rating_sessions`,
-  `hw_rating_items`, `hw_rating_trials`, `hw_rating_answers`.
+- D1 tables (migrations 0033–0035): `hw_raters`, `hw_rating_invites`, `hw_rating_invite_claims`, `hw_rating_sessions`,
+  `hw_rating_items`, `hw_rating_trials`, `hw_rating_answers`, `hw_rating_batches`.
 - Images go to R2 under `hw-rating/`.
 
 To retire a round, close it in the app. Deleting its R2 objects and rows is a manual, admin-approved step.

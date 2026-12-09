@@ -3,10 +3,10 @@
  *
  *   npx tsx scripts/export-hw-rating.ts --session <id> --out <file> [--target local|production --yes-production]
  *
- * It reads D1 only. The same file is available to an admin in the app (Download ratings).
+ * It reads D1 only. The app has no export route.
  */
 import { chmodSync, writeFileSync } from "node:fs";
-import { HW_EXPORT_SQL, hwExport, type HwExportRow } from "../src/tasks/hw_rating/schema";
+import { HW_BATCHES_SQL, HW_EXPORT_SQL, hwExport, type HwBatchRow, type HwExportRow } from "../src/tasks/hw_rating/schema";
 import { parseArgs, str, target } from "./lib/args";
 import { inline, lit } from "./lib/sql";
 import { d1Query } from "./lib/wrangler";
@@ -23,7 +23,8 @@ function main() {
   const [rows] = d1Query<HwExportRow>(t, inline(HW_EXPORT_SQL, session));
   const [items] = d1Query<{ item_id: string; unit: "glyph" | "line"; sha256: string; meta_json: string }>(t,
     `SELECT item_id, unit, sha256, meta_json FROM hw_rating_items WHERE session_id=${lit(session)} ORDER BY item_id`);
-  const data = hwExport(meta, rows ?? [], items ?? [], new Date().toISOString());
+  const [batches] = d1Query<HwBatchRow>(t, inline(HW_BATCHES_SQL, session));
+  const data = hwExport(meta, rows ?? [], items ?? [], new Date().toISOString(), batches ?? []);
   writeFileSync(out, JSON.stringify(data, null, 1) + "\n", { mode: 0o600 });
   chmodSync(out, 0o600);
   console.log(`${out}: ${data.answers.length} answers by ${data.raters.length} rater(s) on ${meta.trials} trials`);
