@@ -145,3 +145,23 @@ The file is `hw_ratings_export.v1`, mode 0600. Keep it private, in the consumer'
 - Images go to R2 under `hw-rating/`.
 
 To retire a round, close it in the app. Deleting its R2 objects and rows is a manual, admin-approved step.
+
+## Admin OCR review
+
+The same phone queue also supports `mode: "pointed"` and `mode: "error_triage"`. Only signed-in admins who
+accepted the current terms can open these rounds, including their images. General handwriting invites never assign
+them. Use an independently licensed and cleared source and keep its pins with the operator's bundle.
+
+- Pointed rounds take TRAIN lines. Set `prompt` to the pointed label or reader output that should be judged.
+  The two answers are **Correct** and **Wrong**. In the label-cleaning export, join `judgments[].item_id` to
+  `items[].item_id` and use `items[].meta.source_id` to locate the TRAIN row. Verify the source and label hashes
+  before modifying labels. Skipped and unanswered items carry no judgment.
+- Error-triage rounds take cleared DEV crops. Set `prompt` to the actual model reading (empty for an omitted line)
+  and `reference` to the reference for the same crop. The view highlights edits in both readings. The export
+  has one count for each category. Send the aggregate counts and number of judgments to lead and release.
+
+Use `kind: "score"` for each single-image trial. Each item needs a unique `meta.source_id`, the applicable
+`meta.split` (`train` or `dev`), and private provenance. Import rejects old image hashes and source IDs.
+At most 5% of the trials can be repeats, and each item can repeat at most once. The usual export command writes
+`ocr_review_decisions.v1` for these two modes. Counts exclude skipped trials. The `skipped` field gives the
+number of explicitly skipped responses. Exports contain no reference text.

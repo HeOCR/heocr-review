@@ -2,6 +2,15 @@
 
 export type HwUnit = "glyph" | "line";
 export type HwKind = "pair" | "score";
+export const OCR_REVIEW_MODES = ["pointed", "error_triage"] as const;
+export type OcrReviewMode = (typeof OCR_REVIEW_MODES)[number];
+export type HwMode = "rating" | OcrReviewMode;
+
+/** Choice order is also the stored numeric value. Keep stable for existing answers. */
+export const OCR_REVIEW_CHOICES = {
+  pointed: ["correct", "wrong"],
+  error_triage: ["points", "final_letters", "order", "punctuation", "missing_line", "other"],
+} as const;
 
 /** A pair answer names the displayed slot (0 = first shown, 1 = second) or a tie. A score answer is 1–5. */
 export const HW_TIE = 2;
@@ -17,6 +26,7 @@ export interface HwTrial {
   unit: HwUnit;
   /** What the sample is meant to show (a letter or a line's text), when the session provides it. */
   prompt: string | null;
+  review?: { mode: OcrReviewMode; reference: string | null };
   /** Same-origin image URLs in display order: one for a score, two for a pair. */
   images: string[];
 }

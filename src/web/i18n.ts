@@ -2,7 +2,10 @@
  * One interface language at a time (design SPEC §14.2). Strings are [Hebrew, English] in strings.json, keyed as in
  * design/review/strings.json. Text from documents is never translated; batch titles stay as they are.
  */
-import STRINGS from "./strings.json";
+import BASE_STRINGS from "./strings.json";
+import OCR_REVIEW_STRINGS from "./ocr-review-strings.json";
+
+const STRINGS = { ...BASE_STRINGS, ...OCR_REVIEW_STRINGS };
 
 export type Lang = "he" | "en";
 export type StringKey = Exclude<keyof typeof STRINGS, "_note">;

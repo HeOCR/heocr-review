@@ -2,7 +2,7 @@
  * The handwriting rating contract: `hw_rating_manifest.v1` in (from the handwriting session), `hw_ratings_export.v1`
  * out. Item metadata is kept server-side and returned only in the admin export.
  */
-import { HW_BATCH_SIZE, type HwKind, type HwUnit } from "../../shared/hw_rating";
+import { HW_BATCH_SIZE, OCR_REVIEW_CHOICES, OCR_REVIEW_MODES, type HwKind, type HwUnit, type OcrReviewMode } from "../../shared/hw_rating";
 
 export const HW_MANIFEST_SCHEMA = "hw_rating_manifest.v1";
 export const HW_EXPORT_SCHEMA = "hw_ratings_export.v1";
@@ -28,12 +28,14 @@ export interface HwManifestTrial {
   item_a: string;
   item_b?: string;
   prompt?: string;
+  reference?: string;
 }
 
 export interface HwManifest {
   schema: typeof HW_MANIFEST_SCHEMA;
   session_id: string;
   title: string;
+  mode?: OcrReviewMode;
   items: HwManifestItem[];
   trials: HwManifestTrial[];
 }
@@ -57,7 +59,10 @@ export function manifestProblems(raw: unknown): string[] {
   if (!Array.isArray(raw.trials) || !raw.trials.length || raw.trials.length > HW_MAX_TRIALS) problems.push(`trials must be a list of 1-${HW_MAX_TRIALS}`);
   if (problems.length) return problems;
 
+  const mode = raw.mode as OcrReviewMode | undefined;
+  if (mode !== undefined && !OCR_REVIEW_MODES.includes(mode)) return ["invalid OCR review mode"];
   const units = new Map<string, HwUnit>();
+  const sourceIds = new Set<string>();
   const hashes = new Set<string>();
   (raw.items as unknown[]).forEach((item, i) => {
     const at = `items[${i}]`;
@@ -73,11 +78,21 @@ export function manifestProblems(raw: unknown): string[] {
     else hashes.add(item.sha256);
     if (item.meta !== undefined && !isObject(item.meta)) problems.push(`${at}.meta must be an object`);
     if (item.meta !== undefined && JSON.stringify(item.meta).length > 4000) problems.push(`${at}.meta is over 4,000 characters`);
+    if (mode !== undefined) {
+      const split = mode === "pointed" ? "train" : "dev";
+      const meta = isObject(item.meta) ? item.meta : {};
+      if (item.unit !== "line" || meta.split !== split || typeof meta.source_id !== "string" || !meta.source_id.trim()) {
+        problems.push(`${at} needs a ${split.toUpperCase()} line and a source_id`);
+      } else if (sourceIds.has(meta.source_id)) {
+        problems.push(`${at} repeats a source_id`);
+      } else sourceIds.add(meta.source_id);
+    }
     units.set(item.item_id, isUnit(item.unit) ? item.unit : "glyph");
   });
 
   const trialIds = new Set<string>();
   const used = new Set<string>();
+  const usage = new Map<string, number>();
   (raw.trials as unknown[]).forEach((trial, i) => {
     const at = `trials[${i}]`;
     if (!isObject(trial)) return problems.push(`${at} is not an object`);
@@ -87,7 +102,11 @@ export function manifestProblems(raw: unknown): string[] {
     if (trial.kind !== "pair" && trial.kind !== "score") return problems.push(`${at}.kind must be pair or score`);
     const a = typeof trial.item_a === "string" ? units.get(trial.item_a) : undefined;
     if (!a) problems.push(`${at}.item_a is not a listed item`);
-    else used.add(trial.item_a as string);
+    else {
+      const id = trial.item_a as string;
+      used.add(id);
+      usage.set(id, (usage.get(id) ?? 0) + 1);
+    }
     if (trial.kind === "pair") {
       const b = typeof trial.item_b === "string" ? units.get(trial.item_b) : undefined;
       if (!b) problems.push(`${at}.item_b is not a listed item`);
@@ -98,7 +117,26 @@ export function manifestProblems(raw: unknown): string[] {
     if (trial.prompt !== undefined && (typeof trial.prompt !== "string" || trial.prompt.length > 300)) {
       problems.push(`${at}.prompt must be text of at most 300 characters`);
     }
+    if (mode !== undefined && (trial.kind !== "score" || typeof trial.prompt !== "string")) {
+      problems.push(`${at} needs a single image and a reading (empty for a missing line)`);
+    }
+    if (mode === "pointed" && (typeof trial.prompt !== "string" || !trial.prompt.trim())) {
+      problems.push(`${at} needs a pointed reading or label`);
+    }
+    if (mode === "error_triage") {
+      if (typeof trial.reference !== "string" || !trial.reference.trim() || trial.reference.length > 300) {
+        problems.push(`${at} needs a reference of 1–300 characters`);
+      } else if (typeof trial.prompt === "string" && trial.reference.normalize("NFC").trim() === trial.prompt.normalize("NFC").trim()) {
+        problems.push(`${at} has no difference from the reference`);
+      }
+    } else if (trial.reference !== undefined) problems.push(`${at} cannot have a reference in this mode`);
   });
+  if (mode !== undefined) {
+    const repeats = [...usage.values()].filter((n) => n > 1);
+    if (repeats.some((n) => n > 2) || repeats.length * 20 > trialIds.size) {
+      problems.push("at most 5% of trials may repeat an item, once per item");
+    }
+  }
   const unused = [...units.keys()].filter((id) => !used.has(id));
   if (unused.length) problems.push(`${unused.length} item(s) are in no trial, e.g. ${unused[0]}`);
   return problems;
@@ -196,4 +234,20 @@ export function hwExport(session: { id: string; title: string; manifest_sha256: 
       };
     }),
   };
+}
+
+/** Only completed, unskipped judgments count. Keep the source join keys in the private export. */
+export function ocrReviewExport(mode: OcrReviewMode, ratings: ReturnType<typeof hwExport>) {
+  const choices: readonly string[] = OCR_REVIEW_CHOICES[mode];
+  const counts: Record<string, number> = Object.fromEntries(choices.map((choice) => [choice, 0]));
+  const judgments = ratings.answers.flatMap((answer) => {
+    const choice = answer.skipped || answer.score === null ? undefined : choices[answer.score];
+    if (choice === undefined) return [];
+    counts[choice] = counts[choice]! + 1;
+    return [{ trial_id: answer.trial_id, position: answer.position, item_id: answer.item_a, reviewer: answer.rater,
+      judgment: choice, latency_ms: answer.latency_ms, answered_at: answer.answered_at }];
+  });
+  const { session_id, manifest_sha256, exported_at, trials, items } = ratings;
+  return { schema: "ocr_review_decisions.v1", mode, session_id, manifest_sha256, exported_at, trials,
+    counts, skipped: ratings.answers.filter((a) => a.skipped).length, items, judgments };
 }

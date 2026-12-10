@@ -4,7 +4,7 @@
  * answers a whole session; an invited rater one batch of HW_BATCH_SIZE consecutive trials at a time, handed out by
  * coverage. Trials are answered in order, one D1 row per answer, with undo of the last answer.
  */
-import { HW_BATCH_SIZE, HW_FLAG_REASONS, HW_SCORES, HW_TIE, type HwBatch, type HwFlagReason, type HwHome, type HwInvite, type HwQueue, type HwTrial } from "../shared/hw_rating";
+import { HW_BATCH_SIZE, HW_FLAG_REASONS, HW_SCORES, HW_TIE, OCR_REVIEW_CHOICES, type HwBatch, type HwFlagReason, type HwHome, type HwInvite, type HwMode, type HwQueue, type HwTrial } from "../shared/hw_rating";
 import { TERMS_VERSION } from "../shared/terms";
 import { readSession } from "./auth/session";
 import { base64url, hex } from "./crypto";
@@ -75,10 +75,11 @@ async function adminOnly(ctx: HwCtx, write: boolean): Promise<string> {
   return reviewer.id;
 }
 
-async function openSession(db: D1Database, id: string): Promise<number> {
-  const row = await db.prepare("SELECT trials FROM hw_rating_sessions WHERE id=?1 AND status='open'").bind(id).first<{ trials: number }>();
+async function openSession(db: D1Database, id: string): Promise<{ trials: number; mode: HwMode }> {
+  const row = await db.prepare("SELECT trials, mode FROM hw_rating_sessions WHERE id=?1 AND status='open'")
+    .bind(id).first<{ trials: number; mode: HwMode }>();
   if (!row) throw new HttpError(404, "not_found");
-  return row.trials;
+  return row;
 }
 
 /**
@@ -86,8 +87,9 @@ async function openSession(db: D1Database, id: string): Promise<number> {
  * finished last (so the last answer can still be undone); a session they have no batch in does not exist for them.
  */
 async function rangeOf(env: Env, session: string, reviewer: string): Promise<HwRange> {
-  const trials = await openSession(env.DB, session);
+  const { trials, mode } = await openSession(env.DB, session);
   if (admin(env, reviewer)) return { lo: 1, hi: trials, batch: null };
+  if (mode !== "rating") throw new HttpError(404, "not_found");
   const row = await env.DB.prepare(`SELECT b.batch, b.first_position AS lo, b.last_position AS hi FROM hw_rating_batches b
     WHERE b.session_id=?1 AND b.rater_id=?2
     ORDER BY (${batchDoneSql} < b.last_position - b.first_position + 1) DESC, b.assigned_at DESC, b.batch DESC LIMIT 1`)
@@ -102,12 +104,16 @@ async function swapped(session: string, reviewer: string, position: number): Pro
   return new Uint8Array(await crypto.subtle.digest("SHA-256", salt))[0]! % 2;
 }
 
-interface TrialRow { position: number; kind: "pair" | "score"; unit: "glyph" | "line"; prompt: string | null }
+interface TrialRow {
+  position: number; kind: "pair" | "score"; unit: "glyph" | "line"; prompt: string | null;
+  mode: HwMode; reference_text: string | null;
+}
 
 function trialView(session: string, row: TrialRow, revision: number): HwTrial {
   const base = `/api/hw-rating/s/${session}/t/${row.position}/image`;
   return {
     position: row.position, revision, kind: row.kind, unit: row.unit, prompt: row.prompt,
+    ...(row.mode !== "rating" ? { review: { mode: row.mode, reference: row.reference_text } } : {}),
     images: row.kind === "pair" ? [`${base}/0`, `${base}/1`] : [`${base}/0`],
   };
 }
@@ -121,8 +127,9 @@ export async function hwState(db: D1Database, session: string, reviewer: string,
       completed: number; previous_revision: number | null; current_revision: number; next_revision: number;
     }>())!;
   const first = range.lo + head.completed;
-  const { results } = await db.prepare(`SELECT position, kind, unit, prompt FROM hw_rating_trials
-    WHERE session_id=?1 AND position IN (?2, ?3) AND position <= ?4 ORDER BY position`)
+  const { results } = await db.prepare(`SELECT t.position, t.kind, t.unit, t.prompt, t.reference_text, s.mode
+    FROM hw_rating_trials t JOIN hw_rating_sessions s ON s.id=t.session_id
+    WHERE t.session_id=?1 AND t.position IN (?2, ?3) AND t.position <= ?4 ORDER BY t.position`)
     .bind(session, first, first + 1, range.hi).all<TrialRow>();
   const at = (p: number) => results.find((r) => r.position === p);
   const current = at(first), next = at(first + 1);
@@ -149,13 +156,20 @@ export async function hwAnswer(db: D1Database, session: string, reviewer: string
     throw new HttpError(400, "invalid_answer");
   }
   const reason = flag === true && flag_reason !== undefined ? (flag_reason as HwFlagReason) : null;
-  const trial = await db.prepare("SELECT kind FROM hw_rating_trials WHERE session_id=?1 AND position=?2")
-    .bind(session, position).first<{ kind: "pair" | "score" }>();
+  const trial = await db.prepare(`SELECT t.kind, s.mode FROM hw_rating_trials t
+    JOIN hw_rating_sessions s ON s.id=t.session_id WHERE t.session_id=?1 AND t.position=?2`)
+    .bind(session, position).first<{ kind: "pair" | "score"; mode: HwMode }>();
   if (!trial) throw new HttpError(404, "not_found");
+  if (trial.mode !== "rating" && flag === true) throw new HttpError(400, "invalid_answer");
   const swap = trial.kind === "pair" ? await swapped(session, reviewer, position) : 0;
   let stored: number | null = null;
   if (skip === true) {
     if (value !== undefined) throw new HttpError(400, "invalid_answer");
+  } else if (trial.mode !== "rating") {
+    if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value >= OCR_REVIEW_CHOICES[trial.mode].length) {
+      throw new HttpError(400, "invalid_answer");
+    }
+    stored = value;
   } else if (trial.kind === "pair") {
     if (value !== 0 && value !== 1 && value !== HW_TIE) throw new HttpError(400, "invalid_answer");
     stored = value === HW_TIE ? HW_TIE : value ^ swap;
@@ -248,7 +262,7 @@ export async function image(ctx: HwCtx, session: string, position: number, slot:
 
 /** Open sessions' batches of this rater with answers still missing. */
 const unfinishedSql = `SELECT b.session_id, b.batch, b.first_position, b.last_position, ${batchDoneSql} AS completed
-  FROM hw_rating_batches b JOIN hw_rating_sessions s ON s.id=b.session_id AND s.status='open'
+  FROM hw_rating_batches b JOIN hw_rating_sessions s ON s.id=b.session_id AND s.status='open' AND s.mode='rating'
   WHERE b.rater_id=?1 AND ${batchDoneSql} < b.last_position - b.first_position + 1`;
 
 /** After this long, a batch no longer counts toward coverage unless it is finished, or half done and touched since. */
@@ -276,7 +290,7 @@ export async function hwAssign(db: D1Database, reviewer: string, now: number): P
     cand AS (SELECT o.id AS session_id, n.k AS batch, (n.k-1)*?2+1 AS first_position, MIN(n.k*?2, o.trials) AS last_position,
         o.imported_at, (SELECT COUNT(*) FROM hw_rating_batches c WHERE c.session_id=o.id AND c.batch=n.k AND ${liveBatchSql}) AS coverage
       FROM hw_rating_sessions o JOIN n ON (n.k-1)*?2 < o.trials
-      WHERE o.status='open' AND NOT EXISTS (SELECT 1 FROM hw_rating_batches x WHERE x.session_id=o.id AND x.rater_id=?1 AND x.batch=n.k))
+      WHERE o.status='open' AND o.mode='rating' AND NOT EXISTS (SELECT 1 FROM hw_rating_batches x WHERE x.session_id=o.id AND x.rater_id=?1 AND x.batch=n.k))
     INSERT INTO hw_rating_batches (session_id, rater_id, batch, first_position, last_position, assigned_at)
     SELECT session_id, ?1, batch, first_position, last_position, ?3 FROM cand
     WHERE NOT EXISTS (${unfinishedSql})
