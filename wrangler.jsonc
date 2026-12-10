@@ -53,11 +53,21 @@
       "bucket_name": "heocr-review-handwriting-eval"
     },
     {
+      "binding": "PUBLIC_HW_COVERS",
+      "bucket_name": "heocr-review-public-hw-covers"
+    },
+    {
+      "binding": "PUBLIC_HW_STAGING",
+      "bucket_name": "heocr-review-public-hw-staging"
+    },
+    {
       // Closed held-out handwriting (HW-1 TEST): /contribute writes W- packages here; nothing is read or served from it.
       "binding": "SEALED_HANDWRITING_MEDIA",
       "bucket_name": "heocr-sealed-handwriting"
     }
   ],
+  // Delete consent covers and expired daily rate-limit keys, including when issuance is paused.
+  "triggers": { "crons": ["*/5 * * * *"] },
   // Per client address on /api/contribute/upload (the public contribution event), across isolates. The Worker's own
   // per-isolate counts stay as a second, best-effort limit.
   "ratelimits": [

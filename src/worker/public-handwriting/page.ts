@@ -8,6 +8,19 @@ const common = `<section aria-labelledby="consent"><h2 id="consent">${escape(cop
   <p>${escape(copy.withdrawal)} <a dir="ltr" href="mailto:${escape(address)}">${escape(address)}</a></p></section>`;
 const privacy = `<details><summary>${escape(copy.privacyTitle)}</summary>
   <p>${escape(copy.privacy)}</p><p>${escape(copy.addressLimit)}</p></details>`;
+/** Draw the policy's Hebrew notice from the same owner-approved file as /write. */
+export function addPublicHwPrivacy(response: Response) {
+  if (!response.ok || !response.headers.get("content-type")?.startsWith("text/html")) return response;
+  return new HTMLRewriter().on("#public-handwriting-privacy-he", {
+    element(element) {
+      element.removeAttribute("hidden");
+      element.setInnerContent(`<strong>${escape(copy.title)}</strong> ${escape(copy.privacy)} ${escape(copy.uploadPolicy)}
+        ${escape(copy.addressLimit)} ${escape(copy.withdrawal)} <a dir="ltr" href="mailto:${escape(address)}">${escape(address)}</a>.
+        <strong>${escape(copy.irreversible)}</strong>`, { html: true });
+    },
+  }).transform(response);
+}
+
 const css = `body{font:1.05rem/1.65 system-ui,sans-serif;background:#f7fafc;color:#142638;margin:0}
 main{max-width:38rem;margin:auto;padding:2rem 1.25rem 4rem} h1{line-height:1.2} h2{font-size:1.15rem}
 section,form{padding:1rem 1.25rem;margin:1.5rem 0;background:white;border:1px solid #cbd5e1;border-radius:.65rem}

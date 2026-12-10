@@ -148,3 +148,17 @@ it("caps uploads at four per IP-day and holds a complete pair on a conflicting r
   expect(await cfg.PUBLIC_HW_COVERS!.head(coverKey("HW0001"))).toBeNull();
   expect((await operator("HW0001/record", intake)).status).toBe(404);
 });
+
+
+it("renders the approved Hebrew notice on the site privacy page", async () => {
+  const html = '<main><ul><li id="public-handwriting-privacy-he" hidden></li></ul></main>';
+  const assets: Fetcher = {
+    fetch: async () => new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } }),
+    connect: () => { throw new Error("Unexpected outbound connection"); },
+  };
+  const page = await (await call("/privacy", {}, { ASSETS: assets })).text();
+  expect(page).toContain(copy.privacy);
+  expect(page).toContain(copy.addressLimit);
+  expect(page).toContain(copy.irreversible);
+  expect(page).not.toContain('id="public-handwriting-privacy-he" hidden');
+});

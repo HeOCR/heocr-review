@@ -1,4 +1,5 @@
 import { hasPublicHwOperator, isPublicHw, publicHw, publicHwMaintenance } from "./public-handwriting";
+import { addPublicHwPrivacy } from "./public-handwriting/page";
 import { hasPh1OperatorBearer, isPh1Path, ph1Intake } from "./ph1";
 import { hasPh2OperatorBearer, isPh2Path, ph2Intake } from "./ph2";
 import { contributeIntake, hasContributeOperatorBearer, isContributePath } from "./contribute";
@@ -103,7 +104,8 @@ export async function handle(request: Request, env: Env, exec: ExecutionContext)
       "cdn-cache-control": "no-store",
       "cloudflare-cdn-cache-control": "no-store",
     });
-    return env.ASSETS.fetch(request);
+    const asset = await env.ASSETS.fetch(request);
+    return (url.pathname === "/privacy" || url.pathname === "/privacy.html") ? addPublicHwPrivacy(asset) : asset;
   }
   const ctx: Ctx = { env, request, url, exec, now: Date.now() };
   try {
