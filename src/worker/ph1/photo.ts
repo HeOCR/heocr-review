@@ -16,7 +16,7 @@ const append = (parts: Uint8Array[]) => {
 };
 const jpegTables = new Set([0xc4,0xcc,0xdb,0xdd]);
 const jpegFrame = new Set([0xc0,0xc1,0xc2,0xc3,0xc5,0xc6,0xc7,0xc9,0xca,0xcb,0xcd,0xce,0xcf]);
-function stripJpeg(data: Uint8Array, meta: PhotoMetadata) {
+function stripJpeg(data: Uint8Array, meta: PhotoMetadata, orientationOnly: boolean) {
   const parts: Uint8Array[] = [soi];
   const v = new DataView(data.buffer,data.byteOffset,data.byteLength);
   let frame = false, scanned = false;
@@ -37,7 +37,7 @@ function stripJpeg(data: Uint8Array, meta: PhotoMetadata) {
     const end = pos+v.getUint16(pos), segment = data.subarray(pos+2,end);
     requirePhoto(end >= pos+2 && end <= data.length);
     if (marker === 0xe1 && starts(segment,exif)) {
-      const tiff = sanitizeExif(segment.subarray(exif.length),meta);
+      const tiff = sanitizeExif(segment.subarray(exif.length),meta, orientationOnly);
       const part = new Uint8Array(4+exif.length+tiff.length);
       requirePhoto(part.length-2 <= 65535);
       part.set([255,0xe1]);
@@ -67,7 +67,7 @@ function stripJpeg(data: Uint8Array, meta: PhotoMetadata) {
         segment[12] === 0 && segment[13] === 0;
       const adobe = marker === 0xee && segment.length === 12 && ascii(segment,0,5) === "Adobe";
       const icc = marker === 0xe2 && segment.length >= 14 && ascii(segment,0,12) === "ICC_PROFILE\0";
-      if (jfif || adobe || icc) parts.push(data.subarray(markerStart,end));
+      if (jfif || adobe || (icc && !orientationOnly)) parts.push(data.subarray(markerStart,end));
       else if (marker === 0xe1 && ascii(segment,0,19) === "http://ns.adobe.com") meta.removed.add("JPEG.XMP");
       else if (marker === 0xed) meta.removed.add("JPEG.IPTC/APP13");
       else if (marker === 0xfe) meta.removed.add("JPEG.Comment");
@@ -106,7 +106,7 @@ function exifChunk(tiff: Uint8Array) {
   view.setUint32(chunk.length-4,crc^0xffffffff);
   return chunk;
 }
-function stripPng(data: Uint8Array, meta: PhotoMetadata) {
+function stripPng(data: Uint8Array, meta: PhotoMetadata, orientationOnly: boolean) {
   const parts: Uint8Array[] = [png];
   const view=new DataView(data.buffer,data.byteOffset,data.byteLength);
   let image=false, seenExif=false;
@@ -118,9 +118,9 @@ function stripPng(data: Uint8Array, meta: PhotoMetadata) {
     if (type === "eXIf") {
       requirePhoto(!seenExif);
       seenExif=true;
-      parts.push(exifChunk(sanitizeExif(data.subarray(pos+8,end-4),meta)));
+      parts.push(exifChunk(sanitizeExif(data.subarray(pos+8,end-4),meta,orientationOnly)));
     } else if (pngKeep.has(type)) {
-      parts.push(data.subarray(pos,end));
+      if (!orientationOnly || ["IHDR","PLTE","IDAT","IEND","tRNS"].includes(type)) parts.push(data.subarray(pos,end));
     } else {
       // Unknown critical chunks and animations aren't supported by the still-photo intake.
       requirePhoto(type[0] === type[0]?.toLowerCase() && !["acTL","fcTL","fdAT"].includes(type));
@@ -137,10 +137,10 @@ function stripPng(data: Uint8Array, meta: PhotoMetadata) {
   requirePhoto(false);
 }
 
-export function sanitizePhoto(data: Uint8Array) {
+export function sanitizePhoto(data: Uint8Array, orientationOnly = false) {
   const meta: PhotoMetadata = {make:null,model:null,removed:new Set()};
-  if (starts(data,soi)) return {bytes:stripJpeg(data,meta),mime:"image/jpeg",meta};
-  if (starts(data,png)) return {bytes:stripPng(data,meta),mime:"image/png",meta};
-  if (ascii(data,4,4)==="ftyp") return {bytes:sanitizeHeic(data,meta),mime:"image/heic",meta};
+  if (starts(data,soi)) return {bytes:stripJpeg(data,meta,orientationOnly),mime:"image/jpeg",meta};
+  if (starts(data,png)) return {bytes:stripPng(data,meta,orientationOnly),mime:"image/png",meta};
+  if (ascii(data,4,4)==="ftyp") return {bytes:sanitizeHeic(data,meta,orientationOnly),mime:"image/heic",meta};
   requirePhoto(false);
 }

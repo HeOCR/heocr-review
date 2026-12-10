@@ -11,7 +11,7 @@ import { restrictedStaticDirectory } from "../src/tasks/restricted_reference";
  * ADMIN_REVIEWER_IDS is read from that file too; add the maintainer's rv_... id there and redeploy.
  */
 import { spawnSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
@@ -30,6 +30,34 @@ export function assertNoRestrictedStaticMedia(root: string, restrictedBatchIds: 
   const media = join(root, "media");
   if (existsSync(media) && readdirSync(media).some((name) => restrictedStaticDirectory(name) || restrictedBatchIds.includes(name))) {
     throw new Error("protected review media must be absent from the Worker static asset bundle");
+  }
+}
+
+/** The approved copy pin is deployment metadata, not a replacement for the maintainer's approval. */
+export function assertPublicHwLaunch(configText: string, secrets: Record<string, string>, copyBytes: Buffer): void {
+  const config = configText.replace(/^\s*\/\/.*$/gm, "");
+  if (/"PUBLIC_HW_(?:ENABLED|ISSUING)"\s*:/.test(config)) {
+    throw new Error("manage public handwriting flags in the Worker secrets file");
+  }
+  const provisioned = /"PUBLIC_HW_(?:COVERS|STAGING)"/.test(config);
+  const active = secrets.PUBLIC_HW_ENABLED === "1" || secrets.PUBLIC_HW_ISSUING === "1";
+  if (!active && !provisioned) return;
+  if (!/"PUBLIC_HW_COVERS"/.test(config) || !/"PUBLIC_HW_STAGING"/.test(config) ||
+      !/"crons"\s*:\s*\[\s*"\*\/5 \* \* \* \*"/.test(config)) {
+    throw new Error("public handwriting needs both private buckets and five-minute maintenance");
+  }
+  if (secrets.PUBLIC_HW_APPROVED_COPY_SHA256 !== createHash("sha256").update(copyBytes).digest("hex")) {
+    throw new Error("public handwriting copy must have the maintainer's exact approved SHA-256");
+  }
+  if (!active) return;
+  if (secrets.PUBLIC_HW_ISSUING === "1" && secrets.PUBLIC_HW_ENABLED !== "1") {
+    throw new Error("public handwriting issuing requires the public route flag");
+  }
+  const verifiers = [secrets.PUBLIC_HW_PRIMARY_SHA256, secrets.PUBLIC_HW_AUDIT_SHA256, secrets.PUBLIC_HW_INTAKE_SHA256];
+  if ((secrets.PUBLIC_HW_KEY?.length ?? 0) < 32 ||
+      verifiers.some(value => !value || !/^[0-9a-f]{64}$/.test(value)) ||
+      new Set(verifiers).size !== verifiers.length) {
+    throw new Error("public handwriting needs a signing key and three separate operator verifiers");
   }
 }
 
@@ -64,6 +92,12 @@ function main(): void {
   assertNoDevAuth(configText);
   assertNoRestrictedStaticMedia(join(ROOT, "public"));
 
+  // Secrets: generated once, kept outside the repo.
+  // One file per Worker, never shared: heocr-review.secrets.json (production).
+  const secretsPath = join(homedir(), ".config", "heocr", `${workerName}.secrets.json`);
+  const secrets: Record<string, string> = existsSync(secretsPath) ? (JSON.parse(readFileSync(secretsPath, "utf8")) as Record<string, string>) : {};
+  assertPublicHwLaunch(configText, secrets, readFileSync(join(ROOT, "src", "shared", "public-handwriting.he.json")));
+
   // D1 database
   const list = JSON.parse(wrangler(["d1", "list", "--json"], { remote: true, quiet: true })) as { name: string; uuid: string }[];
   let db = list.find((d) => d.name === dbName);
@@ -84,10 +118,6 @@ function main(): void {
   const privateBatches = d1Query<{ id: string }>("production", "SELECT id FROM batches WHERE restricted_reference=1")[0] ?? [];
   assertNoRestrictedStaticMedia(join(ROOT, "public"), privateBatches.map((row) => row.id));
 
-  // Secrets: generated once, kept outside the repo.
-  // One file per Worker, never shared: heocr-review.secrets.json (production).
-  const secretsPath = join(homedir(), ".config", "heocr", `${workerName}.secrets.json`);
-  const secrets: Record<string, string> = existsSync(secretsPath) ? (JSON.parse(readFileSync(secretsPath, "utf8")) as Record<string, string>) : {};
   let changed = false;
   for (const key of ["SESSION_SECRET", "REVIEWER_ID_SECRET", "CONTRIBUTOR_PAYMENT_CODE_SECRET"]) {
     if (!secrets[key]) {

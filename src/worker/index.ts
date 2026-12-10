@@ -1,3 +1,4 @@
+import { hasPublicHwOperator, isPublicHw, publicHw, publicHwMaintenance } from "./public-handwriting";
 import { hasPh1OperatorBearer, isPh1Path, ph1Intake } from "./ph1";
 import { hasPh2OperatorBearer, isPh2Path, ph2Intake } from "./ph2";
 import { contributeIntake, hasContributeOperatorBearer, isContributePath } from "./contribute";
@@ -83,7 +84,8 @@ export async function handle(request: Request, env: Env, exec: ExecutionContext)
   if ((url.pathname !== ROSTER_OPERATOR_PATH && hasRosterBearer(request)) ||
       (!url.pathname.startsWith("/api/ph1/operator/") && hasPh1OperatorBearer(request)) ||
       (!url.pathname.startsWith("/api/ph2/operator/") && hasPh2OperatorBearer(request)) ||
-      (!url.pathname.startsWith("/api/contribute/operator/") && hasContributeOperatorBearer(request))) {
+      (!url.pathname.startsWith("/api/contribute/operator/") && hasContributeOperatorBearer(request)) ||
+      (!url.pathname.startsWith("/api/write/operator/") && hasPublicHwOperator(request))) {
     return json({ error: "not_found" }, 404);
   }
   if ((request.method === "GET" || request.method === "HEAD") && OLD_CONTRIBUTION_PATH.test(url.pathname)) {
@@ -95,7 +97,8 @@ export async function handle(request: Request, env: Env, exec: ExecutionContext)
   }
   const capture = isCapturePath(url.pathname), privateHandwriting = isHandwritingPath(url.pathname);
   const ph1 = isPh1Path(url.pathname), ph2 = isPh2Path(url.pathname), contribute = isContributePath(url.pathname);
-  if (!capture && !privateHandwriting && !ph1 && !ph2 && !contribute && !url.pathname.startsWith("/api/")) {
+  const publicHandwriting = isPublicHw(url.pathname);
+  if (!publicHandwriting && !capture && !privateHandwriting && !ph1 && !ph2 && !contribute && !url.pathname.startsWith("/api/")) {
     if (blockedAssetPath(url.pathname)) return json({ error: "not_found" }, 404, {
       "cdn-cache-control": "no-store",
       "cloudflare-cdn-cache-control": "no-store",
@@ -104,6 +107,7 @@ export async function handle(request: Request, env: Env, exec: ExecutionContext)
   }
   const ctx: Ctx = { env, request, url, exec, now: Date.now() };
   try {
+    if (publicHandwriting) return await publicHw(ctx);
     if (ph1) return await ph1Intake(ctx);
     if (ph2) return await ph2Intake(ctx);
     if (contribute) return await contributeIntake(ctx);
@@ -138,4 +142,5 @@ export async function handle(request: Request, env: Env, exec: ExecutionContext)
 
 export default {
   fetch: handle,
+  scheduled: (_event, env, ctx) => ctx.waitUntil(publicHwMaintenance(env, Date.now())),
 } satisfies ExportedHandler<Env>;

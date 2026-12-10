@@ -46,7 +46,7 @@ export function requirePhoto(condition: unknown): asserts condition {
 }
 export type PhotoMetadata = { make: string | null; model: string | null; removed: Set<string> };
 
-export function sanitizeExif(data: Uint8Array, meta: PhotoMetadata): Uint8Array {
+export function sanitizeExif(data: Uint8Array, meta: PhotoMetadata, orientationOnly = false): Uint8Array {
   const raw = new DataView(data.buffer, data.byteOffset, data.byteLength);
   const little = data[0] === 73 && data[1] === 73;
   requirePhoto(data.length >= 8 && (little || (data[0] === 77 && data[1] === 77)) && raw.getUint16(2,little) === 42);
@@ -83,7 +83,7 @@ export function sanitizeExif(data: Uint8Array, meta: PhotoMetadata): Uint8Array 
           meta.removed.add("Exif."+(gpsTags[gpsTag] ?? `GPS.0x${gpsTag.toString(16)}`));
         }
       }
-      const def = allowed[tag];
+      const def = (!orientationOnly || (root && tag === 0x0112)) ? allowed[tag] : undefined;
       if (!def || (type !== def[1] && !((tag === 0xa002 || tag === 0xa003) && type === 3))) {
         meta.removed.add("Exif."+(def?.[0] ?? excluded[tag] ?? `0x${tag.toString(16).padStart(4,"0")}`));
         continue;
@@ -95,6 +95,7 @@ export function sanitizeExif(data: Uint8Array, meta: PhotoMetadata): Uint8Array 
       const start = length <= 4 ? i+8 : u32(i+8);
       requirePhoto(start >= 8 && start+length <= data.length);
       const value = data.subarray(start,start+length);
+      if (orientationOnly) requirePhoto(count === 1 && u16(start) >= 1 && u16(start) <= 8);
       if (type === 2) {
         const end = value.indexOf(0);
         const val = decoder.decode(value.subarray(0,end < 0 ? value.length : end));
@@ -111,7 +112,7 @@ export function sanitizeExif(data: Uint8Array, meta: PhotoMetadata): Uint8Array 
   }
 
   const first = fields(u32(4),ifd0Tags,true);
-  const photo = exifOffset ? fields(exifOffset,photoTags,false) : [];
+  const photo = exifOffset && !orientationOnly ? fields(exifOffset,photoTags,false) : [];
   const tableSize = (entries: Entry[]) => 6+entries.length*12;
   const photoStart = 8+tableSize(first)+12;
   if (photo.length) {
