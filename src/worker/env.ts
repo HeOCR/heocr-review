@@ -35,6 +35,15 @@ export interface Env {
   CONTRIB_OPERATOR_SHA256?: string;
   /** Optional: Cloudflare's rate limiting binding, per client address, on top of the isolate's own counts. */
   CONTRIB_LIMITER?: { limit(options: { key: string }): Promise<{ success: boolean }> };
+  /** Public adult handwriting cohort (amendments 10 and 10B). Both flags are unset by default. */
+  PUBLIC_HW_ENABLED?: string;
+  PUBLIC_HW_ISSUING?: string;
+  PUBLIC_HW_KEY?: string;
+  PUBLIC_HW_PRIMARY_SHA256?: string;
+  PUBLIC_HW_AUDIT_SHA256?: string;
+  PUBLIC_HW_INTAKE_SHA256?: string;
+  PUBLIC_HW_COVERS?: R2Bucket;
+  PUBLIC_HW_STAGING?: R2Bucket;
   CONTRIBUTOR_APP_ENABLED?: string;
   CONTRIBUTOR_CONFIG_SHA256?: string;
   CONTRIBUTOR_HANDWRITING_CONFIG_SHA256?: string;

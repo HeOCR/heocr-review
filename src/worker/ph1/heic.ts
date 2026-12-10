@@ -19,7 +19,7 @@ const encoder = new TextEncoder();
  * properties stay at their original offsets. Strip unreferenced data and neutralize
  * metadata boxes without shifting any offsets. Unsupported layouts fail before R2.
  */
-export function sanitizeHeic(input: Uint8Array, meta: PhotoMetadata): Uint8Array<ArrayBuffer> {
+export function sanitizeHeic(input: Uint8Array, meta: PhotoMetadata, orientationOnly = false): Uint8Array<ArrayBuffer> {
   const data = input.slice();
   const view = new DataView(data.buffer);
   function boxes(start: number, end: number) {
@@ -162,7 +162,7 @@ export function sanitizeHeic(input: Uint8Array, meta: PhotoMetadata): Uint8Array
       requirePhoto(start+4 <= end);
       const tiff = start+4+view.getUint32(start);
       requirePhoto(tiff+8 <= end);
-      const safe = sanitizeExif(input.subarray(tiff,end),meta);
+      const safe = sanitizeExif(input.subarray(tiff,end),meta,orientationOnly);
       requirePhoto(start+4+safe.length <= end);
       data.fill(0,start,end);
       data.set(safe,start+4); // TIFF data begins immediately after the zero offset.
@@ -196,7 +196,9 @@ export function sanitizeHeic(input: Uint8Array, meta: PhotoMetadata): Uint8Array
   for (const box of iprpChildren) if (!["ipco","ipma"].includes(box.type)) drop(box);
   for (const prop of boxes(ipco.payload,ipco.end)) {
     // Preserve property numbering. A free UUID/property can't retain personal metadata.
-    if (!properties.has(prop.type)) drop(prop, "property."+prop.type);
+    if (!properties.has(prop.type) || (orientationOnly && prop.type === "colr" && ascii(data,prop.payload,4) !== "nclx")) {
+      drop(prop, "property."+prop.type);
+    }
   }
   return data;
 }
