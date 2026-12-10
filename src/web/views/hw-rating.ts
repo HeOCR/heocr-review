@@ -3,7 +3,8 @@
  * screen. Keyboard first: a pair is answered with the arrows (or 1/2, = for a tie), a score with 1–5; S skips,
  * X marks a broken sample, Backspace undoes the last answer. On a phone every answer is a large button.
  */
-import { HW_FLAG_REASONS, HW_TIE, type HwBatch, type HwHome, type HwInvite, type HwQueue, type HwRosterEntry, type HwTrial } from "../../shared/hw_rating";
+import { diffText, sides } from "../../shared/diff";
+import { HW_FLAG_REASONS, HW_TIE, OCR_REVIEW_CHOICES, type HwBatch, type HwHome, type HwInvite, type HwQueue, type HwRosterEntry, type HwTrial } from "../../shared/hw_rating";
 import { ApiFailure, del, get, post } from "../api";
 import { bdi, h, mount } from "../dom";
 import { t, type StringKey } from "../i18n";
@@ -225,10 +226,14 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
       void save(`${base}/t/${trial.position}/answer`, { revision: trial.revision, latency_ms: latency(), ...extra });
     };
 
-    const heading = h("h1", { id: "hw-heading" }, t(pair ? "hw_pair_q" : "hw_score_q"));
-    const prompt = trial.prompt ? h("p", { class: "hw-prompt" }, t("hw_prompt", { text: "" }), h("bdi", { class: "hw-prompt-text", dir: "auto" }, trial.prompt)) : null;
+    const review = trial.review;
+    const choices = review ? OCR_REVIEW_CHOICES[review.mode] : null;
+    const heading = h("h1", { id: "hw-heading" }, t(review ? `ocr_${review.mode}_q` : pair ? "hw_pair_q" : "hw_score_q"));
+    const prompt = !review && trial.prompt
+      ? h("p", { class: "hw-prompt" }, t("hw_prompt", { text: "" }), h("bdi", { class: "hw-prompt-text", dir: "auto" }, trial.prompt))
+      : null;
     const stage = h("div", { class: `hw-stage hw-${trial.unit} hw-${trial.kind}`, dir: "ltr" });
-    const answers = h("div", { class: "hw-answers" });
+    const answers = h("div", { class: choices ? "hw-answers ocr-answers" : "hw-answers" });
     // A flag takes one more tap: why the sample is broken (keys 1–5 while the reasons show; Esc or X closes them).
     let picking = false;
     const reasons = h("div", { class: "hw-reasons", hidden: true, role: "group", "aria-label": t("hw_flag_why") },
@@ -242,8 +247,10 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
     };
     const extras = h("div", { class: "hw-extras" },
       button(t("hw_skip"), "S", () => send({ skip: true }), "act quiet"),
-      button(t("hw_flag"), "X", () => pick(!picking), "act quiet", t("hw_flag_hint")), reasons);
-    const hint = h("p", { class: "ranking-keys hw-keys" }, t(!pair ? "hw_keys_score" : line ? "hw_keys_pair_line" : "hw_keys_pair_glyph"));
+      review ? null : button(t("hw_flag"), "X", () => pick(!picking), "act quiet", t("hw_flag_hint")),
+      review ? null : reasons);
+    const hint = review ? null
+      : h("p", { class: "ranking-keys hw-keys" }, t(!pair ? "hw_keys_score" : line ? "hw_keys_pair_line" : "hw_keys_pair_glyph"));
 
     function button(label: string, key: string | null, onclick: () => void, cls = "act", title?: string) {
       const b = h("button", { type: "button", class: cls, disabled: true, title: title ?? null, "aria-keyshortcuts": key, onclick }, label);
@@ -252,7 +259,8 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
     }
 
     status.textContent = t("loading");
-    mount(root, bar, heading, prompt ?? h("span"), stage, answers, extras, status, hint);
+    mount(root, bar, heading, ...(prompt ? [prompt] : []), stage, ...(review ? [reviewEvidence(trial)] : []),
+      answers, extras, status, ...(hint ? [hint] : []));
     const images = prefetch(trial);
     if (next) {
       const preload = prefetch(next);
@@ -270,11 +278,15 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
         answers.append(button(t("hw_tie"), "=", () => send({ value: HW_TIE }), "act hw-tie"));
       } else {
         stage.append(h("figure", { class: "hw-sample" }, h("span", { class: "hw-image" }, ready[0]!)));
-        SCORE_LABELS.forEach((label, i) => answers.append(
-          button("", String(i + 1), () => send({ value: i + 1 }), "act hw-scorebtn")));
-        answers.querySelectorAll<HTMLButtonElement>(".hw-scorebtn").forEach((b, i) => {
-          b.append(h("span", { class: "hw-score-n" }, String(i + 1)), h("span", { class: "hw-score-label" }, t(SCORE_LABELS[i]!)));
-        });
+        if (choices) {
+          choices.forEach((choice, i) => answers.append(button(t(`ocr_${choice}`), String(i + 1), () => send({ value: i }))));
+        } else {
+          SCORE_LABELS.forEach((label, i) => {
+            const b = button("", String(i + 1), () => send({ value: i + 1 }), "act hw-scorebtn");
+            b.append(h("span", { class: "hw-score-n" }, String(i + 1)), h("span", { class: "hw-score-label" }, t(label)));
+            answers.append(b);
+          });
+        }
       }
       // The first frame after the images are in, or a short timer when the tab paints rarely (a background tab).
       let armed = false;
@@ -292,6 +304,12 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
             return false;
           }
           if (k === "s" || k === "S" || event.code === "KeyS") { send({ skip: true }); return true; }
+          if (choices) {
+            const index = /^[1-6]$/.test(k) ? Number(k) - 1 : -1;
+            if (index < 0 || index >= choices.length) return false;
+            send({ value: index });
+            return true;
+          }
           if (k === "x" || k === "X" || event.code === "KeyX") { pick(true); return true; }
           if (pair) {
             const first = line ? "ArrowUp" : "ArrowLeft", second = line ? "ArrowDown" : "ArrowRight";
@@ -328,4 +346,20 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
     window.removeEventListener("keydown", keydown);
     for (const position of [...cache.keys()]) drop(position);
   } };
+}
+
+function reviewEvidence(trial: HwTrial): HTMLElement {
+  const reading = trial.prompt ?? "";
+  const reference = trial.review?.reference;
+  const panel = (label: StringKey, text: HTMLElement) =>
+    h("p", {}, h("span", { class: "muted" }, t(label)), text);
+  if (reference == null) {
+    return h("div", { class: "ocr-evidence" }, panel("ocr_label", bdi(reading, "rtl")));
+  }
+  const { before, after } = sides(diffText(reading.normalize("NFC"), reference.normalize("NFC")));
+  const highlighted = (runs: typeof before) => h("bdi", { dir: "rtl" }, ...runs.map(({ op, text }) =>
+    op === "equal" ? text : h(op === "delete" ? "del" : "ins", {}, text)));
+  return h("div", { class: "ocr-evidence" },
+    panel("ocr_reading", reading ? highlighted(before) : h("span", {}, t("ocr_no_reading"))),
+    panel("ocr_reference", highlighted(after)));
 }

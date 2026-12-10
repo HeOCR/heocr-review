@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { expect, it } from "vitest";
 import type { HwBatch, HwHome, HwQueue } from "../../src/shared/hw_rating";
-import { HW_BATCHES_SQL, HW_EXPORT_SQL, hwExport, type HwBatchRow, type HwExportRow } from "../../src/tasks/hw_rating/schema";
+import { HW_BATCHES_SQL, HW_EXPORT_SQL, hwExport, ocrReviewExport, type HwBatchRow, type HwExportRow } from "../../src/tasks/hw_rating/schema";
 import { handle } from "../../src/worker/index";
 import { Client } from "./helpers";
 
@@ -298,4 +298,34 @@ it("returns a batch to the pool after a day unless it is finished, or half done 
   // The first raters keep their partial answers and can still finish their own batch.
   expect(await f.state(f.request(bigBase + "/next", { who: r1 }))).toMatchObject({ completed: 19, current: { position: 20 } });
   expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM hw_rating_answers WHERE session_id=?1 AND answered_at IS NOT NULL").bind(big).first("n")).toBe(79);
+});
+
+it("keeps OCR reviews out of invited batches and exports triage skips as missing", async () => {
+  const f = await fixture();
+  const triage = "ocr-dev-fixture";
+  const url = `/api/hw-rating/s/${triage}`;
+  await env.DB.batch([
+    env.DB.prepare(`INSERT INTO hw_rating_sessions (id,title,manifest_sha256,status,trials,imported_at,mode)
+      VALUES (?1,'Dev review',?2,'open',2,'2026-12-10','error_triage')`).bind(triage, sha(2)),
+    ...[1, 2].map((position) => env.DB.prepare(`INSERT INTO hw_rating_trials
+      (session_id,position,trial_id,kind,unit,item_a,prompt,reference_text)
+      VALUES (?1,?2,?3,'score','line','l1','',?4)`).bind(triage, position, `dev-${position}`, "שָׁלוֹם")),
+    env.DB.prepare("INSERT INTO hw_raters(reviewer_id,added_at) VALUES (?1,0)").bind(f.benId),
+  ]);
+  expect(await f.batch(f.ben)).toMatchObject({ session });
+  expect((await f.request(url + "/next", { who: f.ben })).status).toBe(404);
+  expect((await f.request(url + "/t/1/image/0", { who: f.ben })).status).toBe(404);
+  const first = await f.state(f.request(url + "/next"));
+  expect(first.current).toMatchObject({ prompt: "", review: { mode: "error_triage", reference: "שָׁלוֹם" } });
+  const body = { revision: 0, latency_ms: 5 };
+  expect((await f.request(url + "/t/1/answer", { body: { ...body, value: 6 } })).status).toBe(400);
+  expect((await f.request(url + "/t/1/answer", { body: { ...body, value: 5, flag: true } })).status).toBe(400);
+  await f.state(f.request(url + "/t/1/answer", { body: { ...body, value: 5 } }));
+  await f.state(f.request(url + "/t/2/answer", { body: { ...body, skip: true } }));
+  const rows = (await env.DB.prepare(HW_EXPORT_SQL).bind(triage).all<HwExportRow>()).results;
+  const exportFile = ocrReviewExport("error_triage",
+    hwExport({ id: triage, title: "Dev review", manifest_sha256: sha(2), trials: 2 }, rows, [], new Date(0).toISOString()));
+  expect(exportFile.counts).toEqual({ points: 0, final_letters: 0, order: 0, punctuation: 0, missing_line: 0, other: 1 });
+  expect(exportFile.skipped).toBe(1);
+  expect(exportFile.judgments).toMatchObject([{ trial_id: "dev-1", judgment: "other" }]);
 });

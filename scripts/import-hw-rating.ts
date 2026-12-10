@@ -48,11 +48,11 @@ export function prepare(bundle: string, manifest: HwManifest): PreparedItem[] {
 export function importSql(manifest: HwManifest, pin: string, items: PreparedItem[], status: "staged" | "open", now: string): string[] {
   const s = manifest.session_id;
   return [
-    `INSERT INTO hw_rating_sessions (id,title,manifest_sha256,status,trials,imported_at) VALUES (${[s, manifest.title, pin, status, manifest.trials.length, now].map(lit).join(",")});`,
+    `INSERT INTO hw_rating_sessions (id,title,manifest_sha256,status,trials,imported_at,mode) VALUES (${[s, manifest.title, pin, status, manifest.trials.length, now, manifest.mode ?? "rating"].map(lit).join(",")});`,
     ...items.map((i) => `INSERT INTO hw_rating_items (session_id,item_id,unit,r2_key,content_type,sha256,meta_json) VALUES (${[s, i.item_id, i.unit, i.key, i.contentType, i.sha256, i.meta].map(lit).join(",")});`),
     ...manifest.trials.map((t, n) => {
       const unit = items.find((i) => i.item_id === t.item_a)!.unit;
-      return `INSERT INTO hw_rating_trials (session_id,position,trial_id,kind,unit,item_a,item_b,prompt) VALUES (${[s, n + 1, t.trial_id, t.kind, unit, t.item_a, t.item_b ?? null, t.prompt ?? null].map(lit).join(",")});`;
+      return `INSERT INTO hw_rating_trials (session_id,position,trial_id,kind,unit,item_a,item_b,prompt,reference_text) VALUES (${[s, n + 1, t.trial_id, t.kind, unit, t.item_a, t.item_b ?? null, t.prompt ?? null, t.reference ?? null].map(lit).join(",")});`;
     }),
   ];
 }
@@ -102,6 +102,15 @@ async function main() {
   if (t === "local") d1Migrate(t);
   if (d1Query(t, `SELECT 1 FROM hw_rating_sessions WHERE id=${lit(manifest.session_id)}`)[0]?.length) {
     throw new Error("this round id already exists; use a new session_id");
+  }
+  if (manifest.mode !== undefined) {
+    const [prior] = d1Query<{ sha256: string; source_id: string | null }>(t,
+      "SELECT sha256, json_extract(meta_json, '$.source_id') AS source_id FROM hw_rating_items");
+    const priorHashes = new Set(prior?.map((item) => item.sha256));
+    const priorIds = new Set(prior?.map((item) => item.source_id));
+    if (manifest.items.some((item) => priorHashes.has(item.sha256) || priorIds.has(item.meta?.source_id as string))) {
+      throw new Error("OCR review includes an image or source ID from an earlier round");
+    }
   }
   await budget(t, writes);
   await upload(t, items);

@@ -1,0 +1,16 @@
+{
+  "ocr_pointed_q": ["האם המילים מנוקדות נכון?", "Are the words pointed correctly?"],
+  "ocr_error_triage_q": ["מה הטעות העיקרית בקריאה?", "What is the main OCR error?"],
+  "ocr_label": ["הטקסט לבדיקה", "Text to check"],
+  "ocr_reading": ["קריאת HeOCR", "HeOCR reading"],
+  "ocr_reference": ["טקסט הייחוס", "Reference text"],
+  "ocr_no_reading": ["לא התקבלה קריאה", "No text recognized"],
+  "ocr_correct": ["נכון", "Correct"],
+  "ocr_wrong": ["שגוי", "Wrong"],
+  "ocr_points": ["ניקוד", "Niqqud"],
+  "ocr_final_letters": ["אותיות סופיות", "Final letters"],
+  "ocr_order": ["סדר הקריאה", "Reading order"],
+  "ocr_punctuation": ["פיסוק", "Punctuation"],
+  "ocr_missing_line": ["שורה חסרה", "Missing line"],
+  "ocr_other": ["אחר", "Other"]
+}

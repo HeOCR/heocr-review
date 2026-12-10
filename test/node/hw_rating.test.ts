@@ -74,3 +74,18 @@ describe("hw_ratings_export.v1", () => {
     expect(out.answers[0]).toMatchObject({ flagged: false, flag_reason: null });
   });
 });
+
+it("requires DEV evidence and rejects repeat or TRAIN items in error triage", () => {
+  const sample = {
+    schema: "hw_rating_manifest.v1",
+    mode: "error_triage",
+    session_id: "ocr-dev",
+    title: "DEV review",
+    items: [{ item_id: "dev", unit: "line", path: "images/dev.png", sha256: sha(4), meta: { split: "dev", source_id: "local-dev-01" } }],
+    trials: [{ trial_id: "t1", kind: "score", item_a: "dev", prompt: "", reference: "שלום" }],
+  };
+  expect(manifestProblems(sample)).toEqual([]);
+  sample.items[0]!.meta.split = "train";
+  sample.trials.push({ ...sample.trials[0]!, trial_id: "t2", prompt: "שלום" });
+  expect(manifestProblems(sample).join("\n")).toMatch(/DEV line[\s\S]*no difference[\s\S]*5%/);
+});
