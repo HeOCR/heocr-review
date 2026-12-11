@@ -12,5 +12,9 @@
   "ocr_order": ["סדר הקריאה", "Reading order"],
   "ocr_punctuation": ["פיסוק", "Punctuation"],
   "ocr_missing_line": ["שורה חסרה", "Missing line"],
-  "ocr_other": ["אחר", "Other"]
+  "ocr_other": ["אחר", "Other"],
+  "ocr_reference_wrong": ["HeOCR צודק – טקסט הייחוס שגוי", "HeOCR is right, the reference is wrong"],
+  "ocr_note": ["הערה", "Note"],
+  "ocr_save_note": ["שמירת הערה", "Save note"],
+  "ocr_note_saved": ["ההערה נשמרה", "Note saved"]
 }

@@ -7,9 +7,9 @@ import { CONTRIBUTION_LICENCES } from "../../src/tasks/export";
 const page = (name: string) => readFileSync(`public/${name}`, "utf8");
 
 describe("public pages (Google branding URLs)", () => {
-  it("versions are the approved ones: terms 2026-11-18-v1, privacy 2026-12-10-v7", () => {
+  it("versions are pinned: terms 2026-11-18-v1, privacy 2026-12-11-v8", () => {
     expect(TERMS_VERSION).toBe("2026-11-18-v1");
-    expect(PRIVACY_VERSION).toBe("2026-12-10-v7");
+    expect(PRIVACY_VERSION).toBe("2026-12-11-v8");
   });
 
   it("home says what it is, who runs it, the contact and the repo, without sign-in or scripts", () => {

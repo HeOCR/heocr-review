@@ -350,6 +350,10 @@ main#app.task .state { padding-inline: 16px; }
 }
 .ocr-answers { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .ocr-answers .act { min-height: 48px; }
+.ocr-reference-wrong { grid-column: 1 / -1; }
+.ocr-notes { display: grid; gap: .5rem; }
+.ocr-notes textarea { width: 100%; min-height: 4rem; padding: .625rem; font: inherit; font-size: max(16px, 1rem); resize: vertical; }
+.ocr-notes .act { justify-self: start; min-height: 44px; }
 .hw-scorebtn { display: grid; gap: 2px; place-items: center; padding: 6px 2px; font-variant-numeric: tabular-nums; }
 .hw-score-n { font-size: 1.3rem; font-weight: 700; }
 .hw-score-label { font-size: .75rem; line-height: 1.15; text-align: center; }

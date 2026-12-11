@@ -186,6 +186,33 @@ export const HW_EXPORT_SQL = `SELECT t.trial_id, t.position, t.kind, t.unit, t.i
   WHERE a.session_id = ?1 AND a.answered_at IS NOT NULL
   ORDER BY t.position, a.rater_id`;
 
+export interface OcrExportRow {
+  trial_id: string;
+  position: number;
+  item_a: string;
+  prompt: string;
+  reference_text: string | null;
+  rater_id: string;
+  value: number | null;
+  reference_wrong?: number;
+  skipped: number;
+  note?: string | null;
+  latency_ms: number | null;
+  answered_at: number | null;
+}
+
+// Keep exports working while the new answer columns are being rolled out.
+export const OCR_EXPORT_SQL = `SELECT t.trial_id, t.item_a, t.prompt, t.reference_text, a.*
+  FROM hw_rating_answers a JOIN hw_rating_trials t ON t.session_id=a.session_id AND t.position=a.position
+  WHERE a.session_id=?1
+  ORDER BY t.position, a.rater_id`;
+
+type ExportSession = { id: string; title: string; manifest_sha256: string; trials: number };
+type ExportItem = { item_id: string; unit: HwUnit; sha256: string; meta_json: string };
+const exportItems = (items: ExportItem[]) => items.map((i) => ({
+  item_id: i.item_id, unit: i.unit, sha256: i.sha256, meta: JSON.parse(i.meta_json) as unknown,
+}));
+
 /** Every batch handed out in a round, with how many of its trials were answered. */
 export const HW_BATCHES_SQL = `SELECT b.rater_id, b.batch, b.first_position, b.last_position, b.assigned_at,
     (SELECT COUNT(*) FROM hw_rating_answers a WHERE a.session_id = b.session_id AND a.rater_id = b.rater_id
@@ -193,8 +220,7 @@ export const HW_BATCHES_SQL = `SELECT b.rater_id, b.batch, b.first_position, b.l
   FROM hw_rating_batches b WHERE b.session_id = ?1
   ORDER BY b.batch, b.assigned_at, b.rater_id`;
 
-export function hwExport(session: { id: string; title: string; manifest_sha256: string; trials: number },
-  rows: HwExportRow[], items: { item_id: string; unit: HwUnit; sha256: string; meta_json: string }[], exportedAt: string,
+export function hwExport(session: ExportSession, rows: HwExportRow[], items: ExportItem[], exportedAt: string,
   batches: HwBatchRow[] = []) {
   return {
     schema: HW_EXPORT_SCHEMA,
@@ -207,7 +233,7 @@ export function hwExport(session: { id: string; title: string; manifest_sha256: 
     batch_size: HW_BATCH_SIZE,
     batches: batches.map((b) => ({ rater: b.rater_id, batch: b.batch, first_position: b.first_position, last_position: b.last_position,
       assigned_at: new Date(b.assigned_at).toISOString(), answered: b.answered })),
-    items: items.map((i) => ({ item_id: i.item_id, unit: i.unit, sha256: i.sha256, meta: JSON.parse(i.meta_json) as unknown })),
+    items: exportItems(items),
     answers: rows.map((r) => {
       const pair = r.kind === "pair";
       const outcome = !pair || r.value === null ? null : r.value === 2 ? "tie" : r.value === 0 ? "a" : "b";
@@ -237,17 +263,37 @@ export function hwExport(session: { id: string; title: string; manifest_sha256: 
 }
 
 /** Only completed, unskipped judgments count. Keep the source join keys in the private export. */
-export function ocrReviewExport(mode: OcrReviewMode, ratings: ReturnType<typeof hwExport>) {
+export function ocrReviewExport(mode: OcrReviewMode, session: ExportSession, rows: OcrExportRow[], items: ExportItem[], exportedAt: string) {
   const choices: readonly string[] = OCR_REVIEW_CHOICES[mode];
   const counts: Record<string, number> = Object.fromEntries(choices.map((choice) => [choice, 0]));
-  const judgments = ratings.answers.flatMap((answer) => {
-    const choice = answer.skipped || answer.score === null ? undefined : choices[answer.score];
+  const key = (row: OcrExportRow) => ({
+    trial_id: row.trial_id, position: row.position, item_id: row.item_a, reviewer: row.rater_id,
+  });
+  const judgments = rows.flatMap((row) => {
+    if (row.answered_at === null || row.skipped) return [];
+    const choice = row.reference_wrong === 1 && mode === "error_triage" ? "reference_wrong"
+      : row.value === null ? undefined : choices[row.value];
     if (choice === undefined) return [];
     counts[choice] = counts[choice]! + 1;
-    return [{ trial_id: answer.trial_id, position: answer.position, item_id: answer.item_a, reviewer: answer.rater,
-      judgment: choice, latency_ms: answer.latency_ms, answered_at: answer.answered_at }];
+    return [{ ...key(row), judgment: choice, note: row.note ?? null, latency_ms: row.latency_ms,
+      answered_at: new Date(row.answered_at).toISOString() }];
   });
-  const { session_id, manifest_sha256, exported_at, trials, items } = ratings;
-  return { schema: "ocr_review_decisions.v1", mode, session_id, manifest_sha256, exported_at, trials,
-    counts, skipped: ratings.answers.filter((a) => a.skipped).length, items, judgments };
+  return { schema: "ocr_review_decisions.v1", mode, session_id: session.id, manifest_sha256: session.manifest_sha256,
+    exported_at: exportedAt, trials: session.trials, counts, skipped: rows.filter((r) => r.skipped).length,
+    items: exportItems(items), judgments, notes: rows.flatMap((r) => r.note ? [{ ...key(r), note: r.note }] : []) };
+}
+
+/** A private DEV-only handoff. Do not include the reviewer's pseudonym or other answers. */
+export function devReferenceCorrections(session: ExportSession, rows: OcrExportRow[], items: ExportItem[], exportedAt: string) {
+  const byId = new Map(exportItems(items).map((i) => [i.item_id, i]));
+  const corrections = rows.flatMap((r) => {
+    if (r.answered_at === null || r.skipped || r.reference_wrong !== 1) return [];
+    const item = byId.get(r.item_a);
+    if (!item || !isObject(item.meta) || item.meta.split !== "dev" || typeof item.meta.source_id !== "string" ||
+      !item.meta.source_id.trim() || r.reference_text === null) throw new Error("reference correction is missing verified DEV provenance");
+    return [{ source_id: item.meta.source_id, crop_sha256: item.sha256, trial_id: r.trial_id, position: r.position,
+      reading: r.prompt, reference: r.reference_text, note: r.note ?? null }];
+  });
+  return { schema: "ocr_dev_reference_corrections.v1", split: "dev", session_id: session.id,
+    manifest_sha256: session.manifest_sha256, exported_at: exportedAt, corrections };
 }
