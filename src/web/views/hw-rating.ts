@@ -12,6 +12,17 @@ import type { ReviewHooks, ReviewScreen } from "./common";
 
 const API = "/api/hw-rating";
 const SCORE_LABELS: StringKey[] = ["hw_s1", "hw_s2", "hw_s3", "hw_s4", "hw_s5"];
+let pointedFont: Promise<void> | undefined;
+
+function loadPointedFont(): Promise<void> {
+  pointedFont ??= new FontFace("HeOCR Pointed Hebrew", 'url("/fonts/NotoSerifHebrew-400-v2.woff2") format("woff2")').load()
+    .then((font) => { document.fonts.add(font); })
+    .catch((error: unknown) => {
+      pointedFont = undefined;
+      throw error;
+    });
+  return pointedFont;
+}
 
 function failure(root: HTMLElement, hooks: ReviewHooks, error: unknown, retry: () => void) {
   if (error instanceof ApiFailure && error.status === 401) return hooks.signedOut();
@@ -233,6 +244,8 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
     };
 
     const review = trial.review;
+    const evidence = review ? reviewEvidence(trial) : null;
+    const pointed = review?.mode === "pointed";
     const choices = review ? OCR_REVIEW_CHOICES[review.mode] : null;
     const heading = h("h1", { id: "hw-heading" }, t(review ? `ocr_${review.mode}_q` : pair ? "hw_pair_q" : "hw_score_q"));
     const prompt = !review && trial.prompt
@@ -278,15 +291,17 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
     }
 
     status.textContent = t("loading");
-    mount(root, bar, heading, ...(prompt ? [prompt] : []), stage, ...(review ? [reviewEvidence(trial)] : []),
+    mount(root, bar, heading, ...(prompt ? [prompt] : []), stage, ...(evidence && !pointed ? [evidence] : []),
       answers, extras, ...(notes ? [notes] : []), status, ...(hint ? [hint] : []));
     const images = prefetch(trial);
     if (next) {
       const preload = prefetch(next);
       void preload.catch(() => { if (cache.get(next.position)?.images === preload) drop(next.position); });
     }
-    void images.then((ready) => {
+    // Showing a system fallback would let the rendering influence the reviewer’s answer.
+    void Promise.all([images, pointed ? loadPointedFont() : undefined]).then(([ready]) => {
       if (disposed || !status.isConnected) return;
+      if (pointed && evidence) stage.after(evidence);
       status.textContent = noteSavedAt === null ? "" : t("ocr_note_saved");
       if (pair) {
         ready.forEach((image, slot) => {

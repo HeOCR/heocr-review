@@ -8,6 +8,9 @@
 /app.js
   Cache-Control: no-cache
 
+/app-v2.js
+  Cache-Control: no-cache
+
 /styles.css
   Cache-Control: no-cache
 
