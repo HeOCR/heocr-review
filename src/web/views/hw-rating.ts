@@ -4,7 +4,7 @@
  * X marks a broken sample, Backspace undoes the last answer. On a phone every answer is a large button.
  */
 import { diffText, sides } from "../../shared/diff";
-import { HW_FLAG_REASONS, HW_TIE, OCR_REVIEW_CHOICES, type HwBatch, type HwHome, type HwInvite, type HwQueue, type HwRosterEntry, type HwTrial } from "../../shared/hw_rating";
+import { HW_FLAG_REASONS, HW_TIE, OCR_NOTE_MAX_LENGTH, OCR_REVIEW_CHOICES, type HwBatch, type HwHome, type HwInvite, type HwQueue, type HwRosterEntry, type HwTrial } from "../../shared/hw_rating";
 import { ApiFailure, del, get, post } from "../api";
 import { bdi, h, mount } from "../dom";
 import { t, type StringKey } from "../i18n";
@@ -170,7 +170,7 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
     }
   }
 
-  function draw(state: HwQueue) {
+  function draw(state: HwQueue, noteSavedAt: number | null = null) {
     keys = null;
     const { current, next, previous, total, completed, batch } = state;
     for (const position of [...cache.keys()]) {
@@ -185,20 +185,24 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
       bdi(t("hw_counter", { current: current ? completed + 1 : completed, total })));
     const bar = h("div", { class: "ranking-bar" }, back, counter, undoButton);
     const buttons: HTMLButtonElement[] = [];
+    let noteField: HTMLTextAreaElement | null = null;
 
-    async function save(path: string, payload: unknown) {
+    async function save(path: string, payload: unknown, savedNote?: string, shownAt?: number) {
       if (busy) return;
       busy = true;
       buttons.forEach((b) => { b.disabled = true; });
+      if (noteField) noteField.disabled = true;
       if (undoButton) undoButton.disabled = true;
       status.textContent = "";
       try {
         const updated = await post<HwQueue>(path, payload);
-        if (!disposed) draw(updated);
+        if (!disposed) draw(updated, savedNote !== undefined && updated.current?.position === current?.position &&
+          (updated.current?.review?.note ?? "") === savedNote.trim() ? shownAt ?? null : null);
       } catch (error) {
         if (error instanceof ApiFailure && error.status === 401) return hooks.signedOut();
         status.textContent = t(error instanceof ApiFailure && error.status === 429 ? "sr_slow" : "sr_retry");
         buttons.forEach((b) => { b.disabled = false; });
+        if (noteField) noteField.disabled = false;
         if (undoButton) undoButton.disabled = false;
       } finally {
         busy = false;
@@ -223,7 +227,9 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
     const latency = () => Math.min(86_400_000, Math.max(0, Math.round(performance.now() - (shownAt ?? performance.now()))));
     const send = (extra: Record<string, unknown>) => {
       if (busy || shownAt === null) return;
-      void save(`${base}/t/${trial.position}/answer`, { revision: trial.revision, latency_ms: latency(), ...extra });
+      void save(`${base}/t/${trial.position}/answer`, {
+        revision: trial.revision, latency_ms: latency(), ...(noteField ? { note: noteField.value } : {}), ...extra,
+      });
     };
 
     const review = trial.review;
@@ -234,6 +240,18 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
       : null;
     const stage = h("div", { class: `hw-stage hw-${trial.unit} hw-${trial.kind}`, dir: "ltr" });
     const answers = h("div", { class: choices ? "hw-answers ocr-answers" : "hw-answers" });
+    const note = review ? h("textarea", { id: "ocr-note", rows: 2, maxlength: OCR_NOTE_MAX_LENGTH, dir: "auto", disabled: true },
+      review.note ?? "") : null;
+    noteField = note;
+    const notes = note ? h("div", { class: "ocr-notes" },
+      h("label", { for: "ocr-note" }, t("ocr_note")),
+      note,
+      button(t("ocr_save_note"), null, () => {
+        if (shownAt === null) return;
+        const value = note.value;
+        void save(`${base}/t/${trial.position}/answer`,
+          { revision: trial.revision, latency_ms: latency(), note_only: true, note: value }, value, shownAt);
+      }, "act quiet")) : null;
     // A flag takes one more tap: why the sample is broken (keys 1–5 while the reasons show; Esc or X closes them).
     let picking = false;
     const reasons = h("div", { class: "hw-reasons", hidden: true, role: "group", "aria-label": t("hw_flag_why") },
@@ -260,7 +278,7 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
 
     status.textContent = t("loading");
     mount(root, bar, heading, ...(prompt ? [prompt] : []), stage, ...(review ? [reviewEvidence(trial)] : []),
-      answers, extras, status, ...(hint ? [hint] : []));
+      answers, extras, ...(notes ? [notes] : []), status, ...(hint ? [hint] : []));
     const images = prefetch(trial);
     if (next) {
       const preload = prefetch(next);
@@ -268,7 +286,7 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
     }
     void images.then((ready) => {
       if (disposed || !status.isConnected) return;
-      status.textContent = "";
+      status.textContent = noteSavedAt === null ? "" : t("ocr_note_saved");
       if (pair) {
         ready.forEach((image, slot) => {
           const choose = button(t("hw_this_one"), line ? (slot ? "ArrowDown" : "ArrowUp") : (slot ? "ArrowRight" : "ArrowLeft"),
@@ -279,7 +297,8 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
       } else {
         stage.append(h("figure", { class: "hw-sample" }, h("span", { class: "hw-image" }, ready[0]!)));
         if (choices) {
-          choices.forEach((choice, i) => answers.append(button(t(`ocr_${choice}`), String(i + 1), () => send({ value: i }))));
+          choices.forEach((choice, i) => answers.append(button(t(`ocr_${choice}`), String(i + 1), () => send({ value: i }),
+            choice === "reference_wrong" ? "act ocr-reference-wrong" : "act")));
         } else {
           SCORE_LABELS.forEach((label, i) => {
             const b = button("", String(i + 1), () => send({ value: i + 1 }), "act hw-scorebtn");
@@ -293,7 +312,8 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
       const arm = () => {
         if (armed || disposed || !status.isConnected) return;
         armed = true;
-        shownAt = performance.now();
+        shownAt = noteSavedAt ?? performance.now();
+        if (noteField) noteField.disabled = busy;
         buttons.forEach((b) => { b.disabled = busy; });
         keys = (event) => {
           const k = event.key;
@@ -305,7 +325,7 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
           }
           if (k === "s" || k === "S" || event.code === "KeyS") { send({ skip: true }); return true; }
           if (choices) {
-            const index = /^[1-6]$/.test(k) ? Number(k) - 1 : -1;
+            const index = /^[1-7]$/.test(k) ? Number(k) - 1 : -1;
             if (index < 0 || index >= choices.length) return false;
             send({ value: index });
             return true;
