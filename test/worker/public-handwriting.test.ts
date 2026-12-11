@@ -78,6 +78,22 @@ it("issues codes atomically, keeps retry idempotent and refuses a different visi
   expect((await call("/api/write/pdf", { headers: { "x-hw-code": "HW0001." + "x".repeat(22) } })).status).toBe(400);
 });
 
+it("says the batch is full once every code is issued, and reports availability without exposing codes", async () => {
+  const before = await (await call("/api/write/availability")).json();
+  expect(before).toEqual({ issuing: true, full: false });
+  for (const ip of ["192.0.2.31", "192.0.2.32", "192.0.2.33"]) expect((await issue(ip)).status).toBe(200);
+  expect(await (await call("/api/write/availability")).json()).toEqual({ issuing: true, full: true });
+  const late = await issue("192.0.2.34");
+  expect(late.status).toBe(503);
+  expect(await late.json()).toMatchObject({ error: "batch_full" });
+  expect(await (await call("/api/write/availability", {}, { PUBLIC_HW_ISSUING: undefined })).json())
+    .toEqual({ issuing: false, full: true });
+  expect((await issue("192.0.2.35", "3".repeat(32))).status).toBe(503);
+  const script = await (await call("/write/public-hw.js")).text();
+  expect(script).toContain("batch_full");
+  expect(script).toContain(JSON.stringify(copy.full).slice(1, -1));
+});
+
 it("keeps first submissions blind, strips EXIF beyond orientation, and deletes the cover before export", async () => {
   const token = await issueAndUpload();
   expect(await (await operator("queue", primary)).json()).toEqual({ covers: ["HW0001"] });
