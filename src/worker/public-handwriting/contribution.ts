@@ -8,6 +8,16 @@ import { COVER_MAX_AGE, dailyKey, EXPIRY, fail, headers, photoLimit, tokenFor, t
 
 export type Storage = { covers: R2Bucket; staging: R2Bucket };
 
+const unissued = (db: D1Database) =>
+  db.prepare("SELECT COUNT(*) AS c FROM public_hw_codes WHERE issued_at IS NULL").first<number>("c");
+
+// Read-only, so the page can say the batch is full before anyone presses the button. No code or count is exposed.
+export async function availability(ctx: Ctx) {
+  const issuing = ctx.env.PUBLIC_HW_ISSUING === "1";
+  const full = (await unissued(ctx.env.DB)) === 0;
+  return json({ issuing, full }, 200, headers);
+}
+
 export async function issue(ctx: Ctx, key: string) {
   assertSameOrigin(ctx.request);
   if (ctx.env.PUBLIC_HW_ISSUING !== "1") return fail(503, "issue_closed");
@@ -35,7 +45,8 @@ export async function issue(ctx: Ctx, key: string) {
   if (!n) {
     const used = await db.prepare("SELECT issue_n FROM public_hw_daily WHERE day=? AND ip_key=?").bind(day, client)
       .first<number>("issue_n");
-    return used ? fail(429, "daily_limit") : fail(503, "issue_closed");
+    if (used) return fail(429, "daily_limit");
+    return (await unissued(db)) === 0 ? fail(503, "batch_full") : fail(503, "issue_closed");
   }
   const code = codeFor(n);
   return json({ code, token: await tokenFor(key, code), expires: record?.results[0]?.expires }, 200, headers);

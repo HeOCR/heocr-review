@@ -61,7 +61,7 @@ const copy = ${JSON.stringify(copy)};
 const get = (id) => document.getElementById(id);
 const show = (s) => { get("status").textContent = s; };
 const statusCopy = { invalid_code: copy.badCode, daily_limit: copy.limit, bad_photo: copy.badPhoto,
-  issue_closed: copy.closed, body_too_large: copy.tooLarge };
+  issue_closed: copy.closed, batch_full: copy.full, body_too_large: copy.tooLarge };
 const messages = new Set([...Object.values(statusCopy), copy.retry]);
 const tokenPattern = /^HW\\d{4,6}\\.[A-Za-z0-9_-]{22}$/;
 function load() { try { return JSON.parse(localStorage.getItem("heocr:public-hw")); } catch { return null; } }
@@ -90,6 +90,13 @@ function render() {
 }
 if (get("issue")) {
   render();
+  // Say plainly when the current batch has been handed out, instead of an error after the click.
+  if (get("pack").hidden) fetch("/api/write/availability", { credentials: "omit", cache: "no-store" })
+    .then((res) => res.ok ? res.json() : null).then((s) => {
+      if (!s || (s.issuing && !s.full) || !get("pack").hidden) return;
+      get("issue").hidden = true;
+      show(s.full ? copy.full : copy.closed);
+    }).catch(() => {});
   get("issue").addEventListener("click", (event) => run(event.currentTarget, async () => {
     const day = new Date().toISOString().slice(0, 10);
     if (state?.day !== day || !/^[0-9a-f]{32}$/.test(state?.attempt ?? "")) {

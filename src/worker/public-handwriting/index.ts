@@ -1,7 +1,7 @@
 import type { Ctx } from "../api";
 import { canonicalContributorOrigin } from "../contributor/config";
 import type { Env } from "../env";
-import { download, issue, upload } from "./contribution";
+import { availability, download, issue, upload } from "./contribution";
 import { operatorPage, operatorScript, volunteerPage, volunteerScript } from "./page";
 import { operator, sweep } from "./operator";
 import { fail, role, textResponse } from "./policy";
@@ -36,6 +36,7 @@ export async function publicHw(ctx: Ctx) {
     if (path === "/write" || path === "/write/upload") return textResponse(volunteerPage(path.endsWith("/upload")), "text/html; charset=utf-8");
     if (path === "/write/public-hw.js") return textResponse(volunteerScript, "application/javascript; charset=utf-8");
     if (path === "/api/write/pdf") return download(ctx, key, storage);
+    if (path === "/api/write/availability") return availability(ctx);
   }
   if (request.method === "POST") {
     if (path === "/api/write/issue") return issue(ctx, key);
