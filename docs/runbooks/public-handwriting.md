@@ -117,9 +117,10 @@ The release wheel contains handwriting reader v1.2
 (`8edc4ffefb1d0a606717391d635300b27796fd5fdb9bd8c48f81bf3c4606b120`)
 and print reader v1.1
 (`5575f751902fc9095c83d5ea8aaff2692ae770585e180a789f901690e8b9796d`).
-Continue to pass the approved cohort model and its digest explicitly with
-`--model` and `--model-sha256`. The runtime pin does not select a new cohort
-model. The intake manifest records the supplied recognizer digest.
+The bundled handwriting reader uses HeOCR's handwriting decoder and its
+companion files. For this intake script, continue to pass the cohort's
+approved CRNN-format model with `--model` and its digest with
+`--model-sha256`. The intake manifest records the supplied recognizer digest.
 
 Supply the four page corners after orientation, clockwise from the
 upper left. For handwritten copies on plain paper, also supply the ordered
