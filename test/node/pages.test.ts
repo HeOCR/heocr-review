@@ -7,9 +7,9 @@ import { CONTRIBUTION_LICENCES } from "../../src/tasks/export";
 const page = (name: string) => readFileSync(`public/${name}`, "utf8");
 
 describe("public pages (Google branding URLs)", () => {
-  it("versions are pinned: terms 2026-11-18-v1, privacy 2026-12-11-v8", () => {
+  it("versions are pinned: terms 2026-11-18-v1, privacy 2026-12-11-v9", () => {
     expect(TERMS_VERSION).toBe("2026-11-18-v1");
-    expect(PRIVACY_VERSION).toBe("2026-12-11-v8");
+    expect(PRIVACY_VERSION).toBe("2026-12-11-v9");
   });
 
   it("home says what it is, who runs it, the contact and the repo, without sign-in or scripts", () => {
@@ -106,8 +106,8 @@ describe("public pages (Google branding URLs)", () => {
   });
 
   it.each([
-    ["en", "4748dc9b0329b5c37900db4166389aca49aa5376375fb8103d3f01ac1fdcb796"],
-    ["he", "f61c0f45ef310aba9a276cc22754be04a5325b11eea68113747692a62f7e605c"],
+    ["en", "11942026f7ead2f04cbadcac521778b8c97fcf5c1fc6783166e7b00838a7d60e"],
+    ["he", "9507f82630b2c8c63ba0a58097191757270a97d5778472b25675b14219254232"],
   ])("publishes the exact approved handwriting rating privacy line in %s", (lang, expected) => {
     const copy = page("privacy.html").split(`id="hw-rating-privacy-${lang}">`)[1]?.split("</li>")[0];
     expect(copy).toBeDefined();

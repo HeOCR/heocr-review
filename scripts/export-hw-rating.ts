@@ -7,8 +7,8 @@
  */
 import { chmodSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { HW_BATCHES_SQL, HW_EXPORT_SQL, OCR_EXPORT_SQL, devReferenceCorrections, hwExport, ocrReviewExport, type HwBatchRow,
-  type HwExportRow, type OcrExportRow } from "../src/tasks/hw_rating/schema";
+import { HW_BATCHES_SQL, HW_EXPORT_SQL, HW_EXPORT_WITH_NOTES_SQL, OCR_EXPORT_SQL, devReferenceCorrections, hwExport,
+  ocrReviewExport, type HwBatchRow, type HwExportRow, type OcrExportRow } from "../src/tasks/hw_rating/schema";
 import type { HwMode } from "../src/shared/hw_rating";
 import { parseArgs, str, target } from "./lib/args";
 import { inline, lit } from "./lib/sql";
@@ -21,8 +21,8 @@ function main() {
   if (!/^[A-Za-z0-9._-]{1,100}$/.test(session)) throw new Error("invalid --session");
   const out = str(flags, "out");
   const correctionsOut = str(flags, "reference-corrections-out", "");
-  const [[meta] = []] = d1Query<{ id: string; title: string; manifest_sha256: string; trials: number; mode: HwMode }>(t,
-    `SELECT id, title, manifest_sha256, trials, mode FROM hw_rating_sessions WHERE id=${lit(session)}`);
+  const [[meta] = []] = d1Query<{ id: string; title: string; manifest_sha256: string; trials: number; mode: HwMode;
+    notes_enabled?: number }>(t, `SELECT * FROM hw_rating_sessions WHERE id=${lit(session)}`);
   if (!meta) throw new Error(`no round ${session}`);
   if (correctionsOut && (meta.mode !== "error_triage" || resolve(out) === resolve(correctionsOut))) {
     throw new Error("--reference-corrections-out needs an error-triage round and a separate file");
@@ -31,9 +31,10 @@ function main() {
     `SELECT item_id, unit, sha256, meta_json FROM hw_rating_items WHERE session_id=${lit(session)} ORDER BY item_id`);
   const exportedAt = new Date().toISOString();
   if (meta.mode === "rating") {
-    const [rows] = d1Query<HwExportRow>(t, inline(HW_EXPORT_SQL, session));
+    const includeNotes = meta.notes_enabled === 1;
+    const [rows] = d1Query<HwExportRow>(t, inline(includeNotes ? HW_EXPORT_WITH_NOTES_SQL : HW_EXPORT_SQL, session));
     const [batches] = d1Query<HwBatchRow>(t, inline(HW_BATCHES_SQL, session));
-    const ratings = hwExport(meta, rows ?? [], items ?? [], exportedAt, batches ?? []);
+    const ratings = hwExport(meta, rows ?? [], items ?? [], exportedAt, batches ?? [], includeNotes);
     writePrivate(out, ratings);
     console.log(`${out}: ${ratings.answers.length} answers by ${ratings.raters.length} rater(s) on ${meta.trials} trials`);
     return;

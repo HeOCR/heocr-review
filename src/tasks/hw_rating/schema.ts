@@ -36,6 +36,7 @@ export interface HwManifest {
   session_id: string;
   title: string;
   mode?: OcrReviewMode;
+  notes?: boolean;
   items: HwManifestItem[];
   trials: HwManifestTrial[];
 }
@@ -55,6 +56,7 @@ export function manifestProblems(raw: unknown): string[] {
   if (raw.schema !== HW_MANIFEST_SCHEMA) problems.push(`schema must be ${HW_MANIFEST_SCHEMA}`);
   if (typeof raw.session_id !== "string" || !TOKEN.test(raw.session_id)) problems.push("session_id must be 1-100 of A-Z a-z 0-9 . _ -");
   if (typeof raw.title !== "string" || !raw.title.trim() || raw.title.length > 160) problems.push("title must be 1-160 characters");
+  if (raw.notes !== undefined && typeof raw.notes !== "boolean") problems.push("notes must be a boolean");
   if (!Array.isArray(raw.items) || !raw.items.length || raw.items.length > HW_MAX_ITEMS) problems.push(`items must be a list of 1-${HW_MAX_ITEMS}`);
   if (!Array.isArray(raw.trials) || !raw.trials.length || raw.trials.length > HW_MAX_TRIALS) problems.push(`trials must be a list of 1-${HW_MAX_TRIALS}`);
   if (problems.length) return problems;
@@ -164,7 +166,8 @@ export interface HwExportRow {
   flag_reason: string | null;
   swapped: number;
   latency_ms: number | null;
-  answered_at: number;
+  answered_at: number | null;
+  note?: string | null;
   /** The rater's batch holding this position; null for an admin, who rates the whole round. */
   batch: number | null;
 }
@@ -178,13 +181,16 @@ export interface HwBatchRow {
   answered: number;
 }
 
-export const HW_EXPORT_SQL = `SELECT t.trial_id, t.position, t.kind, t.unit, t.item_a, t.item_b, t.prompt,
-    a.rater_id, a.value, a.skipped, a.flagged, a.flag_reason, a.swapped, a.latency_ms, a.answered_at, b.batch
+const ratingExportSql = (includeNotes: boolean) => `SELECT t.trial_id, t.position, t.kind, t.unit, t.item_a, t.item_b, t.prompt,
+    a.rater_id, a.value, a.skipped, a.flagged, a.flag_reason, a.swapped, a.latency_ms, a.answered_at, a.note, b.batch
   FROM hw_rating_answers a JOIN hw_rating_trials t ON t.session_id = a.session_id AND t.position = a.position
     LEFT JOIN hw_rating_batches b ON b.session_id = a.session_id AND b.rater_id = a.rater_id
       AND a.position BETWEEN b.first_position AND b.last_position
-  WHERE a.session_id = ?1 AND a.answered_at IS NOT NULL
+  WHERE a.session_id = ?1 AND ${includeNotes ? "(a.answered_at IS NOT NULL OR a.note IS NOT NULL)" : "a.answered_at IS NOT NULL"}
   ORDER BY t.position, a.rater_id`;
+
+export const HW_EXPORT_SQL = ratingExportSql(false);
+export const HW_EXPORT_WITH_NOTES_SQL = ratingExportSql(true);
 
 export interface OcrExportRow {
   trial_id: string;
@@ -221,7 +227,8 @@ export const HW_BATCHES_SQL = `SELECT b.rater_id, b.batch, b.first_position, b.l
   ORDER BY b.batch, b.assigned_at, b.rater_id`;
 
 export function hwExport(session: ExportSession, rows: HwExportRow[], items: ExportItem[], exportedAt: string,
-  batches: HwBatchRow[] = []) {
+  batches: HwBatchRow[] = [], includeNotes = false) {
+  const answered = rows.filter((r): r is HwExportRow & { answered_at: number } => r.answered_at !== null);
   return {
     schema: HW_EXPORT_SCHEMA,
     session_id: session.id,
@@ -229,12 +236,14 @@ export function hwExport(session: ExportSession, rows: HwExportRow[], items: Exp
     manifest_sha256: session.manifest_sha256,
     exported_at: exportedAt,
     trials: session.trials,
-    raters: [...new Set(rows.map((r) => r.rater_id))].sort(),
+    raters: [...new Set(answered.map((r) => r.rater_id))].sort(),
     batch_size: HW_BATCH_SIZE,
     batches: batches.map((b) => ({ rater: b.rater_id, batch: b.batch, first_position: b.first_position, last_position: b.last_position,
       assigned_at: new Date(b.assigned_at).toISOString(), answered: b.answered })),
     items: exportItems(items),
-    answers: rows.map((r) => {
+    ...(includeNotes ? { notes: rows.flatMap((r) => r.note == null ? [] :
+      [{ trial_id: r.trial_id, position: r.position, rater: r.rater_id, note: r.note }]) } : {}),
+    answers: answered.map((r) => {
       const pair = r.kind === "pair";
       const outcome = !pair || r.value === null ? null : r.value === 2 ? "tie" : r.value === 0 ? "a" : "b";
       return {
@@ -257,6 +266,7 @@ export function hwExport(session: ExportSession, rows: HwExportRow[], items: Exp
         shown_first: pair ? (r.swapped ? r.item_b : r.item_a) : r.item_a,
         latency_ms: r.latency_ms,
         answered_at: new Date(r.answered_at).toISOString(),
+        ...(includeNotes ? { note: r.note ?? null } : {}),
       };
     }),
   };
