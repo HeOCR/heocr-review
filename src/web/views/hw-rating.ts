@@ -4,11 +4,13 @@
  * X marks a broken sample, Backspace undoes the last answer. On a phone every answer is a large button.
  */
 import { diffText, sides } from "../../shared/diff";
+import type { PaintOutcome } from "../../shared/hw-paint";
 import { HW_FLAG_REASONS, HW_NOTE_MAX_LENGTH, HW_TIE, OCR_REVIEW_CHOICES, type HwBatch, type HwHome, type HwInvite, type HwQueue, type HwRosterEntry, type HwTrial } from "../../shared/hw_rating";
 import { ApiFailure, del, get, post } from "../api";
 import { bdi, h, mount } from "../dom";
 import { t, type StringKey } from "../i18n";
 import type { ReviewHooks, ReviewScreen } from "./common";
+import { paintEditor } from "./hw-paint";
 
 const API = "/api/hw-rating";
 const SCORE_LABELS: StringKey[] = ["hw_s1", "hw_s2", "hw_s3", "hw_s4", "hw_s5"];
@@ -144,6 +146,7 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
   let disposed = false;
   let busy = false;
   let keys: ((event: KeyboardEvent) => boolean) | null = null;
+  let paintView: ReturnType<typeof paintEditor> | null = null;
 
   function prefetch(trial: HwTrial) {
     const cached = cache.get(trial.position);
@@ -172,6 +175,8 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
 
   async function load() {
     keys = null;
+    paintView?.dispose();
+    paintView = null;
     mount(root, h("p", { role: "status" }, t("loading")));
     try {
       const state = await withTerms(hooks, () => get<HwQueue>(`${base}/next`));
@@ -183,6 +188,8 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
 
   function draw(state: HwQueue, noteSavedAt: number | null = null) {
     keys = null;
+    paintView?.dispose();
+    paintView = null;
     const { current, next, previous, total, completed, batch } = state;
     for (const position of [...cache.keys()]) {
       if (![current?.position, next?.position].includes(position)) drop(position);
@@ -197,10 +204,12 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
     const bar = h("div", { class: "ranking-bar" }, back, counter, undoButton);
     const buttons: HTMLButtonElement[] = [];
     let noteField: HTMLTextAreaElement | null = null;
+    let stalePaint = false;
 
     async function save(path: string, payload: unknown, savedNote?: string, shownAt?: number) {
       if (busy) return;
       busy = true;
+      paintView?.setBusy(true);
       buttons.forEach((b) => { b.disabled = true; });
       if (noteField) noteField.disabled = true;
       if (undoButton) undoButton.disabled = true;
@@ -211,12 +220,15 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
           (updated.current?.note ?? updated.current?.review?.note ?? "") === savedNote.trim() ? shownAt ?? null : null);
       } catch (error) {
         if (error instanceof ApiFailure && error.status === 401) return hooks.signedOut();
-        status.textContent = t(error instanceof ApiFailure && error.status === 429 ? "sr_slow" : "sr_retry");
+        stalePaint = !!current?.paint && error instanceof ApiFailure && error.code === "paint_stale";
+        status.textContent = t(stalePaint ? "paint_stale" : error instanceof ApiFailure && error.status === 429 ? "sr_slow" : "sr_retry");
+        if (stalePaint) status.append(" ", h("button", { type: "button", class: "act quiet", onclick: () => void load() }, t("retry")));
         buttons.forEach((b) => { b.disabled = false; });
         if (noteField) noteField.disabled = false;
         if (undoButton) undoButton.disabled = false;
       } finally {
         busy = false;
+        if (status.isConnected) paintView?.setBusy(stalePaint);
       }
     }
 
@@ -232,6 +244,55 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
     }
 
     const trial = current;
+    if (trial.paint) {
+      const { width, height } = trial.paint;
+      const editorSlot = h("div", {});
+      const note = h("textarea", { id: "hw-note", rows: 2, maxlength: HW_NOTE_MAX_LENGTH, dir: "auto", disabled: true });
+      noteField = note;
+      const submit = (outcome: PaintOutcome) => {
+        if (!paintView || stalePaint || paintView.painting()) return;
+        void save(`${base}/t/${trial.position}/answer`, {
+          revision: trial.revision, outcome,
+          ...(outcome === "painted" ? { strokes: paintView.strokes } : {}),
+          ...(outcome !== "skip" ? { note: note.value } : {}),
+        });
+      };
+      const sendButton = (label: StringKey, outcome: PaintOutcome, cls: string) =>
+        h("button", { type: "button", class: cls, disabled: true, onclick: () => submit(outcome) }, t(label));
+      const savePaint = sendButton("paint_save", "painted", "act primary");
+      const clean = sendButton("paint_clean", "clean", "act");
+      const skip = sendButton("hw_skip", "skip", "act quiet");
+      buttons.push(savePaint, clean, skip);
+      const sync = () => {
+        const ready = paintView && !busy && !stalePaint && !paintView.painting();
+        const marked = ready && paintView?.marked();
+        note.disabled = !paintView || busy || stalePaint;
+        savePaint.disabled = !ready || !marked;
+        clean.disabled = !ready || !!marked;
+        skip.disabled = !ready;
+      };
+      status.textContent = t("loading");
+      mount(root, bar, h("h1", { id: "hw-heading" }, t("paint_title")), editorSlot,
+        h("div", { class: "hw-notes" }, h("label", { for: "hw-note" }, t("ocr_note")), note),
+        h("div", { class: "hw-paint-actions" }, savePaint, clean, skip), status);
+      void prefetch(trial).then(([image]) => {
+        if (disposed || !status.isConnected) return;
+        if (!image || image.naturalWidth !== width || image.naturalHeight !== height) throw new Error("Paint crop changed dimensions");
+        paintView = paintEditor(image, width, height, sync);
+        editorSlot.append(paintView.node);
+        status.textContent = "";
+        paintView.setBusy(false);
+      }).catch((error: unknown) => {
+        if (disposed || !status.isConnected) return;
+        drop(trial.position);
+        failure(root, hooks, error, () => void load());
+      });
+      if (next) {
+        const preload = prefetch(next);
+        void preload.catch(() => { if (cache.get(next.position)?.images === preload) drop(next.position); });
+      }
+      return;
+    }
     const pair = trial.kind === "pair";
     const line = trial.unit === "line";
     let shownAt: number | null = null;
@@ -379,6 +440,7 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
   void load();
   return { el: root, dispose: () => {
     disposed = true;
+    paintView?.dispose();
     window.removeEventListener("keydown", keydown);
     for (const position of [...cache.keys()]) drop(position);
   } };

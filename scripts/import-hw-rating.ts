@@ -39,16 +39,23 @@ export function prepare(bundle: string, manifest: HwManifest): PreparedItem[] {
     const contentType = contentTypeOf(item.path)!;
     if (sha256(bytes) !== item.sha256) throw new Error(`${item.path} does not match its sha256`);
     if (!MAGIC[contentType]!(bytes)) throw new Error(`${item.path} is not a ${contentType} file`);
+    if (manifest.mode === "paint" && (bytes.length < 33 || bytes.readUInt32BE(8) !== 13 || bytes.toString("ascii", 12, 16) !== "IHDR" ||
+        bytes.readUInt32BE(16) !== item.meta?.width || bytes.readUInt32BE(20) !== item.meta?.height)) {
+      throw new Error(`${item.path} does not match its pinned crop dimensions`);
+    }
     const ext = item.path.slice(item.path.lastIndexOf(".")).toLowerCase();
     return { item_id: item.item_id, unit: item.unit, file, key: `hw-rating/${manifest.session_id}/${item.sha256}${ext}`,
       contentType, sha256: item.sha256, meta: JSON.stringify(item.meta ?? {}) };
   });
 }
 
-export function importSql(manifest: HwManifest, pin: string, items: PreparedItem[], status: "staged" | "open", now: string): string[] {
+export function importSql(manifest: HwManifest, pin: string, items: PreparedItem[], status: "staged" | "open", now: string, painter?: string): string[] {
   const s = manifest.session_id;
+  if (manifest.mode === "paint" ? !painter || !/^rv_[0-9a-f]{8}$/.test(painter) : painter !== undefined) {
+    throw new Error("--paint-reviewer must be a reviewer pseudonym and is required only for paint rounds");
+  }
   return [
-    `INSERT INTO hw_rating_sessions (id,title,manifest_sha256,status,trials,imported_at,mode,notes_enabled) VALUES (${[s, manifest.title, pin, status, manifest.trials.length, now, manifest.mode ?? "rating", manifest.notes ? 1 : 0].map(lit).join(",")});`,
+    `INSERT INTO hw_rating_sessions (id,title,manifest_sha256,status,trials,imported_at,mode,notes_enabled,paint_reviewer_id,paint_cohort_sha256) VALUES (${[s, manifest.title, pin, status, manifest.trials.length, now, manifest.mode ?? "rating", manifest.notes ? 1 : 0, painter, manifest.cohort_sha256].map(lit).join(",")});`,
     ...items.map((i) => `INSERT INTO hw_rating_items (session_id,item_id,unit,r2_key,content_type,sha256,meta_json) VALUES (${[s, i.item_id, i.unit, i.key, i.contentType, i.sha256, i.meta].map(lit).join(",")});`),
     ...manifest.trials.map((t, n) => {
       const unit = items.find((i) => i.item_id === t.item_a)!.unit;
@@ -94,7 +101,8 @@ async function main() {
   if (sha256(bytes) !== pin) throw new Error("manifest.json does not match --manifest-sha256");
   const manifest = parseManifest(JSON.parse(bytes.toString("utf8")));
   const items = prepare(bundle, manifest);
-  const sql = importSql(manifest, pin, items, flags.open === true ? "open" : "staged", new Date().toISOString());
+  const painter = flags["paint-reviewer"] === undefined ? undefined : str(flags, "paint-reviewer");
+  const sql = importSql(manifest, pin, items, flags.open === true ? "open" : "staged", new Date().toISOString(), painter);
   const writes = 2 * sql.length + 10;
   const kinds = { pair: manifest.trials.filter((x) => x.kind === "pair").length, score: manifest.trials.filter((x) => x.kind === "score").length };
   console.log(JSON.stringify({ session: manifest.session_id, items: items.length, trials: manifest.trials.length, ...kinds, estimated_writes: writes, target: t, dry_run: dry }));
@@ -103,7 +111,10 @@ async function main() {
   if (d1Query(t, `SELECT 1 FROM hw_rating_sessions WHERE id=${lit(manifest.session_id)}`)[0]?.length) {
     throw new Error("this round id already exists; use a new session_id");
   }
-  if (manifest.mode !== undefined) {
+  if (painter && !d1Query(t, `SELECT 1 FROM reviewers WHERE id=${lit(painter)} AND blocked=0`)[0]?.length) {
+    throw new Error("paint reviewer does not have an active reviewer record");
+  }
+  if (manifest.mode === "pointed" || manifest.mode === "error_triage") {
     const [prior] = d1Query<{ sha256: string; source_id: string | null }>(t,
       "SELECT sha256, json_extract(meta_json, '$.source_id') AS source_id FROM hw_rating_items");
     const priorHashes = new Set(prior?.map((item) => item.sha256));
