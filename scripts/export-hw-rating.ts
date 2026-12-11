@@ -24,6 +24,7 @@ function main() {
   const [[meta] = []] = d1Query<{ id: string; title: string; manifest_sha256: string; trials: number; mode: HwMode;
     notes_enabled?: number }>(t, `SELECT * FROM hw_rating_sessions WHERE id=${lit(session)}`);
   if (!meta) throw new Error(`no round ${session}`);
+  if (meta.mode === "paint") throw new Error("Use scripts/export-hw-paint.ts for paint rounds");
   if (correctionsOut && (meta.mode !== "error_triage" || resolve(out) === resolve(correctionsOut))) {
     throw new Error("--reference-corrections-out needs an error-triage round and a separate file");
   }

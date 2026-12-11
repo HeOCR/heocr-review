@@ -3,6 +3,7 @@
  * out. Item metadata is kept server-side and returned only in the admin export.
  */
 import { HW_BATCH_SIZE, OCR_REVIEW_CHOICES, OCR_REVIEW_MODES, type HwKind, type HwUnit, type OcrReviewMode } from "../../shared/hw_rating";
+import { paintDimensions } from "../../shared/hw-paint";
 
 export const HW_MANIFEST_SCHEMA = "hw_rating_manifest.v1";
 export const HW_EXPORT_SCHEMA = "hw_ratings_export.v1";
@@ -35,7 +36,8 @@ export interface HwManifest {
   schema: typeof HW_MANIFEST_SCHEMA;
   session_id: string;
   title: string;
-  mode?: OcrReviewMode;
+  mode?: OcrReviewMode | "paint";
+  cohort_sha256?: string;
   notes?: boolean;
   items: HwManifestItem[];
   trials: HwManifestTrial[];
@@ -61,8 +63,11 @@ export function manifestProblems(raw: unknown): string[] {
   if (!Array.isArray(raw.trials) || !raw.trials.length || raw.trials.length > HW_MAX_TRIALS) problems.push(`trials must be a list of 1-${HW_MAX_TRIALS}`);
   if (problems.length) return problems;
 
-  const mode = raw.mode as OcrReviewMode | undefined;
-  if (mode !== undefined && !OCR_REVIEW_MODES.includes(mode)) return ["invalid OCR review mode"];
+  const mode = raw.mode as HwManifest["mode"];
+  if (mode !== undefined && mode !== "paint" && !OCR_REVIEW_MODES.includes(mode)) return ["invalid review mode"];
+  if (mode === "paint" && (typeof raw.cohort_sha256 !== "string" || !SHA.test(raw.cohort_sha256))) {
+    problems.push("paint requires the original input cohort SHA-256");
+  } else if (mode !== "paint" && raw.cohort_sha256 !== undefined) problems.push("cohort_sha256 is for paint rounds only");
   const units = new Map<string, HwUnit>();
   const sourceIds = new Set<string>();
   const hashes = new Set<string>();
@@ -81,13 +86,17 @@ export function manifestProblems(raw: unknown): string[] {
     if (item.meta !== undefined && !isObject(item.meta)) problems.push(`${at}.meta must be an object`);
     if (item.meta !== undefined && JSON.stringify(item.meta).length > 4000) problems.push(`${at}.meta is over 4,000 characters`);
     if (mode !== undefined) {
-      const split = mode === "pointed" ? "train" : "dev";
+      const split = mode === "error_triage" ? "dev" : "train";
       const meta = isObject(item.meta) ? item.meta : {};
       if (item.unit !== "line" || meta.split !== split || typeof meta.source_id !== "string" || !meta.source_id.trim()) {
         problems.push(`${at} needs a ${split.toUpperCase()} line and a source_id`);
-      } else if (sourceIds.has(meta.source_id)) {
+      } else if (mode !== "paint" && sourceIds.has(meta.source_id)) {
         problems.push(`${at} repeats a source_id`);
       } else sourceIds.add(meta.source_id);
+      if (mode === "paint" && (typeof item.path !== "string" || contentTypeOf(item.path) !== "image/png" || meta.synthetic !== true ||
+          (meta.generation !== "gen6" && meta.generation !== "gen7") || !paintDimensions(meta.width, meta.height))) {
+        problems.push(`${at} needs a native-size synthetic gen6/gen7 PNG`);
+      }
     }
     units.set(item.item_id, isUnit(item.unit) ? item.unit : "glyph");
   });
@@ -119,7 +128,10 @@ export function manifestProblems(raw: unknown): string[] {
     if (trial.prompt !== undefined && (typeof trial.prompt !== "string" || trial.prompt.length > 300)) {
       problems.push(`${at}.prompt must be text of at most 300 characters`);
     }
-    if (mode !== undefined && (trial.kind !== "score" || typeof trial.prompt !== "string")) {
+    if (mode === "paint" && (trial.kind !== "score" || trial.prompt !== undefined)) {
+      problems.push(`${at} needs a single image without a prompt`);
+    }
+    if (mode !== undefined && mode !== "paint" && (trial.kind !== "score" || typeof trial.prompt !== "string")) {
       problems.push(`${at} needs a single image and a reading (empty for a missing line)`);
     }
     if (mode === "pointed" && (typeof trial.prompt !== "string" || !trial.prompt.trim())) {
@@ -135,7 +147,8 @@ export function manifestProblems(raw: unknown): string[] {
   });
   if (mode !== undefined) {
     const repeats = [...usage.values()].filter((n) => n > 1);
-    if (repeats.some((n) => n > 2) || repeats.length * 20 > trialIds.size) {
+    if (mode === "paint" && repeats.length) problems.push("each paint item appears once");
+    else if (repeats.some((n) => n > 2) || repeats.length * 20 > trialIds.size) {
       problems.push("at most 5% of trials may repeat an item, once per item");
     }
   }

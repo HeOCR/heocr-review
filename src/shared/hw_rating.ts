@@ -4,7 +4,7 @@ export type HwUnit = "glyph" | "line";
 export type HwKind = "pair" | "score";
 export const OCR_REVIEW_MODES = ["pointed", "error_triage"] as const;
 export type OcrReviewMode = (typeof OCR_REVIEW_MODES)[number];
-export type HwMode = "rating" | OcrReviewMode;
+export type HwMode = "rating" | "paint" | OcrReviewMode;
 
 /** Choice order is also the stored numeric value. Keep stable for existing answers. */
 export const OCR_REVIEW_CHOICES = {
@@ -29,6 +29,7 @@ export interface HwTrial {
   /** What the sample is meant to show (a letter or a line's text), when the session provides it. */
   prompt: string | null;
   review?: { mode: OcrReviewMode; reference: string | null; note?: string | null };
+  paint?: { width: number; height: number };
   /** A note on a handwriting rating trial, omitted when the round has notes disabled. */
   note?: string | null;
   /** Same-origin image URLs in display order: one for a score, two for a pair. */

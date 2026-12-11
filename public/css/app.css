@@ -373,3 +373,35 @@ main#app.task .state { padding-inline: 16px; }
   .hw-keys { display: none; }
   .hw-score-label { font-size: .68rem; }
 }
+
+.hw-paint-editor { display: grid; gap: 10px; }
+.hw-paint-hint { margin: 0; }
+.hw-paint-viewport {
+  position: relative; height: clamp(150px, 28dvh, 310px); overflow: hidden;
+  border: 1px solid var(--control-line); border-radius: 6px; background: var(--surface);
+  cursor: crosshair; touch-action: none; user-select: none;
+}
+.hw-paint-viewport.is-pan { cursor: grab; }
+.hw-paint-viewport.is-pan:active { cursor: grabbing; }
+.hw-paint-layer { position: absolute; inset: 0 auto auto 0; transform-origin: 0 0; pointer-events: none; }
+.hw-paint-layer img, .hw-paint-layer canvas {
+  position: absolute; inset: 0; display: block; width: 100%; height: 100%; max-width: none; margin: 0;
+}
+.hw-paint-layer img { background: white; }
+.hw-paint-layer.inspect-pixels img, .hw-paint-layer canvas { image-rendering: pixelated; }
+.hw-paint-tools, .hw-paint-settings, .hw-paint-history, .hw-paint-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.hw-paint-tool[aria-pressed="true"] { outline: 2px solid var(--accent); outline-offset: -3px; }
+.hw-paint-tools .act, .hw-paint-history .act, .hw-paint-actions .act { min-height: 44px; }
+.hw-paint-swatch { display: inline-block; width: .72em; height: .72em; margin-inline-end: .45em; border-radius: 50%; }
+.hw-paint-swatch.extra { background: #e42238; }
+.hw-paint-swatch.missing { background: #19a150; }
+.hw-paint-settings { align-items: center; }
+.hw-paint-range { flex: 1 1 250px; min-width: 0; display: flex; align-items: center; gap: 8px; }
+.hw-paint-range input { flex: 1 1 5rem; min-width: 4rem; min-height: 36px; }
+.hw-paint-zoom .act { width: 44px; min-height: 44px; padding-inline: 0; }
+.hw-paint-value { direction: ltr; min-width: 3rem; text-align: center; font-variant-numeric: tabular-nums; }
+.hw-paint-actions { margin-block-start: 12px; }
+@media (max-width: 500px) {
+  .hw-paint-tools { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .hw-paint-actions .act { flex: 1 1 auto; }
+}

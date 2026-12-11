@@ -6,11 +6,13 @@
  */
 import { HW_BATCH_SIZE, HW_FLAG_REASONS, HW_NOTE_MAX_LENGTH, HW_SCORES, HW_TIE, OCR_REFERENCE_WRONG, OCR_REVIEW_CHOICES, type HwBatch, type HwFlagReason, type HwHome, type HwInvite, type HwMode, type HwQueue, type HwTrial } from "../shared/hw_rating";
 import { TERMS_VERSION } from "../shared/terms";
+import { PAINT_MAX_BODY, paintDimensions, paintMask, readPaintStrokes } from "../shared/hw-paint";
 import { readSession } from "./auth/session";
 import { base64url, hex } from "./crypto";
 import { getReviewer, type ReviewerRow } from "./db";
 import type { Env } from "./env";
 import { HttpError, assertSameOrigin, json, readJson } from "./http";
+import { paintPng } from "./paint-png";
 import { LIMITS, enforce } from "./ratelimit";
 
 export interface HwCtx {
@@ -25,7 +27,7 @@ export const INVITE_DEFAULT_USES = 30;
 export const INVITE_MAX_USES = 100;
 
 /** The positions a rater works on in a session: the whole round for an admin, the current batch for anyone else. */
-export interface HwRange { lo: number; hi: number; batch: number | null }
+export interface HwRange { lo: number; hi: number; batch: number | null; paint?: true }
 
 /** Answers by ?2 in session ?1 between the positions bound at `lo` and `hi` (parameter names, e.g. "?3"). */
 const doneSql = (lo: string, hi: string) => `(SELECT COUNT(*) FROM hw_rating_answers WHERE session_id=?1 AND rater_id=?2
@@ -75,9 +77,9 @@ async function adminOnly(ctx: HwCtx, write: boolean): Promise<string> {
   return reviewer.id;
 }
 
-async function openSession(db: D1Database, id: string): Promise<{ trials: number; mode: HwMode }> {
-  const row = await db.prepare("SELECT trials, mode FROM hw_rating_sessions WHERE id=?1 AND status='open'")
-    .bind(id).first<{ trials: number; mode: HwMode }>();
+async function openSession(db: D1Database, id: string) {
+  const row = await db.prepare("SELECT trials, mode, paint_reviewer_id FROM hw_rating_sessions WHERE id=?1 AND status='open'")
+    .bind(id).first<{ trials: number; mode: HwMode; paint_reviewer_id: string | null }>();
   if (!row) throw new HttpError(404, "not_found");
   return row;
 }
@@ -87,7 +89,11 @@ async function openSession(db: D1Database, id: string): Promise<{ trials: number
  * finished last (so the last answer can still be undone); a session they have no batch in does not exist for them.
  */
 async function rangeOf(env: Env, session: string, reviewer: string): Promise<HwRange> {
-  const { trials, mode } = await openSession(env.DB, session);
+  const { trials, mode, paint_reviewer_id: painter } = await openSession(env.DB, session);
+  if (mode === "paint") {
+    if (!admin(env, reviewer) || reviewer !== painter) throw new HttpError(404, "not_found");
+    return { lo: 1, hi: trials, batch: null, paint: true };
+  }
   if (admin(env, reviewer)) return { lo: 1, hi: trials, batch: null };
   if (mode !== "rating") throw new HttpError(404, "not_found");
   const row = await env.DB.prepare(`SELECT b.batch, b.first_position AS lo, b.last_position AS hi FROM hw_rating_batches b
@@ -107,13 +113,15 @@ async function swapped(session: string, reviewer: string, position: number): Pro
 interface TrialRow {
   position: number; kind: "pair" | "score"; unit: "glyph" | "line"; prompt: string | null;
   mode: HwMode; reference_text: string | null; note: string | null; notes_enabled: number;
+  paint_width: number | null; paint_height: number | null;
 }
 
 function trialView(session: string, row: TrialRow, revision: number): HwTrial {
   const base = `/api/hw-rating/s/${session}/t/${row.position}/image`;
   return {
     position: row.position, revision, kind: row.kind, unit: row.unit, prompt: row.prompt,
-    ...(row.mode !== "rating" ? { review: { mode: row.mode, reference: row.reference_text, note: row.note } } : {}),
+    ...(row.mode === "pointed" || row.mode === "error_triage" ? { review: { mode: row.mode, reference: row.reference_text, note: row.note } } : {}),
+    ...(row.mode === "paint" ? { paint: { width: row.paint_width!, height: row.paint_height! } } : {}),
     ...(row.mode === "rating" && row.notes_enabled === 1 ? { note: row.note } : {}),
     images: row.kind === "pair" ? [`${base}/0`, `${base}/1`] : [`${base}/0`],
   };
@@ -128,8 +136,11 @@ export async function hwState(db: D1Database, session: string, reviewer: string,
       completed: number; previous_revision: number | null; current_revision: number; next_revision: number;
     }>())!;
   const first = range.lo + head.completed;
-  const { results } = await db.prepare(`SELECT t.position, t.kind, t.unit, t.prompt, t.reference_text, s.mode, s.notes_enabled, a.note
+  const { results } = await db.prepare(`SELECT t.position, t.kind, t.unit, t.prompt, t.reference_text, s.mode, s.notes_enabled, a.note,
+      CASE WHEN s.mode='paint' THEN json_extract(i.meta_json, '$.width') END AS paint_width,
+      CASE WHEN s.mode='paint' THEN json_extract(i.meta_json, '$.height') END AS paint_height
     FROM hw_rating_trials t JOIN hw_rating_sessions s ON s.id=t.session_id
+    LEFT JOIN hw_rating_items i ON i.session_id=t.session_id AND i.item_id=t.item_a
     LEFT JOIN hw_rating_answers a ON a.session_id=t.session_id AND a.position=t.position AND a.rater_id=?5
     WHERE t.session_id=?1 AND t.position IN (?2, ?3) AND t.position <= ?4 ORDER BY t.position`)
     .bind(session, first, first + 1, range.hi, reviewer).all<TrialRow>();
@@ -139,7 +150,7 @@ export async function hwState(db: D1Database, session: string, reviewer: string,
     total: range.hi - range.lo + 1, completed: head.completed, batch: range.batch,
     current: current ? trialView(session, current, head.current_revision) : null,
     next: next ? trialView(session, next, head.next_revision) : null,
-    previous: head.previous_revision === null ? null : { position: first - 1, revision: head.previous_revision },
+    previous: range.paint || head.previous_revision === null ? null : { position: first - 1, revision: head.previous_revision },
   };
 }
 
@@ -163,7 +174,7 @@ export async function hwAnswer(db: D1Database, session: string, reviewer: string
   const trial = await db.prepare(`SELECT t.kind, s.mode, s.notes_enabled FROM hw_rating_trials t
     JOIN hw_rating_sessions s ON s.id=t.session_id WHERE t.session_id=?1 AND t.position=?2`)
     .bind(session, position).first<{ kind: "pair" | "score"; mode: HwMode; notes_enabled: number }>();
-  if (!trial) throw new HttpError(404, "not_found");
+  if (!trial || trial.mode === "paint") throw new HttpError(404, "not_found");
   if ((trial.mode !== "rating" && flag === true) || (trial.mode === "rating" && trial.notes_enabled !== 1 && note !== undefined)) {
     throw new HttpError(400, "invalid_answer");
   }
@@ -197,6 +208,50 @@ export async function hwAnswer(db: D1Database, session: string, reviewer: string
     .bind(session, reviewer, position, revision, stored, skip === true ? 1 : 0, flag === true ? 1 : 0, swap,
       note_only ? null : latency_ms, note_only ? null : now, range.lo, range.hi, reason,
       typeof note === "string" ? note.trim() : null, referenceWrong ? 1 : 0).run();
+  return hwState(db, session, reviewer, range);
+}
+
+async function answerPaint(ctx: HwCtx, session: string, reviewer: string, range: HwRange, position: number, body: Record<string, unknown>) {
+  const { DB: db, RESTRICTED_REFERENCE_MEDIA: bucket } = ctx.env;
+  const revision = revisionOf(body.revision);
+  const { outcome, note, strokes: input } = body;
+  if ((outcome !== "painted" && outcome !== "clean" && outcome !== "skip") ||
+      (note !== undefined && (typeof note !== "string" || note.length > HW_NOTE_MAX_LENGTH)) ||
+      (outcome !== "painted" && input !== undefined)) throw new HttpError(400, "invalid_answer");
+  if (!bucket) throw new HttpError(503, "paint_storage_unavailable");
+  const current = `?3=1+${doneSql("1", "?5")} AND ?3<=?5 AND ?4=COALESCE(${revisionSql("?3")},0)
+    AND EXISTS (SELECT 1 FROM hw_rating_sessions WHERE id=?1 AND status='open' AND mode='paint' AND paint_reviewer_id=?2)`;
+  const crop = await db.prepare(`SELECT json_extract(i.meta_json, '$.width') AS width, json_extract(i.meta_json, '$.height') AS height
+    FROM hw_rating_trials t JOIN hw_rating_items i ON i.session_id=t.session_id AND i.item_id=t.item_a
+    WHERE t.session_id=?1 AND t.position=?3 AND ${current}`)
+    .bind(session, reviewer, position, revision, range.hi).first<{ width: number; height: number }>();
+  if (!crop) throw new HttpError(409, "paint_stale");
+  const { width, height } = crop;
+  if (!paintDimensions(width, height)) throw new HttpError(500, "invalid_paint_crop");
+  let stored: { key: string; sha: string; strokes: string } | null = null;
+  if (outcome !== "skip") {
+    const strokes = readPaintStrokes(outcome === "painted" ? input : [], width, height);
+    if (!strokes) throw new HttpError(400, "invalid_answer");
+    const mask = paintMask(width, height, strokes);
+    if (outcome === "painted" && !mask.some(Boolean)) throw new HttpError(400, "invalid_answer");
+    const bytes = await paintPng(width, height, mask);
+    const sha = hex(await crypto.subtle.digest("SHA-256", bytes));
+    // Each in-flight attempt owns its object. A stale write can remove its own object without racing a winner.
+    const key = `hw-paint/${session}/${crypto.randomUUID()}.png`;
+    await bucket.put(key, bytes, { httpMetadata: { contentType: "image/png" } });
+    stored = { key, sha, strokes: JSON.stringify(strokes) };
+  }
+  const inserted = await db.prepare(`INSERT INTO hw_rating_answers
+    (session_id,rater_id,position,revision,value,skipped,flagged,swapped,answered_at,note,paint_strokes,paint_mask_key,paint_mask_sha256)
+    SELECT ?1,?2,?3,?4+1,?6,?7,0,0,?8,?9,?10,?11,?12 WHERE ${current}
+    ON CONFLICT(session_id,rater_id,position) DO NOTHING`)
+    .bind(session, reviewer, position, revision, range.hi, outcome === "skip" ? null : outcome === "painted" ? 1 : 0,
+      outcome === "skip" ? 1 : 0, ctx.now, outcome === "skip" ? null : (typeof note === "string" ? note.trim() || null : null),
+      stored?.strokes ?? null, stored?.key ?? null, stored?.sha ?? null).run();
+  if (!inserted.meta.changes) {
+    if (stored) await bucket.delete(stored.key);
+    throw new HttpError(409, "paint_stale");
+  }
   return hwState(db, session, reviewer, range);
 }
 
@@ -243,7 +298,8 @@ export async function home(ctx: HwCtx): Promise<Response> {
   if (!isAdmin) return json({ rater: true, admin: false, sessions: [] } satisfies HwHome);
   const { results } = await ctx.env.DB.prepare(`SELECT s.id, s.title, s.status, s.trials AS total,
       (SELECT COUNT(*) FROM hw_rating_answers a WHERE a.session_id=s.id AND a.rater_id=?1 AND a.answered_at IS NOT NULL) AS completed
-    FROM hw_rating_sessions s WHERE s.status='open' OR (?2=1 AND s.status='closed') ORDER BY s.imported_at DESC, s.id`)
+    FROM hw_rating_sessions s WHERE (s.status='open' OR (?2=1 AND s.status='closed'))
+      AND (s.mode<>'paint' OR s.paint_reviewer_id=?1) ORDER BY s.imported_at DESC, s.id`)
     .bind(reviewer.id, isAdmin ? 1 : 0).all<HwHome["sessions"][number]>();
   return json({ rater: true, admin: isAdmin, sessions: results } satisfies HwHome);
 }
@@ -256,12 +312,15 @@ export async function next(ctx: HwCtx, session: string): Promise<Response> {
 export async function answer(ctx: HwCtx, session: string, position: number): Promise<Response> {
   const reviewer = await rater(ctx, true);
   const range = await rangeOf(ctx.env, session, reviewer);
-  return json(await hwAnswer(ctx.env.DB, session, reviewer, range, position, await readJson(ctx.request), ctx.now));
+  const body = await readJson(ctx.request, range.paint ? PAINT_MAX_BODY : undefined);
+  return json(await (range.paint ? answerPaint(ctx, session, reviewer, range, position, body)
+    : hwAnswer(ctx.env.DB, session, reviewer, range, position, body, ctx.now)));
 }
 
 export async function undo(ctx: HwCtx, session: string, position: number): Promise<Response> {
   const reviewer = await rater(ctx, true);
   const range = await rangeOf(ctx.env, session, reviewer);
+  if (range.paint) throw new HttpError(404, "not_found");
   return json(await hwUndo(ctx.env.DB, session, reviewer, range, position, await readJson(ctx.request)));
 }
 
@@ -371,10 +430,11 @@ export async function removeRater(ctx: HwCtx, id: string): Promise<Response> {
 }
 
 export async function setStatus(ctx: HwCtx, session: string): Promise<Response> {
-  await adminOnly(ctx, true);
+  const reviewer = await adminOnly(ctx, true);
   const { status } = await readJson(ctx.request);
   if (status !== "open" && status !== "closed") throw new HttpError(400, "invalid_status");
-  const res = await ctx.env.DB.prepare("UPDATE hw_rating_sessions SET status=?2 WHERE id=?1").bind(session, status).run();
+  const res = await ctx.env.DB.prepare("UPDATE hw_rating_sessions SET status=?2 WHERE id=?1 AND (mode<>'paint' OR paint_reviewer_id=?3)")
+    .bind(session, status, reviewer).run();
   if (!res.meta.changes) throw new HttpError(404, "not_found");
   return json({ ok: true, status });
 }

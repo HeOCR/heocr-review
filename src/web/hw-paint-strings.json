@@ -1,0 +1,21 @@
+{
+  "paint_title": ["סימון פגמים בכתב יד", "Mark handwriting defects"],
+  "paint_hint": ["סמנו באדום דיו מיותר ובירוק מקומות שחסר בהם דיו.", "Mark extra ink in red and missing ink in green."],
+  "paint_canvas": ["שורת כתב היד לסימון", "Handwriting line to annotate"],
+  "paint_brushes": ["כלי סימון", "Paint tools"],
+  "paint_extra": ["דיו מיותר", "Extra ink"],
+  "paint_missing": ["דיו חסר", "Missing ink"],
+  "paint_erase": ["מחק סימונים", "Erase marks"],
+  "paint_pan": ["הזזת התמונה", "Pan image"],
+  "paint_size": ["גודל מכחול בפיקסלים", "Brush size in pixels"],
+  "paint_zoom": ["הגדלה", "Zoom"],
+  "paint_zoom_in": ["הגדלה נוספת", "Zoom in"],
+  "paint_zoom_out": ["הקטנה", "Zoom out"],
+  "paint_undo": ["ביטול פעולה", "Undo"],
+  "paint_redo": ["ביצוע מחדש", "Redo"],
+  "paint_save": ["שמירה והמשך", "Save & next"],
+  "paint_clean": ["אין פגמים", "No defects"],
+  "paint_limit": ["הגעתם למגבלת הסימונים לשורה. אפשר לשמור את הסימונים או לבטל פעולות.", "This line has reached its marking limit. Save the marks or undo strokes."],
+  "paint_stale": ["השורה השתנתה בחלון אחר. טענו מחדש כדי להמשיך.", "This line changed in another tab. Reload to continue."],
+  "paint_privacy": ["בסימון פגמים בכתב יד נשמרים הכינוי שלכם, ההחלטה או הדילוג ומועד השמירה. בשמירת שורה נשמרים גם מסכת הסימונים, יומן משיכות המכחול והערה אם הוספתם אותה. צוות פיתוח מחולל כתב היד מקבל את המסכות, היומנים וההערות בלי כינוי הסוקר.", "Handwriting defect review stores your pseudonym, decision or skip, and the time you saved it. Saving a line also stores its pixel mask, stroke log, and any note you add. The handwriting generator team receives the masks, stroke logs, and notes without the reviewer pseudonym."]
+}
