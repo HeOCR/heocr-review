@@ -1,8 +1,8 @@
 import { env } from "cloudflare:workers";
 import { expect, it } from "vitest";
 import type { HwBatch, HwHome, HwQueue } from "../../src/shared/hw_rating";
-import { HW_BATCHES_SQL, HW_EXPORT_SQL, OCR_EXPORT_SQL, devReferenceCorrections, hwExport, ocrReviewExport,
-  type HwBatchRow, type HwExportRow, type OcrExportRow } from "../../src/tasks/hw_rating/schema";
+import { HW_BATCHES_SQL, HW_EXPORT_SQL, HW_EXPORT_WITH_NOTES_SQL, OCR_EXPORT_SQL, devReferenceCorrections, hwExport,
+  ocrReviewExport, type HwBatchRow, type HwExportRow, type OcrExportRow } from "../../src/tasks/hw_rating/schema";
 import { handle } from "../../src/worker/index";
 import { Client } from "./helpers";
 
@@ -299,6 +299,36 @@ it("returns a batch to the pool after a day unless it is finished, or half done 
   // The first raters keep their partial answers and can still finish their own batch.
   expect(await f.state(f.request(bigBase + "/next", { who: r1 }))).toMatchObject({ completed: 19, current: { position: 20 } });
   expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM hw_rating_answers WHERE session_id=?1 AND answered_at IS NOT NULL").bind(big).first("n")).toBe(79);
+});
+
+it("keeps notes private and distinct from judgments in a handwriting round that enables them", async () => {
+  const f = await fixture();
+  const first = await f.state(f.request(base + "/next"));
+  expect(first.current).not.toHaveProperty("note");
+  await env.DB.prepare("UPDATE hw_rating_sessions SET notes_enabled=1 WHERE id=?1").bind(session).run();
+  const exportRound = async () => hwExport({ id: session, title: "Fixture round", trials: 3, manifest_sha256: sha(1) },
+    (await env.DB.prepare(HW_EXPORT_WITH_NOTES_SQL).bind(session).all<HwExportRow>()).results, [], new Date(0).toISOString(), [], true);
+  expect((await f.state(f.request(base + "/next"))).current).toMatchObject({ note: null });
+  const payload = { revision: 0, latency_ms: 5, note: "Different pen width", note_only: true };
+  const saved = await f.state(f.request(base + "/t/1/answer", { body: payload }));
+  expect(saved).toMatchObject({ completed: 0, current: { position: 1, revision: 1, note: payload.note } });
+  expect(await f.state(f.request(base + "/next"))).toEqual(saved);
+  const draft = await exportRound();
+  expect(draft.answers).toEqual([]);
+  expect(draft.notes).toEqual([{ trial_id: "secret-pair", position: 1, rater: f.ownerId, note: payload.note }]);
+  expect((await f.request(base + "/next", { who: f.stranger })).status).toBe(404);
+  expect((await f.request(base + "/t/1/answer", { who: f.stranger, body: payload })).status).toBe(404);
+  const answered = await f.state(f.request(base + "/t/1/answer", {
+    body: { revision: 1, latency_ms: 10, value: 0, note: "Pen width after zooming" },
+  }));
+  expect(answered).toMatchObject({ completed: 1, current: { position: 2, note: null } });
+  await f.state(f.request(base + "/t/2/answer", {
+    body: { revision: 0, latency_ms: 10, skip: true, flag: true, flag_reason: "digits", note: "Number in scan" },
+  }));
+  const ratings = await exportRound();
+  expect(ratings.answers).toMatchObject([{ note: "Pen width after zooming", skipped: false },
+    { note: "Number in scan", skipped: true, flag_reason: "digits" }]);
+  expect(ratings.notes).toMatchObject([{ position: 1, note: "Pen width after zooming" }, { position: 2, note: "Number in scan" }]);
 });
 
 it("keeps OCR review private, saves notes without advancing and exports DEV reference corrections separately", async () => {

@@ -146,6 +146,11 @@ The file is `hw_ratings_export.v1`, mode 0600. Keep it private, in the consumer'
 
 To retire a round, close it in the app. Deleting its R2 objects and rows is a manual, admin-approved step.
 
+Set `"notes": true` in a handwriting rating manifest to enable per-item notes for that round.
+Saving a note leaves the current trial in place. A rating, skip or flag saves the note with the answer.
+The private export includes `notes` for saved notes, including those without an answer, and adds the note
+to each completed answer. A note alone does not count toward coverage.
+
 ## Admin OCR review
 
 The same phone queue also supports `mode: "pointed"` and `mode: "error_triage"`. Only signed-in admins who

@@ -4,7 +4,7 @@
  * X marks a broken sample, Backspace undoes the last answer. On a phone every answer is a large button.
  */
 import { diffText, sides } from "../../shared/diff";
-import { HW_FLAG_REASONS, HW_TIE, OCR_NOTE_MAX_LENGTH, OCR_REVIEW_CHOICES, type HwBatch, type HwHome, type HwInvite, type HwQueue, type HwRosterEntry, type HwTrial } from "../../shared/hw_rating";
+import { HW_FLAG_REASONS, HW_NOTE_MAX_LENGTH, HW_TIE, OCR_REVIEW_CHOICES, type HwBatch, type HwHome, type HwInvite, type HwQueue, type HwRosterEntry, type HwTrial } from "../../shared/hw_rating";
 import { ApiFailure, del, get, post } from "../api";
 import { bdi, h, mount } from "../dom";
 import { t, type StringKey } from "../i18n";
@@ -197,7 +197,7 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
       try {
         const updated = await post<HwQueue>(path, payload);
         if (!disposed) draw(updated, savedNote !== undefined && updated.current?.position === current?.position &&
-          (updated.current?.review?.note ?? "") === savedNote.trim() ? shownAt ?? null : null);
+          (updated.current?.note ?? updated.current?.review?.note ?? "") === savedNote.trim() ? shownAt ?? null : null);
       } catch (error) {
         if (error instanceof ApiFailure && error.status === 401) return hooks.signedOut();
         status.textContent = t(error instanceof ApiFailure && error.status === 429 ? "sr_slow" : "sr_retry");
@@ -240,11 +240,12 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
       : null;
     const stage = h("div", { class: `hw-stage hw-${trial.unit} hw-${trial.kind}`, dir: "ltr" });
     const answers = h("div", { class: choices ? "hw-answers ocr-answers" : "hw-answers" });
-    const note = review ? h("textarea", { id: "ocr-note", rows: 2, maxlength: OCR_NOTE_MAX_LENGTH, dir: "auto", disabled: true },
-      review.note ?? "") : null;
+    const note = review || trial.note !== undefined
+      ? h("textarea", { id: "hw-note", rows: 2, maxlength: HW_NOTE_MAX_LENGTH, dir: "auto", disabled: true },
+        trial.note ?? review?.note ?? "") : null;
     noteField = note;
-    const notes = note ? h("div", { class: "ocr-notes" },
-      h("label", { for: "ocr-note" }, t("ocr_note")),
+    const notes = note ? h("div", { class: "hw-notes" },
+      h("label", { for: "hw-note" }, t("ocr_note")),
       note,
       button(t("ocr_save_note"), null, () => {
         if (shownAt === null) return;

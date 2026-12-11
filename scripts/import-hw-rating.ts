@@ -48,7 +48,7 @@ export function prepare(bundle: string, manifest: HwManifest): PreparedItem[] {
 export function importSql(manifest: HwManifest, pin: string, items: PreparedItem[], status: "staged" | "open", now: string): string[] {
   const s = manifest.session_id;
   return [
-    `INSERT INTO hw_rating_sessions (id,title,manifest_sha256,status,trials,imported_at,mode) VALUES (${[s, manifest.title, pin, status, manifest.trials.length, now, manifest.mode ?? "rating"].map(lit).join(",")});`,
+    `INSERT INTO hw_rating_sessions (id,title,manifest_sha256,status,trials,imported_at,mode,notes_enabled) VALUES (${[s, manifest.title, pin, status, manifest.trials.length, now, manifest.mode ?? "rating", manifest.notes ? 1 : 0].map(lit).join(",")});`,
     ...items.map((i) => `INSERT INTO hw_rating_items (session_id,item_id,unit,r2_key,content_type,sha256,meta_json) VALUES (${[s, i.item_id, i.unit, i.key, i.contentType, i.sha256, i.meta].map(lit).join(",")});`),
     ...manifest.trials.map((t, n) => {
       const unit = items.find((i) => i.item_id === t.item_a)!.unit;
