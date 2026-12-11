@@ -354,7 +354,8 @@ function reviewEvidence(trial: HwTrial): HTMLElement {
   const panel = (label: StringKey, text: HTMLElement) =>
     h("p", {}, h("span", { class: "muted" }, t(label)), text);
   if (reference == null) {
-    return h("div", { class: "ocr-evidence" }, panel("ocr_label", bdi(reading, "rtl")));
+    return h("div", { class: "ocr-evidence" },
+      panel("ocr_label", h("bdi", { class: "ocr-pointed-label", dir: "rtl", lang: "he" }, reading.normalize("NFC"))));
   }
   const { before, after } = sides(diffText(reading.normalize("NFC"), reference.normalize("NFC")));
   const highlighted = (runs: typeof before) => h("bdi", { dir: "rtl" }, ...runs.map(({ op, text }) =>
