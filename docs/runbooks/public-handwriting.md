@@ -99,9 +99,29 @@ The intake credential sees only accepted sheets and their prompts.
 Use `/api/write/operator/accepted` for the paginated code list and
 `/api/write/operator/stats?from=YYYY-MM-DD` for the weekly counts to eval.
 No images, signed upload codes or per-code records go to eval.
-Use `scripts/public-handwriting/intake.py` with Pillow, NumPy, local
-`heocr[crnn]`, the approved pinned ONNX reader, and `pillow-heif` for HEIC
-input. Supply the four page corners after orientation, clockwise from the
+Use `scripts/public-handwriting/intake.py` in the local operator environment.
+After heocr 0.4.10 appears on PyPI, pin the operator runtime to that release.
+Fetch the wheel without its dependencies and check its digest before installing
+it with the existing `crnn` extra, Pillow, NumPy and `pillow-heif` for HEIC input.
+
+```sh
+python -m pip download --only-binary=:all: --no-deps --dest wheelhouse 'heocr==0.4.10'
+(
+  cd wheelhouse
+  printf '%s  %s\n' 438fc4f36c257bb800411f43265d8d76ffd642f2d55ce9e4d23b5200de5f55ef \
+    heocr-0.4.10-py3-none-any.whl | shasum -a 256 -c
+) && python -m pip install './wheelhouse/heocr-0.4.10-py3-none-any.whl[crnn]'
+```
+
+The release wheel contains handwriting reader v1.2
+(`8edc4ffefb1d0a606717391d635300b27796fd5fdb9bd8c48f81bf3c4606b120`)
+and print reader v1.1
+(`5575f751902fc9095c83d5ea8aaff2692ae770585e180a789f901690e8b9796d`).
+Continue to pass the approved cohort model and its digest explicitly with
+`--model` and `--model-sha256`. The runtime pin does not select a new cohort
+model. The intake manifest records the supplied recognizer digest.
+
+Supply the four page corners after orientation, clockwise from the
 upper left. For handwritten copies on plain paper, also supply the ordered
 handwriting line boxes after cropping. The crop uses no cover or consent
 data. Line matches are exact after NFC and whitespace normalization. A
