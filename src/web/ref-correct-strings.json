@@ -30,5 +30,15 @@
   "rc_saved": ["נשמר", "Saved"],
   "rc_stale": ["השורה השתנתה במקום אחר. טענו את העמוד מחדש.", "This line changed elsewhere. Reload the page."],
   "rc_save_failed": ["השמירה נכשלה. נסו שוב.", "Saving failed. Try again."],
-  "rc_page_done": ["כל השורות בעמוד נבדקו.", "Every line on this page is done."]
+  "rc_page_done": ["כל השורות בעמוד נבדקו.", "Every line on this page is done."],
+  "rc_arabic": ["ערבית", "Arabic"],
+  "rc_count_arabic": ["{n} בערבית", "{n} Arabic"],
+  "rc_page_arabic": ["הדף בערבית", "Page is in Arabic"],
+  "rc_page_arabic_undo": ["ביטול: הדף אינו בערבית", "Undo: page is not in Arabic"],
+  "rc_page_arabic_note": ["הדף סומן כדף בערבית: אין צורך לעבור על השורות, והוא לא ייכלל בייחוס העברי. התשובות שכבר נשמרו נשארות.", "This page is marked as Arabic: its lines need no work and it stays out of the Hebrew reference. Answers already saved are kept."],
+  "rc_page_arabic_set": ["הדף סומן כדף בערבית", "Page marked as Arabic"],
+  "rc_page_arabic_unset": ["סימון הערבית בוטל", "Arabic mark removed"],
+  "rc_line_arabic_hint": ["שורה בערבית: לא צריך טקסט עברי, והיא לא תיכלל בייחוס העברי", "Arabic line: needs no Hebrew text and stays out of the Hebrew reference"],
+  "rc_line_arabic_set": ["שורה {n} סומנה כערבית", "Line {n} marked as Arabic"],
+  "rc_line_arabic_unset": ["סימון הערבית בשורה {n} בוטל", "Arabic mark removed from line {n}"]
 }

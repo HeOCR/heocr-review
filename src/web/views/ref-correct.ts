@@ -73,8 +73,11 @@ export function rcRoundView(roundId: string, hooks: ReviewHooks): ReviewScreen {
         h("p", {}, progress(round.reviewed, round.lines)),
         h("ol", { class: "rc-pages" }, ...pages.map((p) => h("li", { class: p.reviewed === p.lines ? "done" : "" },
           h("a", { href: `#rc/${enc(round.id)}/${enc(p.pageId)}` }, bdi(p.pageId, "ltr")), " ",
-          count(p.numberMismatches, "rc_count_numbers", "numbers"), count(p.textMismatches, "rc_count_text", "text"),
-          count(p.agreedOpen, "rc_count_agreed", "agreed"), progress(p.reviewed, p.lines)))));
+          p.language === "ara"
+            ? h("span", { class: "rc-badge arabic" }, t("rc_arabic"))
+            : [count(p.numberMismatches, "rc_count_numbers", "numbers"), count(p.textMismatches, "rc_count_text", "text"),
+                count(p.agreedOpen, "rc_count_agreed", "agreed"), count(p.arabicLines, "rc_count_arabic", "arabic")],
+          progress(p.reviewed, p.lines)))));
     } catch (error) {
       if (!disposed) failure(root, hooks, error, () => void load());
     }
@@ -88,6 +91,7 @@ interface Row {
   el: HTMLLIElement;
   input: HTMLTextAreaElement;
   unreadable: boolean;
+  arabic: boolean;
   source: AnswerSource;
   revision: number;
   timer: number | undefined;
@@ -104,6 +108,9 @@ export function rcPageView(roundId: string, pageId: string, hooks: ReviewHooks):
   let rows: Row[] = [];
   let zoom = 0;
   let data: RcPage | null = null;
+  /** The whole page is marked as Arabic: every line counts as done and needs no work. */
+  let arabicPage = false;
+  const done = (row: Row) => row.revision > 0 || row.arabic || arabicPage;
   const status = h("span", { class: "rc-save", role: "status", "aria-live": "polite" });
   const counter = h("span", { class: "rc-progress" });
   const frame = h("div", { class: "rc-frame" });
@@ -117,8 +124,7 @@ export function rcPageView(roundId: string, pageId: string, hooks: ReviewHooks):
     level.textContent = `${Math.round(ZOOMS[zoom]! * 100)}%`;
   };
   const count = () => {
-    const done = rows.filter((r) => r.revision > 0).length;
-    counter.replaceChildren(t("rc_progress", { done, total: rows.length }));
+    counter.replaceChildren(t("rc_progress", { done: rows.filter(done).length, total: rows.length }));
   };
   const show = (row: Row) => {
     for (const r of rows) r.el.classList.toggle("focus", r === row);
@@ -131,7 +137,8 @@ export function rcPageView(roundId: string, pageId: string, hooks: ReviewHooks):
     requestAnimationFrame(() => highlight.scrollIntoView({ block: "center", inline: "center", behavior: "smooth" }));
   };
   const paint = (row: Row) => {
-    row.el.classList.toggle("done", row.revision > 0);
+    row.el.classList.toggle("done", done(row));
+    row.el.classList.toggle("arabic", row.arabic || arabicPage);
     row.el.classList.toggle("unreadable", row.unreadable);
     row.input.disabled = row.unreadable;
     const cells = row.line.kind === "table" ? row.input.value.split("|").length : 0;
@@ -178,7 +185,7 @@ export function rcPageView(roundId: string, pageId: string, hooks: ReviewHooks):
   };
   /** The next line with no answer, number disagreements first. */
   const nextOpen = () => {
-    const open = rows.filter((r) => r.revision === 0)
+    const open = rows.filter((r) => !done(r))
       .sort((a, b) => STATUS_RANK[a.line.status] - STATUS_RANK[b.line.status] || a.line.n - b.line.n);
     if (open[0]) focusRow(rows.indexOf(open[0]));
     else status.textContent = t("rc_page_done");
@@ -188,7 +195,7 @@ export function rcPageView(roundId: string, pageId: string, hooks: ReviewHooks):
     const input = h("textarea", { dir: "rtl", lang: "he", rows: 1, spellcheck: "false", "aria-label": t("rc_line", { n: line.n }) });
     input.value = line.answer?.text ?? line.proposed;
     const row: Row = {
-      line, input, unreadable: line.answer?.unreadable ?? false, source: line.answer?.source ?? "accepted",
+      line, input, unreadable: line.answer?.unreadable ?? false, arabic: line.language === "ara", source: line.answer?.source ?? "accepted",
       revision: line.answer?.revision ?? 0, timer: undefined, saving: Promise.resolve(),
       state: h("span", { class: "rc-state", "aria-hidden": "true" }, line.answer ? "✓" : ""),
       cells: h("span", { class: "rc-cells" }), el: h("li"),
@@ -240,10 +247,45 @@ export function rcPageView(roundId: string, pageId: string, hooks: ReviewHooks):
           input.focus();
           fit();
           later(row);
-        } }, UNREADABLE_SPAN)));
+        } }, UNREADABLE_SPAN),
+        h("button", { type: "button", class: "act small quiet rc-arabic", "aria-pressed": String(row.arabic), title: t("rc_line_arabic_hint"),
+          onclick: (event: Event) => void markLine(row, event.currentTarget as HTMLButtonElement) }, t("rc_arabic"))));
     requestAnimationFrame(fit);
     paint(row);
     return row;
+  }
+
+  /** Marks one line as Arabic or back. Its answer, if any, is left as it is. */
+  async function markLine(row: Row, button: HTMLButtonElement) {
+    button.disabled = true;
+    try {
+      const { language } = await post<{ language: "ara" | null }>(`${base}/l/${row.line.n}/language`, { language: row.arabic ? null : "ara" });
+      row.arabic = language === "ara";
+      button.setAttribute("aria-pressed", String(row.arabic));
+      paint(row);
+      count();
+      status.textContent = t(row.arabic ? "rc_line_arabic_set" : "rc_line_arabic_unset", { n: row.line.n });
+    } catch (error) {
+      if (error instanceof ApiFailure && error.status === 401) return hooks.signedOut();
+      status.textContent = t("rc_save_failed");
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  /** Marks the whole page as Arabic or back. Pending edits are saved first; no answer is changed. */
+  async function markPage(button: HTMLButtonElement) {
+    button.disabled = true;
+    try {
+      await Promise.all(rows.map((r) => (r.timer !== undefined ? save(r, "edited") : r.saving)));
+      const { language } = await post<{ language: "ara" | null }>(`${base}/language`, { language: arabicPage ? null : "ara" });
+      await load(false);
+      status.textContent = t(language === "ara" ? "rc_page_arabic_set" : "rc_page_arabic_unset");
+    } catch (error) {
+      button.disabled = false;
+      if (error instanceof ApiFailure && error.status === 401) return hooks.signedOut();
+      status.textContent = t("rc_save_failed");
+    }
   }
 
   async function acceptAgreed(button: HTMLButtonElement) {
@@ -266,25 +308,30 @@ export function rcPageView(roundId: string, pageId: string, hooks: ReviewHooks):
       const page = await withTerms(hooks, () => get<RcPage>(base));
       if (disposed) return;
       data = page;
+      arabicPage = page.page.language === "ara";
       hooks.where?.(page.page.pageId);
       const readers = page.page.readers;
       rows = page.lines.map((line) => rowFor(line, readers));
-      const agreedOpen = rows.filter((r) => r.line.status === "agreed" && r.revision === 0).length;
+      const agreedOpen = rows.filter((r) => r.line.status === "agreed" && !done(r)).length;
       const open = page.round.status === "open";
       const img = h("img", { src: `${base}/image`, alt: t("rc_image"), width: page.page.width, height: page.page.height, draggable: "false", decoding: "async" });
       frame.replaceChildren(img, highlight);
       setZoom(zoom);
       const accept = h("button", { type: "button", class: "act", disabled: !open || !agreedOpen }, t("rc_accept_agreed", { n: agreedOpen }));
       accept.addEventListener("click", () => void acceptAgreed(accept));
+      const arabic = h("button", { type: "button", class: "act quiet rc-arabic", "aria-pressed": String(arabicPage), disabled: !open },
+        t(arabicPage ? "rc_page_arabic_undo" : "rc_page_arabic"));
+      arabic.addEventListener("click", () => void markPage(arabic));
       mount(root,
         h("header", { class: "rc-head" },
           h("a", { href: `#rc/${enc(roundId)}`, class: "small" }, bdi(page.round.title)),
           h("h1", {}, bdi(page.page.pageId, "ltr")), counter, status,
-          h("div", { class: "rc-tools" }, accept,
+          h("div", { class: "rc-tools" }, accept, arabic,
             h("button", { type: "button", class: "act quiet", onclick: nextOpen }, t("rc_next_line")),
             page.next ? h("a", { class: "act quiet", href: `#rc/${enc(roundId)}/${enc(page.next)}` }, t("rc_next_page")) : null),
           h("p", { class: "muted small" }, t("rc_readers", { who: readers.map((r) => r.label).join(", ") }),
-            open ? null : h("b", {}, " · ", t("rc_closed")))),
+            open ? null : h("b", {}, " · ", t("rc_closed"))),
+          arabicPage ? h("p", { class: "rc-note" }, t("rc_page_arabic_note")) : null),
         h("div", { class: "rc-split" },
           h("div", { class: "rc-image" },
             h("div", { class: "zoombar" },
@@ -292,7 +339,7 @@ export function rcPageView(roundId: string, pageId: string, hooks: ReviewHooks):
               level,
               h("button", { type: "button", class: "small", "aria-label": t("rc_zoom_in"), onclick: () => setZoom(zoom + 1) }, "+")),
             scroller),
-          h("ol", { class: "rc-lines" }, ...rows.map((r) => r.el))));
+          h("ol", { class: `rc-lines${arabicPage ? " arabic" : ""}` }, ...rows.map((r) => r.el))));
       if (!open) for (const r of rows) r.el.querySelectorAll<HTMLButtonElement | HTMLTextAreaElement>("button, textarea").forEach((c) => { c.disabled = true; });
       count();
       if (first) nextOpen();

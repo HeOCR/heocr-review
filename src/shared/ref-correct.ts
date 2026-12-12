@@ -171,27 +171,33 @@ export function analysePage(readers: ReaderFile[]): { readers: ReaderInfo[]; lin
   return { readers: readers.map((r) => ({ id: r.reader.id, label: r.reader.label, version: r.reader.version })), lines };
 }
 
+/** A page or line marked as Arabic needs no Hebrew answer and stays out of the Hebrew reference. */
+export type Language = "ara";
+export const isLanguage = (value: unknown): value is Language | null => value === null || value === "ara";
+
 /** The order to work in: lines whose numbers disagree, then other disagreements, then lone readings, then agreement. */
 export const STATUS_RANK: Record<LineStatus, number> = { numbers: 0, text: 1, single: 2, agreed: 3 };
 
 // ---- API shapes ----
 
 export interface RcAnswer { text: string; unreadable: boolean; source: AnswerSource; revision: number }
-export interface RcLine extends AnalysedLine { answer: RcAnswer | null }
+export interface RcLine extends AnalysedLine { answer: RcAnswer | null; language: Language | null }
 export interface RcRoundSummary { id: string; title: string; status: "open" | "closed"; pages: number; lines: number; reviewed: number }
 export interface RcPageSummary {
   pageId: string; position: number; lines: number; reviewed: number;
   numberMismatches: number; textMismatches: number; agreed: number; agreedOpen: number;
+  /** "ara" when the whole page is marked as Arabic; then every line counts as done. */
+  language: Language | null; arabicLines: number;
 }
 export interface RcRound { round: RcRoundSummary; pages: RcPageSummary[] }
 export interface RcPage {
   round: { id: string; title: string; status: "open" | "closed" };
-  page: { pageId: string; width: number; height: number; imageSha256: string; readers: ReaderInfo[] };
+  page: { pageId: string; width: number; height: number; imageSha256: string; readers: ReaderInfo[]; language: Language | null };
   lines: RcLine[];
   next: string | null;
 }
 
-/** Pages with lines left come first, the most number, amount and date disagreements first. */
+/** Pages with lines left come first (a line is done when answered or marked Arabic), the most number, amount and date disagreements first. */
 export function pageQueue(pages: RcPageSummary[]): RcPageSummary[] {
   return [...pages].sort((a, b) =>
     Number(a.reviewed === a.lines) - Number(b.reviewed === b.lines) ||
@@ -202,18 +208,27 @@ export function pageQueue(pages: RcPageSummary[]): RcPageSummary[] {
 
 export interface ExportPage {
   round_id: string; page_id: string; image_sha256: string; width: number; height: number; readers_json: string;
+  language?: string | null;
 }
 export interface ExportLine {
   page_id: string; n: number; kind: LineKind; box_json: string | null; status: LineStatus;
   text: string | null; unreadable: number | null; source: AnswerSource | null; saved_at: number | null;
+  language?: string | null;
 }
 
-/** A reviewed reference for one page. Unreviewed lines keep text null; an empty answer removes the line from `text`. */
+/**
+ * A reviewed reference for one page. Unreviewed lines keep text null; an empty answer removes the line from `text`.
+ * Lines marked Arabic (or on a page marked Arabic) are kept in `lines` with language "ara" and left out of `text`; a
+ * page marked Arabic has language "ara", hebrew_reference false and text null.
+ */
 export function referenceFile(page: ExportPage, lines: ExportLine[], exportedAt: string) {
+  const arabicPage = page.language === "ara";
   const own = lines.filter((l) => l.page_id === page.page_id).sort((a, b) => a.n - b.n);
+  const arabic = (l: ExportLine) => arabicPage || l.language === "ara";
   const reviewed = own.filter((l) => l.source !== null);
   const count = (source: AnswerSource) => reviewed.filter((l) => l.source === source).length;
-  const kept = reviewed.filter((l) => l.unreadable === 1 || (l.text ?? "").trim() !== "");
+  const hebrew = reviewed.filter((l) => !arabic(l));
+  const kept = hebrew.filter((l) => l.unreadable === 1 || (l.text ?? "").trim() !== "");
   return {
     schema: REFERENCE_SCHEMA,
     round: page.round_id,
@@ -223,18 +238,22 @@ export function referenceFile(page: ExportPage, lines: ExportLine[], exportedAt:
     height: page.height,
     reviewer: "owner",
     readers: JSON.parse(page.readers_json) as ReaderInfo[],
-    complete: own.length > 0 && reviewed.length === own.length,
+    language: arabicPage ? "ara" : "heb",
+    hebrew_reference: !arabicPage,
+    complete: own.length > 0 && own.every((l) => l.source !== null || arabic(l)),
     exported_at: exportedAt,
     last_saved_at: reviewed.length ? new Date(Math.max(...reviewed.map((l) => l.saved_at ?? 0))).toISOString() : null,
     coverage: {
       lines: own.length, reviewed: reviewed.length, edited: count("edited"), chip: count("chip"), accepted: count("accepted"),
-      bulk: count("bulk"), unreadable: reviewed.filter((l) => l.unreadable === 1).length, removed: reviewed.length - kept.length,
+      bulk: count("bulk"), unreadable: hebrew.filter((l) => l.unreadable === 1).length, removed: hebrew.length - kept.length,
+      arabic: own.filter(arabic).length,
       disagreed: own.filter((l) => l.status === "numbers" || l.status === "text").length,
     },
     lines: own.map((l) => ({
       n: l.n, kind: l.kind, box: l.box_json ? (JSON.parse(l.box_json) as Box) : null, status: l.status,
       text: l.source === null ? null : l.text, unreadable: l.unreadable === 1, source: l.source,
+      language: arabic(l) ? "ara" : null,
     })),
-    text: kept.map((l) => (l.unreadable === 1 ? UNREADABLE_SPAN : l.text!)).join("\n"),
+    text: arabicPage ? null : kept.map((l) => (l.unreadable === 1 ? UNREADABLE_SPAN : l.text!)).join("\n"),
   };
 }

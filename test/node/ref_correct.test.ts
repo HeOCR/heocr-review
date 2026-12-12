@@ -55,7 +55,7 @@ describe("line analysis", () => {
 
   it("orders pages with open lines first, most number disagreements first", () => {
     const page = (pageId: string, position: number, numberMismatches: number, textMismatches: number, reviewed = 0) =>
-      ({ pageId, position, lines: 5, reviewed, numberMismatches, textMismatches, agreed: 0, agreedOpen: 0 });
+      ({ pageId, position, lines: 5, reviewed, numberMismatches, textMismatches, agreed: 0, agreedOpen: 0, language: null, arabicLines: 0 });
     expect(pageQueue([page("A", 1, 0, 3), page("B", 2, 2, 0), page("C", 3, 5, 0, 5), page("D", 4, 2, 1)]).map((p) => p.pageId))
       .toEqual(["D", "B", "A", "C"]);
   });
@@ -74,6 +74,21 @@ describe("export", () => {
     expect(out.text).toBe("ראשונה\nשלישית\nנוספה\n[?]");
     expect(out.lines[4]).toMatchObject({ n: 5, text: null, source: null });
     expect(referenceFile(page, lines.slice(0, 4), "t").complete).toBe(true);
+  });
+
+  it("keeps Arabic lines flagged and out of the Hebrew text, and an Arabic page out of the Hebrew references", () => {
+    const page = { round_id: "r1", page_id: "X01", image_sha256: sha(png), width: 3, height: 2, readers_json: "[]", language: null };
+    const line = (n: number, text: string | null, language: string | null = null): ExportLine =>
+      ({ page_id: "X01", n, kind: "text", box_json: null, status: "text", text, unreadable: text === null ? null : 0,
+        source: text === null ? null : "edited", saved_at: text === null ? null : 1, language });
+    const mixed = referenceFile(page, [line(1, "שורה"), line(2, null, "ara"), line(3, "نص", "ara")], "t");
+    expect(mixed).toMatchObject({ language: "heb", hebrew_reference: true, complete: true, text: "שורה",
+      coverage: { lines: 3, reviewed: 2, arabic: 2, removed: 0 } });
+    expect(mixed.lines.map((l) => [l.language, l.text])).toEqual([[null, "שורה"], ["ara", null], ["ara", "نص"]]);
+    const arabic = referenceFile({ ...page, language: "ara" }, [line(1, "שורה"), line(2, null)], "t");
+    expect(arabic).toMatchObject({ language: "ara", hebrew_reference: false, complete: true, text: null, coverage: { arabic: 2 } });
+    expect(arabic.lines.map((l) => [l.language, l.text])).toEqual([["ara", "שורה"], ["ara", null]]);
+    expect(referenceFile(page, [line(1, null)], "t")).toMatchObject({ language: "heb", complete: false });
   });
 });
 
