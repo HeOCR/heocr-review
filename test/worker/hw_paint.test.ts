@@ -25,7 +25,8 @@ async function fixture() {
     ...[1, 2, 3].flatMap(n => [
       env.DB.prepare(`INSERT INTO hw_rating_items VALUES (?1,?2,'line',?3,'image/png',?4,?5)`)
         .bind(id, `line-${n}`, `crop/${n}`, sha(n + 10), JSON.stringify({ width: 7, height: 4, generation: "gen6", split: "train", synthetic: true })),
-      env.DB.prepare(`INSERT INTO hw_rating_trials VALUES (?1,?2,?3,'score','line',?3,NULL,NULL,NULL)`).bind(id, n, `line-${n}`),
+      env.DB.prepare(`INSERT INTO hw_rating_trials VALUES (?1,?2,?3,'score','line',?3,NULL,NULL,?4)`)
+        .bind(id, n, `line-${n}`, n === 1 ? "שורה מומצאת לבדיקה" : null),
     ]),
   ]);
   await bucket.put("crop/1", await paintPng(7, 4, new Uint8Array(28)));
@@ -58,7 +59,7 @@ it("allows only the assigned admin and round-trips native masks, clean items and
   expect(await (await request("/api/hw-rating", peer)).json()).toMatchObject({ sessions: [] });
   expect(await (await request("/api/hw-rating", owner)).json()).toMatchObject({ sessions: [{ id }] });
   expect(await (await request(base + "/next", owner)).json<HwQueue>()).toMatchObject({ total: 3, completed: 0,
-    current: { position: 1, paint: { width: 7, height: 4 }, images: [base + "/t/1/image/0"] } });
+    current: { position: 1, paint: { width: 7, height: 4, text: "שורה מומצאת לבדיקה" }, images: [base + "/t/1/image/0"] } });
   expect((await request(base + "/t/1/image/0", owner)).headers.get("cache-control")).toBe("private, no-store");
   expect((await request(base + "/t/1/answer", owner, { outcome: "clean", revision: 0 }, "https://elsewhere.invalid")).status).toBe(403);
   expect((await request(base + "/t/2/answer", owner, { outcome: "clean", revision: 0 })).status).toBe(409);
@@ -72,7 +73,7 @@ it("allows only the assigned admin and round-trips native masks, clean items and
   const payload = { outcome: "painted", strokes, note: "  Ink gap  ", revision: 0 };
   const race = await Promise.all([request(base + "/t/1/answer", owner, payload), request(base + "/t/1/answer", owner, payload)]);
   expect(race.map(r => r.status).sort()).toEqual([200, 409]);
-  expect(await race.find(r => r.ok)!.json()).toMatchObject({ completed: 1, previous: null, current: { position: 2 } });
+  expect(await race.find(r => r.ok)!.json()).toMatchObject({ completed: 1, previous: null, current: { position: 2, paint: { text: null } } });
   expect((await bucket.list({ prefix: `hw-paint/${id}/` })).objects).toHaveLength(1);
   expect((await request(base + "/t/1/undo", owner, { revision: 1 })).status).toBe(404);
   expect((await request(base + "/t/2/answer", owner, { outcome: "clean", revision: 0, note: "Explicitly clean" })).status).toBe(200);

@@ -121,7 +121,7 @@ function trialView(session: string, row: TrialRow, revision: number): HwTrial {
   return {
     position: row.position, revision, kind: row.kind, unit: row.unit, prompt: row.prompt,
     ...(row.mode === "pointed" || row.mode === "error_triage" ? { review: { mode: row.mode, reference: row.reference_text, note: row.note } } : {}),
-    ...(row.mode === "paint" ? { paint: { width: row.paint_width!, height: row.paint_height! } } : {}),
+    ...(row.mode === "paint" ? { paint: { width: row.paint_width!, height: row.paint_height!, text: row.reference_text } } : {}),
     ...(row.mode === "rating" && row.notes_enabled === 1 ? { note: row.note } : {}),
     images: row.kind === "pair" ? [`${base}/0`, `${base}/1`] : [`${base}/0`],
   };
