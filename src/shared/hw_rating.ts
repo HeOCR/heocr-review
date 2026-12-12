@@ -29,7 +29,7 @@ export interface HwTrial {
   /** What the sample is meant to show (a letter or a line's text), when the session provides it. */
   prompt: string | null;
   review?: { mode: OcrReviewMode; reference: string | null; note?: string | null };
-  paint?: { width: number; height: number };
+  paint?: { width: number; height: number; text: string | null };
   /** A note on a handwriting rating trial, omitted when the round has notes disabled. */
   note?: string | null;
   /** Same-origin image URLs in display order: one for a score, two for a pair. */

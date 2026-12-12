@@ -1,6 +1,7 @@
 {
   "paint_title": ["סימון פגמים בכתב יד", "Mark handwriting defects"],
   "paint_hint": ["סמנו באדום דיו מיותר ובירוק מקומות שחסר בהם דיו.", "Mark extra ink in red and missing ink in green."],
+  "paint_line_text": ["הטקסט בשורה", "Line text"],
   "paint_canvas": ["שורת כתב היד לסימון", "Handwriting line to annotate"],
   "paint_brushes": ["כלי סימון", "Paint tools"],
   "paint_extra": ["דיו מיותר", "Extra ink"],

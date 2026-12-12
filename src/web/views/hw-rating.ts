@@ -272,7 +272,10 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
         skip.disabled = !ready;
       };
       status.textContent = t("loading");
-      mount(root, bar, h("h1", { id: "hw-heading" }, t("paint_title")), editorSlot,
+      // The text the synthetic line is meant to say, from the cohort's label (synthetic TRAIN text).
+      const lineText = trial.paint.text ? h("figure", { class: "hw-paint-text" },
+        h("figcaption", {}, t("paint_line_text")), h("p", { dir: "rtl", lang: "he" }, trial.paint.text)) : null;
+      mount(root, bar, h("h1", { id: "hw-heading" }, t("paint_title")), ...(lineText ? [lineText] : []), editorSlot,
         h("div", { class: "hw-notes" }, h("label", { for: "hw-note" }, t("ocr_note")), note),
         h("div", { class: "hw-paint-actions" }, savePaint, clean, skip), status);
       void prefetch(trial).then(([image]) => {
