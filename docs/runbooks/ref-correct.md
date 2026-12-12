@@ -89,6 +89,11 @@ Reader file, schema `heocr.ref_correct.reader.v1`, one per page and reader:
 - **Removing a line:** empty the text and confirm. The row stays reviewed and the export leaves the line out.
 - **Readers' variants:** the chips. One tap takes that text and saves it.
 - **Can't read** marks the whole line. The `[?]` button inserts `[?]` where a span cannot be read.
+- **Page is in Arabic** (הדף בערבית) marks the whole page as Arabic. Every line then counts as done with no line work,
+  the page drops to the end of the queue with the finished pages, and "Next page" skips it. Press it again to undo.
+- **Arabic** (ערבית) on a line marks just that line, for pages that mix Hebrew and Arabic. The line counts as done. Press
+  it again to undo.
+- Neither mark changes a saved answer. Bulk accept skips Arabic lines and Arabic pages.
 - **Accept agreed lines (n)** confirms every `agreed` line on the page that has no answer yet.
 - **Zoom:** the − and + buttons, or **Alt+=** and **Alt+-**. The focused line is outlined on the image when its reader gave a box.
 
@@ -127,13 +132,19 @@ listing each file's SHA-256. All are mode 0600. Each page file has:
 - `image_sha256`, `width` and `height`: the exact image reviewed.
 - `readers`: the readers' ids, labels and versions.
 - `reviewer`: `"owner"`.
-- `complete`: every line has an answer.
+- `language`: `"ara"` for a page marked Arabic, otherwise `"heb"`.
+- `hebrew_reference`: `false` for a page marked Arabic. Leave those pages out of every Hebrew reference set.
+- `complete`: every line has an answer or is marked Arabic.
 - `coverage`: counts of lines, reviewed, `edited`, `chip`, `accepted` (confirmed unchanged), `bulk` (accepted agreed),
-  `unreadable`, `removed` and `disagreed`.
+  `unreadable`, `removed`, `disagreed` and `arabic`.
 - `lines[]`: per line `n`, `kind`, `box`, the status at import, `text` (`null` while unreviewed; it may hold several
-  lines when lines were added), `unreadable` and `source`.
-- `text`: the reviewed reference in reading order. Removed lines are left out, an unreadable line is `[?]`, and an
-  unreviewed line is missing. Use only `complete` pages as references.
+  lines when lines were added), `unreadable`, `source` and `language` (`"ara"` for a line marked Arabic or on a page
+  marked Arabic, otherwise `null`). Arabic lines stay in `lines` with any text that was saved; they are never deleted.
+- `text`: the reviewed Hebrew reference in reading order. Removed lines and Arabic lines are left out, an unreadable
+  line is `[?]`, and an unreviewed line is missing. It is `null` for a page marked Arabic. Use only `complete` pages
+  with `hebrew_reference: true` as Hebrew references.
+
+`manifest.json` repeats each page's `language` and `hebrew_reference`.
 
 ## Closing and later rounds
 

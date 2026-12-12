@@ -420,6 +420,10 @@ main#app.task .state { padding-inline: 16px; }
 .rc-badge.numbers { border-color: var(--bad); color: var(--bad); background: var(--no-soft); }
 .rc-badge.text { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
 .rc-badge.agreed { border-color: var(--ok); color: var(--ok); background: var(--ok-soft); }
+.rc-badge.arabic { border-color: var(--line-strong); color: var(--text); background: var(--bg); }
+.rc-note { padding: 6px 10px; border-radius: 6px; background: var(--accent-soft); }
+.rc-row.arabic textarea { opacity: .55; }
+.rc-lines.arabic .rc-row { opacity: .7; }
 .rc-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; margin-bottom: 8px; }
 .rc-head p { flex-basis: 100%; margin: 0; }
 .rc-tools { display: flex; flex-wrap: wrap; gap: 6px; margin-inline-start: auto; }

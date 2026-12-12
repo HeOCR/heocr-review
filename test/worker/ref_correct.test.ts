@@ -108,3 +108,44 @@ it("accepts the agreed lines of one page in bulk, once", async () => {
   expect(queue.round.reviewed).toBe(1);
   expect(queue.pages.find((p) => p.pageId === "B2")!.reviewed).toBe(0);
 });
+
+it("marks a page or a line as Arabic, reversibly, without touching saved answers", async () => {
+  const { owner, peer, request } = await fixture();
+  const saved = { text: "מילה אחרת", unreadable: false, source: "chip", revision: 0 };
+  expect((await request(`${base}/p/A1/l/2`, owner, saved)).status).toBe(200);
+  const answers = () => env.DB.prepare("SELECT page_id,n,text,source,revision FROM ref_correct_answers ORDER BY page_id,n").all();
+  const before = (await answers()).results;
+  type Queue = { round: { reviewed: number }; pages: { pageId: string; reviewed: number; lines: number; language: string | null; agreedOpen: number; arabicLines: number }[] };
+  const queue = async () => (await request(base, owner)).json<Queue>();
+
+  expect((await request(`${base}/p/B2/language`, peer, { language: "ara" })).status).toBe(404);
+  expect((await request(`${base}/p/B2/language`, owner, { language: "heb" })).status).toBe(400);
+  expect((await request(`${base}/p/ZZ/language`, owner, { language: "ara" })).status).toBe(404);
+  expect(await (await request(`${base}/p/B2/language`, owner, { language: "ara" })).json()).toEqual({ language: "ara" });
+  let q = await queue();
+  // B2 had the number disagreement and led the queue; marked Arabic it is done and goes after A1.
+  expect(q.pages.map((p) => [p.pageId, p.reviewed, p.lines, p.language, p.agreedOpen])).toEqual([["A1", 1, 2, null, 1], ["B2", 2, 2, "ara", 0]]);
+  expect(q.round.reviewed).toBe(3);
+  expect((await (await request("/api/ref-correct", owner)).json<{ rounds: { reviewed: number }[] }>()).rounds[0]!.reviewed).toBe(3);
+  const b2 = await (await request(`${base}/p/B2`, owner)).json<{ page: { language: string } }>();
+  expect(b2.page.language).toBe("ara");
+  expect((await (await request(`${base}/p/A1`, owner)).json<{ next: string | null }>()).next).toBeNull();
+  expect(await (await request(`${base}/p/B2/accept-agreed`, owner, {})).json()).toEqual({ accepted: 0 });
+  expect(await (await request(`${base}/p/B2/language`, owner, { language: null })).json()).toEqual({ language: null });
+  expect((await queue()).pages[0]).toMatchObject({ pageId: "B2", reviewed: 0, language: null });
+
+  expect((await request(`${base}/p/A1/l/9/language`, owner, { language: "ara" })).status).toBe(404);
+  expect(await (await request(`${base}/p/A1/l/1/language`, owner, { language: "ara" })).json()).toEqual({ language: "ara" });
+  q = await queue();
+  expect(q.pages.find((p) => p.pageId === "A1")).toMatchObject({ reviewed: 2, agreedOpen: 0, arabicLines: 1 });
+  const a1 = await (await request(`${base}/p/A1`, owner)).json<{ lines: { n: number; language: string | null }[] }>();
+  expect(a1.lines.map((l) => l.language)).toEqual(["ara", null]);
+  expect(await (await request(`${base}/p/A1/accept-agreed`, owner, {})).json()).toEqual({ accepted: 0 });
+  await request(`${base}/p/A1/l/1/language`, owner, { language: null });
+  expect((await queue()).pages.find((p) => p.pageId === "A1")).toMatchObject({ reviewed: 1, agreedOpen: 1, arabicLines: 0 });
+  expect((await answers()).results).toEqual(before);
+
+  await env.DB.prepare("UPDATE ref_correct_rounds SET status='closed'").run();
+  expect((await request(`${base}/p/A1/language`, owner, { language: "ara" })).status).toBe(409);
+  expect((await request(`${base}/p/A1/l/1/language`, owner, { language: "ara" })).status).toBe(409);
+});

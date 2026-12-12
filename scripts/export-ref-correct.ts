@@ -21,8 +21,8 @@ function main() {
   if (existsSync(out)) throw new Error("--out must be a new directory");
   const [meta = [], pages = [], lines = []] = d1Query(t, `
     SELECT id,title,manifest_sha256,status FROM ref_correct_rounds WHERE id=${lit(round)};
-    SELECT round_id,page_id,image_sha256,width,height,readers_json FROM ref_correct_pages WHERE round_id=${lit(round)} ORDER BY position;
-    SELECT l.page_id,l.n,l.kind,l.box_json,l.status,a.text,a.unreadable,a.source,a.saved_at
+    SELECT round_id,page_id,image_sha256,width,height,readers_json,language FROM ref_correct_pages WHERE round_id=${lit(round)} ORDER BY position;
+    SELECT l.page_id,l.n,l.kind,l.box_json,l.status,l.language,a.text,a.unreadable,a.source,a.saved_at
       FROM ref_correct_lines l LEFT JOIN ref_correct_answers a ON a.round_id=l.round_id AND a.page_id=l.page_id AND a.n=l.n
       WHERE l.round_id=${lit(round)} ORDER BY l.page_id,l.n`) as [{ id: string; title: string; manifest_sha256: string; status: string }[], ExportPage[], ExportLine[]];
   const [info] = meta;
@@ -36,13 +36,15 @@ function main() {
       const body = JSON.stringify(reference, null, 2) + "\n";
       writeFileSync(join(temp, file), body, { mode: 0o600 });
       return { page_id: page.page_id, image_sha256: page.image_sha256, file,
-        file_sha256: createHash("sha256").update(body).digest("hex"), complete: reference.complete, coverage: reference.coverage };
+        file_sha256: createHash("sha256").update(body).digest("hex"), language: reference.language,
+        hebrew_reference: reference.hebrew_reference, complete: reference.complete, coverage: reference.coverage };
     });
     writeFileSync(join(temp, "manifest.json"), JSON.stringify({ schema: "heocr.ref_correct.export.v1", round: info.id,
       manifest_sha256: info.manifest_sha256, status: info.status, exported_at: at, pages: entries }, null, 2) + "\n", { mode: 0o600 });
     renameSync(temp, out);
     const complete = entries.filter((e) => e.complete).length;
-    console.log(`${entries.length} pages exported, ${complete} complete`);
+    const arabic = entries.filter((e) => !e.hebrew_reference).length;
+    console.log(`${entries.length} pages exported, ${complete} complete, ${arabic} marked Arabic (not Hebrew references)`);
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }
