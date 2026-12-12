@@ -28,8 +28,8 @@ beforeEach(async () => {
     const found = await bucket.list();
     await bucket.delete(found.objects.map(obj => obj.key));
   }
-  for (const n of [1, 2, 3]) await cfg.DB.prepare("INSERT INTO public_hw_codes(n,split,pdf_sha,lines_sha) VALUES(?,?,?,?)")
-    .bind(n, splitForHash(await hash(splitInput(n))), await hash(new Uint8Array(pdf)), await hash(given)).run();
+  for (const n of [1, 2, 3]) await cfg.DB.prepare(`INSERT INTO public_hw_codes(n,split,pdf_sha,lines_sha,issue_order)
+    VALUES(?,?,?,?,?)`).bind(n, splitForHash(await hash(splitInput(n))), await hash(new Uint8Array(pdf)), await hash(given), n).run();
   await cfg.PUBLIC_HW_STAGING!.put(pdfKey("HW0001"), pdf);
   await cfg.PUBLIC_HW_STAGING!.put(linesKey("HW0001"), given);
 });
@@ -76,6 +76,25 @@ it("issues codes atomically, keeps retry idempotent and refuses a different visi
   expect((await issue("192.0.2.17", "2".repeat(32))).status).toBe(429);
   expect((await call("/api/write/pdf", { headers: { "x-hw-code": first.token } })).status).toBe(200);
   expect((await call("/api/write/pdf", { headers: { "x-hw-code": "HW0001." + "x".repeat(22) } })).status).toBe(400);
+});
+
+it("issues a batch's TRAIN codes before its DEV codes, skips a pulled code and pauses at a gap", async () => {
+  await cfg.DB.prepare("DELETE FROM public_hw_codes").run();
+  // [n, split, issue order, pulled]: HW0002 is a DEV code ordered after the TRAIN code HW0003; HW0004 is pulled.
+  for (const [n, split, order, pulled] of [[1, "train", 1, null], [2, "dev", 3, null], [3, "train", 2, null],
+    [4, "dev", 4, 1], [5, "dev", 5, null]] as const) {
+    await cfg.DB.prepare(`INSERT INTO public_hw_codes(n,split,pdf_sha,lines_sha,issue_order,pulled_at)
+      VALUES(?,?,'','',?,?)`).bind(n, split, order, pulled).run();
+  }
+  const codes = [];
+  for (const ip of ["192.0.2.41", "192.0.2.42", "192.0.2.43", "192.0.2.44"]) {
+    codes.push((await (await issue(ip)).json<{ code: string }>()).code);
+  }
+  expect(codes).toEqual(["HW0001", "HW0003", "HW0002", "HW0005"]);
+  expect(await (await issue("192.0.2.45")).json()).toMatchObject({ error: "batch_full" });
+  await cfg.DB.prepare("INSERT INTO public_hw_codes(n,split,pdf_sha,lines_sha,issue_order) VALUES(6,'train','','',7)").run();
+  expect(await (await call("/api/write/availability")).json()).toEqual({ issuing: true, full: false });
+  expect(await (await issue("192.0.2.46")).json()).toMatchObject({ error: "issue_closed" });
 });
 
 it("says the batch is full once every code is issued, and reports availability without exposing codes", async () => {

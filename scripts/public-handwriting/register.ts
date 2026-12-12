@@ -29,7 +29,8 @@ function main() {
   }
   const first = Number(manifest.sheets[0]?.code.slice(2));
   const fileRefs: { key: string; filename: string; sha: string; type: string }[] = [];
-  const sql: string[] = [];
+  const codes: { n: number; row: Sheet }[] = [];
+  const promptSql: string[] = [];
   const prompts = new Set<string>();
   for (const [i, row] of manifest.sheets.entries()) {
     const n = first + i;
@@ -50,21 +51,30 @@ function main() {
     if (!Array.isArray(lines) || lines.length !== 10 || lines.some(line => typeof line !== "string" || !line.trim())) {
       throw new Error("invalid sheet prompts");
     }
-    sql.push(`INSERT INTO public_hw_codes(n,split,pdf_sha,lines_sha) VALUES (${n},'${row.split}','${row.pdf_sha256}','${row.lines_sha256}');`);
+    codes.push({ n, row });
     for (const line of lines as string[]) {
       const digest = promptHash(line);
       if (prompts.has(digest)) throw new Error("duplicate prompt");
       prompts.add(digest);
-      sql.push(`INSERT INTO public_hw_prompt_hashes(sha,n) VALUES ('${digest}',${n});`);
+      promptSql.push(`INSERT INTO public_hw_prompt_hashes(sha,n) VALUES ('${digest}',${n});`);
     }
   }
+  // A batch is issued TRAIN first, then DEV, each in code order, so a DEV code can still be pulled before it goes out.
+  const [train, dev] = [codes.filter(c => c.row.split === "train"), codes.filter(c => c.row.split === "dev")];
+  const ordered = [...train, ...dev];
   if (dryRun) {
-    console.log(`Validated ${manifest.sheets.length} packets and ${prompts.size} unique prompts`);
+    console.log(`Validated ${manifest.sheets.length} packets and ${prompts.size} unique prompts; ` +
+      `issue order ${train.length} TRAIN then ${dev.length} DEV`);
     return;
   }
 
-  const [existing] = d1Query<{ n: number }>("production", "SELECT COALESCE(MAX(n),0) AS n FROM public_hw_codes");
-  if (first !== (existing?.[0]?.n ?? 0) + 1) throw new Error("batch does not immediately follow registered codes");
+  const [existing] = d1Query<{ n: number; o: number; c: number }>("production",
+    "SELECT COALESCE(MAX(n),0) AS n, COALESCE(MAX(issue_order),0) AS o, COUNT(issue_order) AS c FROM public_hw_codes");
+  const last = existing?.[0];
+  if (first !== (last?.n ?? 0) + 1) throw new Error("batch does not immediately follow registered codes");
+  if (last?.o !== last?.c) throw new Error("registered issue order has a gap");
+  const sql = [...ordered.map(({ n, row }, i) => `INSERT INTO public_hw_codes(n,split,pdf_sha,lines_sha,issue_order) ` +
+    `VALUES (${n},'${row.split}','${row.pdf_sha256}','${row.lines_sha256}',${(last?.o ?? 0) + i + 1});`), ...promptSql];
   const tmp = mkdtempSync(join(bundle, ".register-"));
   try {
     const readback = join(tmp, "readback");
@@ -79,7 +89,7 @@ function main() {
     writeFileSync(registration, sql.join("\n"));
     d1File("production", registration);
     const [rows] = d1Query<{ n: number }>("production",
-      `SELECT COUNT(*) AS n FROM public_hw_codes WHERE n BETWEEN ${first} AND ${first + manifest.sheets.length - 1}`);
+      `SELECT COUNT(*) AS n FROM public_hw_codes WHERE n BETWEEN ${first} AND ${first + manifest.sheets.length - 1} AND issue_order IS NOT NULL`);
     if (rows?.[0]?.n !== manifest.sheets.length) throw new Error("registration count differs on read-back");
     console.log(`Registered ${manifest.sheets.length} packets`);
   } finally {
