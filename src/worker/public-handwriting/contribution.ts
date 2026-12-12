@@ -9,7 +9,7 @@ import { COVER_MAX_AGE, dailyKey, EXPIRY, fail, headers, photoLimit, tokenFor, t
 export type Storage = { covers: R2Bucket; staging: R2Bucket };
 
 const unissued = (db: D1Database) =>
-  db.prepare("SELECT COUNT(*) AS c FROM public_hw_codes WHERE issued_at IS NULL").first<number>("c");
+  db.prepare("SELECT COUNT(*) AS c FROM public_hw_codes WHERE issued_at IS NULL AND pulled_at IS NULL").first<number>("c");
 
 // Read-only, so the page can say the batch is full before anyone presses the button. No code or count is exposed.
 export async function availability(ctx: Ctx) {
@@ -27,10 +27,12 @@ export async function issue(ctx: Ctx, key: string) {
   const { day, client } = await dailyKey(ctx, key);
   const [, , , record] = await db.batch<{ n: number; expires: number }>([
     db.prepare("INSERT OR IGNORE INTO public_hw_daily(day,ip_key) VALUES(?,?)").bind(day, client),
-    // D1 batches are serialized transactions. A number is assigned only when its immediate predecessor is issued.
+    // D1 batches are serialized transactions. Codes go out by issue order (a batch's TRAIN codes before its DEV codes).
+    // A code is assigned only when every order before it is registered and issued or pulled, so a gap pauses issuance.
     db.prepare(`UPDATE public_hw_daily SET issue_attempt=?, issue_n=(
-      SELECT n FROM public_hw_codes WHERE issued_at IS NULL AND
-        n=1+COALESCE((SELECT MAX(n) FROM public_hw_codes WHERE issued_at IS NOT NULL),0)
+      SELECT n FROM public_hw_codes c WHERE c.issued_at IS NULL AND c.pulled_at IS NULL
+        AND c.issue_order=(SELECT MIN(issue_order) FROM public_hw_codes WHERE issued_at IS NULL AND pulled_at IS NULL)
+        AND c.issue_order=1+(SELECT COUNT(*) FROM public_hw_codes WHERE issue_order<c.issue_order)
       ) WHERE day=? AND ip_key=? AND issue_n IS NULL
       AND (SELECT COUNT(*) FROM public_hw_codes WHERE audit_seq BETWEEN 1 AND 100
         AND primary_decision IS NOT NULL AND audit_decision IS NOT NULL

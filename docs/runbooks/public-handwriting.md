@@ -34,8 +34,15 @@ After provisioning, run `npx tsx scripts/public-handwriting/register.ts
 One operator registers at a time, from the same private bundle, with
 `--yes-production`. It stages and reads back the two files for each code
 before registering the rows. If registration fails partway, keep the exact
-bundle and read back D1 before retrying. The issuer will pause at any missing
-number and normal issuance never skips an expired code.
+bundle and read back D1 before retrying. Registration gives each code an
+issue order after all earlier ones: the batch's TRAIN codes first, then its
+DEV codes, each in code order. Earlier batches keep their order. The issuer
+will pause at any missing order and normal issuance never skips an expired
+code. To pull a code that has not been issued (for example a DEV packet that
+a later screen finds overlapping), set `pulled_at` to the current time with
+`UPDATE public_hw_codes SET pulled_at=… WHERE n=… AND issued_at IS NULL`,
+read the row back, and delete its two staging objects. The issuer skips a
+pulled code.
 
 ## Provision and release
 
