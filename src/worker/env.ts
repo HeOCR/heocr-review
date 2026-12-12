@@ -5,6 +5,8 @@ export interface Env {
   RESTRICTED_REFERENCE_MEDIA?: R2Bucket;
   /** Secret: exact reviewer pseudonym for the private reference queue. */
   RESTRICTED_REFERENCE_REVIEWER_ID?: string;
+  /** "1" turns on reference correction (docs/runbooks/ref-correct.md), for RESTRICTED_REFERENCE_REVIEWER_ID only. */
+  REF_CORRECT_ENABLED?: string;
   /** "1" turns on the private handwriting rating (docs/runbooks/hw-rating.md). Images live in RESTRICTED_REFERENCE_MEDIA. */
   HW_RATING_ENABLED?: string;
   /** "1": non-admins get only the handwriting rating; every other task is hidden and refused (admins.ts hwOnly). */

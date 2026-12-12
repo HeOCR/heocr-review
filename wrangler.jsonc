@@ -35,6 +35,7 @@
   // Secrets are read by scripts/deploy.ts from the private Worker secrets file.
   // SESSION_SECRET, REVIEWER_ID_SECRET, ADMIN_REVIEWER_IDS, RESTRICTED_REFERENCE_REVIEWER_ID,
   // CONTRIBUTOR_ROSTER_TOKEN_SHA256 (SHA-256 verifier only).
+  // REF_CORRECT_ENABLED ("1" opens reference correction to RESTRICTED_REFERENCE_REVIEWER_ID; docs/runbooks/ref-correct.md).
   "r2_buckets": [
     {
       "binding": "RESTRICTED_REFERENCE_MEDIA",

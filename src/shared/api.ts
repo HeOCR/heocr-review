@@ -20,6 +20,8 @@ export interface MeResponse {
   contributorWriter?: boolean;
   /** Only the handwriting rating is open to this reviewer (RATERS_HW_ONLY, not an admin). */
   hwOnly?: boolean;
+  /** Reference correction is open to this reviewer (the restricted reference reviewer, REF_CORRECT_ENABLED). */
+  refCorrect?: boolean;
 }
 
 export interface Label {

@@ -27,6 +27,7 @@ import { clearSessionCookie, createSessionCookie, readSession } from "./auth/ses
 import { randomId } from "./crypto";
 import { exportRows, getBatch, getProposal, getReviewer, listBatches, type ReviewerRow } from "./db";
 import { hwOnly, isAdmin } from "./admins";
+import { refCorrectOwner } from "./ref-correct";
 import type { Env } from "./env";
 import { checkDraft } from "./drafts";
 import { HttpError, MAX_PAGE_BODY_BYTES, assertSameOrigin, json, readJson } from "./http";
@@ -85,6 +86,7 @@ function me(env: Env, r: ReviewerRow): MeResponse {
     displayName: r.display_name,
     isAdmin: isAdmin(env, r.id),
     ...(hwOnly(env, r.id) ? { hwOnly: true } : {}),
+    ...(refCorrectOwner(env, r.id) ? { refCorrect: true } : {}),
   };
 }
 
