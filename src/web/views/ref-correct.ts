@@ -76,7 +76,8 @@ export function rcRoundView(roundId: string, hooks: ReviewHooks): ReviewScreen {
           p.language === "ara"
             ? h("span", { class: "rc-badge arabic" }, t("rc_arabic"))
             : [count(p.numberMismatches, "rc_count_numbers", "numbers"), count(p.textMismatches, "rc_count_text", "text"),
-                count(p.agreedOpen, "rc_count_agreed", "agreed"), count(p.arabicLines, "rc_count_arabic", "arabic")],
+                count(p.agreedOpen, "rc_count_agreed", "agreed"), count(p.arabicLines, "rc_count_arabic", "arabic"),
+                count(p.notOnPageLines, "rc_count_not_on_page", "absent")],
           progress(p.reviewed, p.lines)))));
     } catch (error) {
       if (!disposed) failure(root, hooks, error, () => void load());
@@ -92,6 +93,7 @@ interface Row {
   input: HTMLTextAreaElement;
   unreadable: boolean;
   arabic: boolean;
+  notOnPage: boolean;
   source: AnswerSource;
   revision: number;
   timer: number | undefined;
@@ -110,7 +112,7 @@ export function rcPageView(roundId: string, pageId: string, hooks: ReviewHooks):
   let data: RcPage | null = null;
   /** The whole page is marked as Arabic: every line counts as done and needs no work. */
   let arabicPage = false;
-  const done = (row: Row) => row.revision > 0 || row.arabic || arabicPage;
+  const done = (row: Row) => row.revision > 0 || row.arabic || row.notOnPage || arabicPage;
   const status = h("span", { class: "rc-save", role: "status", "aria-live": "polite" });
   const counter = h("span", { class: "rc-progress" });
   const frame = h("div", { class: "rc-frame" });
@@ -139,6 +141,7 @@ export function rcPageView(roundId: string, pageId: string, hooks: ReviewHooks):
   const paint = (row: Row) => {
     row.el.classList.toggle("done", done(row));
     row.el.classList.toggle("arabic", row.arabic || arabicPage);
+    row.el.classList.toggle("absent", row.notOnPage);
     row.el.classList.toggle("unreadable", row.unreadable);
     row.input.disabled = row.unreadable;
     const cells = row.line.kind === "table" ? row.input.value.split("|").length : 0;
@@ -195,7 +198,7 @@ export function rcPageView(roundId: string, pageId: string, hooks: ReviewHooks):
     const input = h("textarea", { dir: "rtl", lang: "he", rows: 1, spellcheck: "false", "aria-label": t("rc_line", { n: line.n }) });
     input.value = line.answer?.text ?? line.proposed;
     const row: Row = {
-      line, input, unreadable: line.answer?.unreadable ?? false, arabic: line.language === "ara", source: line.answer?.source ?? "accepted",
+      line, input, unreadable: line.answer?.unreadable ?? false, arabic: line.language === "ara", notOnPage: line.notOnPage, source: line.answer?.source ?? "accepted",
       revision: line.answer?.revision ?? 0, timer: undefined, saving: Promise.resolve(),
       state: h("span", { class: "rc-state", "aria-hidden": "true" }, line.answer ? "✓" : ""),
       cells: h("span", { class: "rc-cells" }), el: h("li"),
@@ -249,7 +252,9 @@ export function rcPageView(roundId: string, pageId: string, hooks: ReviewHooks):
           later(row);
         } }, UNREADABLE_SPAN),
         h("button", { type: "button", class: "act small quiet rc-arabic", "aria-pressed": String(row.arabic), title: t("rc_line_arabic_hint"),
-          onclick: (event: Event) => void markLine(row, event.currentTarget as HTMLButtonElement) }, t("rc_arabic"))));
+          onclick: (event: Event) => void markLine(row, event.currentTarget as HTMLButtonElement) }, t("rc_arabic")),
+        h("button", { type: "button", class: "act small quiet rc-absent", "aria-pressed": String(row.notOnPage), title: t("rc_not_on_page_hint"),
+          onclick: (event: Event) => void markAbsent(row, event.currentTarget as HTMLButtonElement) }, t("rc_not_on_page"))));
     requestAnimationFrame(fit);
     paint(row);
     return row;
@@ -265,6 +270,24 @@ export function rcPageView(roundId: string, pageId: string, hooks: ReviewHooks):
       paint(row);
       count();
       status.textContent = t(row.arabic ? "rc_line_arabic_set" : "rc_line_arabic_unset", { n: row.line.n });
+    } catch (error) {
+      if (error instanceof ApiFailure && error.status === 401) return hooks.signedOut();
+      status.textContent = t("rc_save_failed");
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  /** Marks one line as not on the page (the readers invented it), or back. Its answer, if any, is left as it is. */
+  async function markAbsent(row: Row, button: HTMLButtonElement) {
+    button.disabled = true;
+    try {
+      const { notOnPage } = await post<{ notOnPage: boolean }>(`${base}/l/${row.line.n}/not-on-page`, { notOnPage: !row.notOnPage });
+      row.notOnPage = notOnPage;
+      button.setAttribute("aria-pressed", String(notOnPage));
+      paint(row);
+      count();
+      status.textContent = t(notOnPage ? "rc_not_on_page_set" : "rc_not_on_page_unset", { n: row.line.n });
     } catch (error) {
       if (error instanceof ApiFailure && error.status === 401) return hooks.signedOut();
       status.textContent = t("rc_save_failed");

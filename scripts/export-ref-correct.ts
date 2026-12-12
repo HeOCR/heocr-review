@@ -22,7 +22,7 @@ function main() {
   const [meta = [], pages = [], lines = []] = d1Query(t, `
     SELECT id,title,manifest_sha256,status FROM ref_correct_rounds WHERE id=${lit(round)};
     SELECT round_id,page_id,image_sha256,width,height,readers_json,language FROM ref_correct_pages WHERE round_id=${lit(round)} ORDER BY position;
-    SELECT l.page_id,l.n,l.kind,l.box_json,l.status,l.language,a.text,a.unreadable,a.source,a.saved_at
+    SELECT l.page_id,l.n,l.kind,l.box_json,l.status,l.language,l.not_on_page,a.text,a.unreadable,a.source,a.saved_at
       FROM ref_correct_lines l LEFT JOIN ref_correct_answers a ON a.round_id=l.round_id AND a.page_id=l.page_id AND a.n=l.n
       WHERE l.round_id=${lit(round)} ORDER BY l.page_id,l.n`) as [{ id: string; title: string; manifest_sha256: string; status: string }[], ExportPage[], ExportLine[]];
   const [info] = meta;

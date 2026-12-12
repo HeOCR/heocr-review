@@ -55,7 +55,7 @@ describe("line analysis", () => {
 
   it("orders pages with open lines first, most number disagreements first", () => {
     const page = (pageId: string, position: number, numberMismatches: number, textMismatches: number, reviewed = 0) =>
-      ({ pageId, position, lines: 5, reviewed, numberMismatches, textMismatches, agreed: 0, agreedOpen: 0, language: null, arabicLines: 0 });
+      ({ pageId, position, lines: 5, reviewed, numberMismatches, textMismatches, agreed: 0, agreedOpen: 0, language: null, arabicLines: 0, notOnPageLines: 0 });
     expect(pageQueue([page("A", 1, 0, 3), page("B", 2, 2, 0), page("C", 3, 5, 0, 5), page("D", 4, 2, 1)]).map((p) => p.pageId))
       .toEqual(["D", "B", "A", "C"]);
   });
@@ -89,6 +89,16 @@ describe("export", () => {
     expect(arabic).toMatchObject({ language: "ara", hebrew_reference: false, complete: true, text: null, coverage: { arabic: 2 } });
     expect(arabic.lines.map((l) => [l.language, l.text])).toEqual([["ara", "שורה"], ["ara", null]]);
     expect(referenceFile(page, [line(1, null)], "t")).toMatchObject({ language: "heb", complete: false });
+  });
+
+  it("keeps lines that are not on the page, with their text, out of the reference text", () => {
+    const page = { round_id: "r1", page_id: "X01", image_sha256: sha(png), width: 3, height: 2, readers_json: "[]", language: null };
+    const line = (n: number, text: string | null, notOnPage = 0): ExportLine =>
+      ({ page_id: "X01", n, kind: "text", box_json: null, status: "text", text, unreadable: text === null ? null : 0,
+        source: text === null ? null : "edited", saved_at: text === null ? null : 1, not_on_page: notOnPage });
+    const out = referenceFile(page, [line(1, "שורה"), line(2, "שורה שהומצאה", 1), line(3, null, 1)], "t");
+    expect(out).toMatchObject({ complete: true, text: "שורה", coverage: { lines: 3, reviewed: 2, not_on_page: 2, removed: 0 } });
+    expect(out.lines.map((l) => [l.not_on_page, l.text])).toEqual([[false, "שורה"], [true, "שורה שהומצאה"], [true, null]]);
   });
 });
 

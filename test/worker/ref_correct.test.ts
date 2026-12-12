@@ -149,3 +149,29 @@ it("marks a page or a line as Arabic, reversibly, without touching saved answers
   expect((await request(`${base}/p/A1/language`, owner, { language: "ara" })).status).toBe(409);
   expect((await request(`${base}/p/A1/l/1/language`, owner, { language: "ara" })).status).toBe(409);
 });
+
+it("marks a line as not on the page, reversibly, keeping its saved answer", async () => {
+  const { owner, peer, request } = await fixture();
+  expect((await request(`${base}/p/A1/l/2`, owner, { text: "מילה אחרת", unreadable: false, source: "chip", revision: 0 })).status).toBe(200);
+  const answers = () => env.DB.prepare("SELECT page_id,n,text,source,revision FROM ref_correct_answers ORDER BY page_id,n").all();
+  const before = (await answers()).results;
+  const mark = (n: number, value: unknown, who = owner) => request(`${base}/p/A1/l/${n}/not-on-page`, who, { notOnPage: value });
+  type Q = { pages: { pageId: string; reviewed: number; agreedOpen: number; notOnPageLines: number }[] };
+  const a1 = async () => (await (await request(base, owner)).json<Q>()).pages.find((p) => p.pageId === "A1")!;
+
+  expect((await mark(1, true, peer)).status).toBe(404);
+  expect((await mark(1, "yes")).status).toBe(400);
+  expect((await mark(9, true)).status).toBe(404);
+  expect(await (await mark(1, true)).json()).toEqual({ notOnPage: true });
+  expect(await a1()).toMatchObject({ reviewed: 2, agreedOpen: 0, notOnPageLines: 1 });
+  const page = await (await request(`${base}/p/A1`, owner)).json<{ lines: { notOnPage: boolean }[] }>();
+  expect(page.lines.map((l) => l.notOnPage)).toEqual([true, false]);
+  expect(await (await request(`${base}/p/A1/accept-agreed`, owner, {})).json()).toEqual({ accepted: 0 });
+  expect(await (await mark(2, true)).json()).toEqual({ notOnPage: true });
+  expect(await (await mark(2, false)).json()).toEqual({ notOnPage: false });
+  expect(await (await mark(1, false)).json()).toEqual({ notOnPage: false });
+  expect(await a1()).toMatchObject({ reviewed: 1, agreedOpen: 1, notOnPageLines: 0 });
+  expect((await answers()).results).toEqual(before);
+  await env.DB.prepare("UPDATE ref_correct_rounds SET status='closed'").run();
+  expect((await mark(1, true)).status).toBe(409);
+});

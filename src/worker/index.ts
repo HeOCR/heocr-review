@@ -82,6 +82,7 @@ const ROUTES: [string, RegExp, Handler][] = [
   ["POST", /^\/api\/ref-correct\/r\/([A-Za-z0-9._-]{1,100})\/p\/([A-Za-z0-9._-]{1,60})\/accept-agreed$/, (c, r, p) => rc.acceptAgreed(c, r!, p!)],
   ["POST", /^\/api\/ref-correct\/r\/([A-Za-z0-9._-]{1,100})\/p\/([A-Za-z0-9._-]{1,60})\/language$/, (c, r, p) => rc.pageLanguage(c, r!, p!)],
   ["POST", /^\/api\/ref-correct\/r\/([A-Za-z0-9._-]{1,100})\/p\/([A-Za-z0-9._-]{1,60})\/l\/(\d+)\/language$/, (c, r, p, n) => rc.lineLanguage(c, r!, p!, int(n!))],
+  ["POST", /^\/api\/ref-correct\/r\/([A-Za-z0-9._-]{1,100})\/p\/([A-Za-z0-9._-]{1,60})\/l\/(\d+)\/not-on-page$/, (c, r, p, n) => rc.notOnPage(c, r!, p!, int(n!))],
   ["GET", /^\/api\/admin\/progress$/, (c) => api.adminProgress(c)],
   ["GET", /^\/api\/admin\/batches\/([A-Za-z0-9._-]{1,100})\/export$/, (c, b) => api.adminExport(c, b!)],
   ["GET", /^\/api\/admin\/batches\/([A-Za-z0-9._-]{1,100})\/volunteers$/, (c, b) => api.adminVolunteers(c, b!)],

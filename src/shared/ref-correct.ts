@@ -181,13 +181,17 @@ export const STATUS_RANK: Record<LineStatus, number> = { numbers: 0, text: 1, si
 // ---- API shapes ----
 
 export interface RcAnswer { text: string; unreadable: boolean; source: AnswerSource; revision: number }
-export interface RcLine extends AnalysedLine { answer: RcAnswer | null; language: Language | null }
+export interface RcLine extends AnalysedLine {
+  answer: RcAnswer | null; language: Language | null;
+  /** The readers invented this line: it is not on the page. Done, and adds no text; a saved answer is kept but ignored. */
+  notOnPage: boolean;
+}
 export interface RcRoundSummary { id: string; title: string; status: "open" | "closed"; pages: number; lines: number; reviewed: number }
 export interface RcPageSummary {
   pageId: string; position: number; lines: number; reviewed: number;
   numberMismatches: number; textMismatches: number; agreed: number; agreedOpen: number;
   /** "ara" when the whole page is marked as Arabic; then every line counts as done. */
-  language: Language | null; arabicLines: number;
+  language: Language | null; arabicLines: number; notOnPageLines: number;
 }
 export interface RcRound { round: RcRoundSummary; pages: RcPageSummary[] }
 export interface RcPage {
@@ -213,13 +217,14 @@ export interface ExportPage {
 export interface ExportLine {
   page_id: string; n: number; kind: LineKind; box_json: string | null; status: LineStatus;
   text: string | null; unreadable: number | null; source: AnswerSource | null; saved_at: number | null;
-  language?: string | null;
+  language?: string | null; not_on_page?: number | null;
 }
 
 /**
  * A reviewed reference for one page. Unreviewed lines keep text null; an empty answer removes the line from `text`.
  * Lines marked Arabic (or on a page marked Arabic) are kept in `lines` with language "ara" and left out of `text`; a
- * page marked Arabic has language "ara", hebrew_reference false and text null.
+ * page marked Arabic has language "ara", hebrew_reference false and text null. Lines marked not on the page are kept
+ * with not_on_page true and their saved text, and add nothing to `text`.
  */
 export function referenceFile(page: ExportPage, lines: ExportLine[], exportedAt: string) {
   const arabicPage = page.language === "ara";
@@ -227,7 +232,8 @@ export function referenceFile(page: ExportPage, lines: ExportLine[], exportedAt:
   const arabic = (l: ExportLine) => arabicPage || l.language === "ara";
   const reviewed = own.filter((l) => l.source !== null);
   const count = (source: AnswerSource) => reviewed.filter((l) => l.source === source).length;
-  const hebrew = reviewed.filter((l) => !arabic(l));
+  const absent = (l: ExportLine) => l.not_on_page === 1;
+  const hebrew = reviewed.filter((l) => !arabic(l) && !absent(l));
   const kept = hebrew.filter((l) => l.unreadable === 1 || (l.text ?? "").trim() !== "");
   return {
     schema: REFERENCE_SCHEMA,
@@ -240,19 +246,19 @@ export function referenceFile(page: ExportPage, lines: ExportLine[], exportedAt:
     readers: JSON.parse(page.readers_json) as ReaderInfo[],
     language: arabicPage ? "ara" : "heb",
     hebrew_reference: !arabicPage,
-    complete: own.length > 0 && own.every((l) => l.source !== null || arabic(l)),
+    complete: own.length > 0 && own.every((l) => l.source !== null || arabic(l) || absent(l)),
     exported_at: exportedAt,
     last_saved_at: reviewed.length ? new Date(Math.max(...reviewed.map((l) => l.saved_at ?? 0))).toISOString() : null,
     coverage: {
       lines: own.length, reviewed: reviewed.length, edited: count("edited"), chip: count("chip"), accepted: count("accepted"),
       bulk: count("bulk"), unreadable: hebrew.filter((l) => l.unreadable === 1).length, removed: hebrew.length - kept.length,
-      arabic: own.filter(arabic).length,
+      arabic: own.filter(arabic).length, not_on_page: own.filter(absent).length,
       disagreed: own.filter((l) => l.status === "numbers" || l.status === "text").length,
     },
     lines: own.map((l) => ({
       n: l.n, kind: l.kind, box: l.box_json ? (JSON.parse(l.box_json) as Box) : null, status: l.status,
       text: l.source === null ? null : l.text, unreadable: l.unreadable === 1, source: l.source,
-      language: arabic(l) ? "ara" : null,
+      language: arabic(l) ? "ara" : null, not_on_page: absent(l),
     })),
     text: arabicPage ? null : kept.map((l) => (l.unreadable === 1 ? UNREADABLE_SPAN : l.text!)).join("\n"),
   };
