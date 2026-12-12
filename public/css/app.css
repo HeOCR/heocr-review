@@ -409,3 +409,49 @@ main#app.task .state { padding-inline: 16px; }
   .hw-paint-tools { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .hw-paint-actions .act { flex: 1 1 auto; }
 }
+
+/* Reference correction (#rc): the page image beside its lines; stacked on a narrow screen. */
+.rc h1 { margin: 4px 0; }
+.rc-rounds, .rc-pages { list-style: none; padding: 0; display: grid; gap: 6px; }
+.rc-rounds li, .rc-pages li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+.rc-pages li.done { opacity: .6; }
+.rc-progress { color: var(--muted); font-size: .85rem; font-variant-numeric: tabular-nums; }
+.rc-badge { display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: .75rem; border: 1px solid var(--line-strong); color: var(--muted); }
+.rc-badge.numbers { border-color: var(--bad); color: var(--bad); background: var(--no-soft); }
+.rc-badge.text { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.rc-badge.agreed { border-color: var(--ok); color: var(--ok); background: var(--ok-soft); }
+.rc-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; margin-bottom: 8px; }
+.rc-head p { flex-basis: 100%; margin: 0; }
+.rc-tools { display: flex; flex-wrap: wrap; gap: 6px; margin-inline-start: auto; }
+.rc-save { color: var(--muted); font-size: .85rem; }
+.rc-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+.rc-image { position: sticky; top: 8px; display: grid; gap: 6px; }
+.rc-scroller { overflow: auto; max-height: calc(100vh - 140px); border: 1px solid var(--line); border-radius: 6px; background: var(--scan-bg); }
+.rc-frame { position: relative; width: 100%; }
+.rc-frame img { display: block; width: 100%; height: auto; }
+.rc-hl { position: absolute; border: 2px solid var(--accent); border-radius: 2px; background: color-mix(in srgb, var(--accent) 10%, transparent); pointer-events: none; }
+.rc-lines { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.rc-row { padding: 8px 10px; border: 1px solid var(--line); border-inline-start: 4px solid var(--line-strong); border-radius: 6px; background: var(--surface); }
+.rc-row.numbers { border-inline-start-color: var(--bad); }
+.rc-row.text { border-inline-start-color: var(--accent); }
+.rc-row.agreed { border-inline-start-color: var(--ok); }
+.rc-row.focus { box-shadow: 0 0 0 2px var(--accent); }
+.rc-row.done { background: var(--bg); }
+.rc-row.unreadable textarea { text-decoration: line-through; opacity: .6; }
+.rc-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: .85rem; }
+.rc-state { margin-inline-start: auto; color: var(--ok); }
+.rc-cells { color: var(--muted); font-size: .75rem; }
+.rc-row textarea { display: block; width: 100%; margin: 6px 0; resize: vertical; min-height: 2.2em; padding: 6px 8px; direction: rtl; text-align: right; unicode-bidi: plaintext;
+  font: 500 1.05rem/1.5 "Noto Sans Hebrew", "Arial Hebrew", Arial, sans-serif; border: 1px solid var(--control-line); border-radius: 4px; background: var(--card); color: var(--text); }
+.rc-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.rc .rc-chip { display: inline-flex; flex-direction: column; align-items: flex-end; gap: 1px; max-width: 100%; padding: 4px 8px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--card); color: var(--text); cursor: pointer; text-align: right; }
+.rc .rc-chip span { font-family: "Noto Sans Hebrew", "Arial Hebrew", Arial, sans-serif; unicode-bidi: plaintext; white-space: pre-wrap; overflow-wrap: anywhere; }
+.rc .rc-chip small { color: var(--muted); font-size: .7rem; }
+.rc .rc-chip:hover, .rc .rc-chip:focus-visible { border-color: var(--accent); }
+.rc-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.rc .rc-actions [aria-pressed="true"] { border-color: var(--bad); color: var(--bad); }
+@media (max-width: 900px) {
+  .rc-split { grid-template-columns: 1fr; }
+  .rc-image { position: sticky; top: 0; z-index: 2; background: var(--bg); }
+  .rc-scroller { max-height: 42vh; }
+}

@@ -22,6 +22,7 @@ import { pagePasteTrainView } from "./views/page_paste_train";
 import { synthRealismView } from "./views/synth_realism";
 import { realismRankingView } from "./views/realism-ranking";
 import { hwHomeView, hwJoinView, hwRateView } from "./views/hw-rating";
+import { rcHomeView, rcPageView, rcRoundView } from "./views/ref-correct";
 import { termsView } from "./views/terms";
 
 const app = document.getElementById("app")!;
@@ -111,6 +112,7 @@ function renderNav(): void {
   if (me.hwOnly) return nav.replaceChildren(link("hw", "tasks", t("hw_title")), link("settings", "settings", t("settings")));
   const links = [link("tasks", "tasks", t("tasks")), link("conventions", "conventions", t("conv"))];
   if (config?.contributorEnabled) links.push(link("contributor", "tasks", contributorTitle()));
+  if (me.refCorrect) links.push(link("rc", "tasks", t("rc_title")));
   if (me.isAdmin) links.push(link("admin", null, t("admin")));
   links.push(link("settings", "settings", t("settings")));
   nav.replaceChildren(...links);
@@ -211,6 +213,15 @@ async function route(): Promise<void> {
   if (me.hwOnly && !hwRoute(hash)) {
     history.replaceState(null, "", "#hw");
     return route();
+  }
+  if (me.refCorrect && (hash === "rc" || hash.startsWith("rc/"))) {
+    const hooks = { needTerms, signedOut, where: (line: string | null) => setWhere(t("rc_title"), line) };
+    const at = /^rc\/([A-Za-z0-9._-]{1,100})(?:\/([A-Za-z0-9._-]{1,60}))?$/.exec(hash);
+    const view = at?.[2] ? rcPageView(at[1]!, at[2], hooks) : at ? rcRoundView(at[1]!, hooks) : rcHomeView(hooks);
+    show("task", view.el);
+    setWhere(t("rc_title"));
+    dispose = view.dispose;
+    return;
   }
   if (hwRoute(hash)) {
     const hooks = { needTerms, signedOut, where: (line: string | null) => setWhere(whereTitle, line) };

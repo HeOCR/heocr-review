@@ -11,6 +11,7 @@ import { isCapturePath, registeredCaptures } from "./registered-captures";
 import { blockedAssetPath, RESTRICTED_MEDIA_PATH } from "./restricted_reference";
 import * as api from "./api";
 import * as hw from "./hw-rating";
+import * as rc from "./ref-correct";
 import type { Ctx } from "./api";
 import type { Env } from "./env";
 import { HttpError, errorResponse, json } from "./http";
@@ -73,6 +74,12 @@ const ROUTES: [string, RegExp, Handler][] = [
   ["POST", /^\/api\/hw-rating\/s\/([A-Za-z0-9._-]{1,100})\/t\/(\d+)\/undo$/, (c, s, p) => hw.undo(c, s!, int(p!))],
   ["GET", /^\/api\/hw-rating\/s\/([A-Za-z0-9._-]{1,100})\/t\/(\d+)\/image\/([01])$/, (c, s, p, i) => hw.image(c, s!, int(p!), Number(i))],
   ["POST", /^\/api\/hw-rating\/s\/([A-Za-z0-9._-]{1,100})\/status$/, (c, s) => hw.setStatus(c, s!)],
+  ["GET", /^\/api\/ref-correct$/, (c) => rc.home(c)],
+  ["GET", /^\/api\/ref-correct\/r\/([A-Za-z0-9._-]{1,100})$/, (c, r) => rc.round(c, r!)],
+  ["GET", /^\/api\/ref-correct\/r\/([A-Za-z0-9._-]{1,100})\/p\/([A-Za-z0-9._-]{1,60})$/, (c, r, p) => rc.page(c, r!, p!)],
+  ["GET", /^\/api\/ref-correct\/r\/([A-Za-z0-9._-]{1,100})\/p\/([A-Za-z0-9._-]{1,60})\/image$/, (c, r, p) => rc.image(c, r!, p!)],
+  ["POST", /^\/api\/ref-correct\/r\/([A-Za-z0-9._-]{1,100})\/p\/([A-Za-z0-9._-]{1,60})\/l\/(\d+)$/, (c, r, p, n) => rc.save(c, r!, p!, int(n!))],
+  ["POST", /^\/api\/ref-correct\/r\/([A-Za-z0-9._-]{1,100})\/p\/([A-Za-z0-9._-]{1,60})\/accept-agreed$/, (c, r, p) => rc.acceptAgreed(c, r!, p!)],
   ["GET", /^\/api\/admin\/progress$/, (c) => api.adminProgress(c)],
   ["GET", /^\/api\/admin\/batches\/([A-Za-z0-9._-]{1,100})\/export$/, (c, b) => api.adminExport(c, b!)],
   ["GET", /^\/api\/admin\/batches\/([A-Za-z0-9._-]{1,100})\/volunteers$/, (c, b) => api.adminVolunteers(c, b!)],
