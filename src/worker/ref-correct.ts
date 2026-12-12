@@ -43,7 +43,7 @@ async function ownRound(ctx: Ctx, roundId: string, reviewerId: string): Promise<
   return row;
 }
 
-const DONE = "a.n IS NOT NULL OR l.language IS NOT NULL OR p.language IS NOT NULL";
+const DONE = "a.n IS NOT NULL OR l.language IS NOT NULL OR p.language IS NOT NULL OR l.not_on_page = 1";
 
 async function summaries(db: D1Database, roundId: string): Promise<RcPageSummary[]> {
   // A line is done when it has an answer or is marked Arabic, itself or by its page.
@@ -51,7 +51,8 @@ async function summaries(db: D1Database, roundId: string): Promise<RcPageSummary
       SUM(CASE WHEN ${DONE} THEN 1 ELSE 0 END) AS reviewed,
       SUM(l.status='numbers') AS numberMismatches, SUM(l.status='text') AS textMismatches, SUM(l.status='agreed') AS agreed,
       SUM(CASE WHEN l.status='agreed' AND NOT (${DONE}) THEN 1 ELSE 0 END) AS agreedOpen,
-      SUM(CASE WHEN l.language IS NOT NULL THEN 1 ELSE 0 END) AS arabicLines
+      SUM(CASE WHEN l.language IS NOT NULL THEN 1 ELSE 0 END) AS arabicLines,
+      SUM(l.not_on_page) AS notOnPageLines
     FROM ref_correct_pages p
       JOIN ref_correct_lines l ON l.round_id=p.round_id AND l.page_id=p.page_id
       LEFT JOIN ref_correct_answers a ON a.round_id=l.round_id AND a.page_id=l.page_id AND a.n=l.n
@@ -84,6 +85,7 @@ type PageRow = { page_id: string; width: number; height: number; image_sha256: s
 type LineRow = {
   n: number; kind: LineKind; box_json: string | null; variants_json: string; proposed: string; status: RcLine["status"]; spread: number;
   text: string | null; unreadable: number | null; source: AnswerSource | null; revision: number | null; language: "ara" | null;
+  not_on_page: number;
 };
 
 export async function page(ctx: Ctx, roundId: string, pageId: string): Promise<Response> {
@@ -94,7 +96,7 @@ export async function page(ctx: Ctx, roundId: string, pageId: string): Promise<R
   const found = await db.prepare(`SELECT page_id,width,height,image_sha256,readers_json,language FROM ref_correct_pages
     WHERE round_id=?1 AND page_id=?2`).bind(row.id, pageId).first<PageRow>();
   if (!found) throw new HttpError(404, "not_found");
-  const { results } = await db.prepare(`SELECT l.n,l.kind,l.box_json,l.variants_json,l.proposed,l.status,l.spread,l.language,
+  const { results } = await db.prepare(`SELECT l.n,l.kind,l.box_json,l.variants_json,l.proposed,l.status,l.spread,l.language,l.not_on_page,
       a.text,a.unreadable,a.source,a.revision
     FROM ref_correct_lines l LEFT JOIN ref_correct_answers a ON a.round_id=l.round_id AND a.page_id=l.page_id AND a.n=l.n
     WHERE l.round_id=?1 AND l.page_id=?2 ORDER BY l.n`).bind(row.id, pageId).all<LineRow>();
@@ -106,7 +108,7 @@ export async function page(ctx: Ctx, roundId: string, pageId: string): Promise<R
       n: l.n, kind: l.kind, box: l.box_json ? JSON.parse(l.box_json) : null, variants: JSON.parse(l.variants_json),
       proposed: l.proposed, status: l.status, spread: l.spread,
       answer: l.source === null ? null : { text: l.text!, unreadable: l.unreadable === 1, source: l.source, revision: l.revision! },
-      language: l.language,
+      language: l.language, notOnPage: l.not_on_page === 1,
     })),
     next,
   };
@@ -175,7 +177,7 @@ export async function acceptAgreed(ctx: Ctx, roundId: string, pageId: string): P
   if (!PAGE_ID.test(pageId)) throw new HttpError(404, "not_found");
   const result = await ctx.env.DB.prepare(`INSERT INTO ref_correct_answers (round_id,page_id,n,text,unreadable,source,revision,saved_at)
     SELECT l.round_id,l.page_id,l.n,l.proposed,0,'bulk',1,?3 FROM ref_correct_lines l
-    WHERE l.round_id=?1 AND l.page_id=?2 AND l.status='agreed' AND l.language IS NULL
+    WHERE l.round_id=?1 AND l.page_id=?2 AND l.status='agreed' AND l.language IS NULL AND l.not_on_page = 0
       AND NOT EXISTS (SELECT 1 FROM ref_correct_pages p WHERE p.round_id=l.round_id AND p.page_id=l.page_id AND p.language IS NOT NULL)
       AND NOT EXISTS (SELECT 1 FROM ref_correct_answers a WHERE a.round_id=l.round_id AND a.page_id=l.page_id AND a.n=l.n)`)
     .bind(row.id, pageId, ctx.now).run();
@@ -212,4 +214,18 @@ export async function lineLanguage(ctx: Ctx, roundId: string, pageId: string, n:
     .bind(row.id, pageId, n, language, ctx.now).run();
   if (result.meta.changes !== 1) throw new HttpError(404, "not_found");
   return json({ language });
+}
+
+/** Marks one line as not on the page (the readers invented it), or back. Its saved answer stays as it is. */
+export async function notOnPage(ctx: Ctx, roundId: string, pageId: string, n: number): Promise<Response> {
+  const reviewerId = await owner(ctx, true);
+  const row = await ownRound(ctx, roundId, reviewerId);
+  if (row.status !== "open") throw new HttpError(409, "round_closed");
+  if (!PAGE_ID.test(pageId) || !Number.isSafeInteger(n) || n < 1) throw new HttpError(404, "not_found");
+  const { notOnPage: value } = await readJson(ctx.request);
+  if (typeof value !== "boolean") throw new HttpError(400, "invalid_not_on_page");
+  const result = await ctx.env.DB.prepare("UPDATE ref_correct_lines SET not_on_page=?4, not_on_page_at=?5 WHERE round_id=?1 AND page_id=?2 AND n=?3")
+    .bind(row.id, pageId, n, value ? 1 : 0, ctx.now).run();
+  if (result.meta.changes !== 1) throw new HttpError(404, "not_found");
+  return json({ notOnPage: value });
 }

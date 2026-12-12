@@ -423,6 +423,8 @@ main#app.task .state { padding-inline: 16px; }
 .rc-badge.arabic { border-color: var(--line-strong); color: var(--text); background: var(--bg); }
 .rc-note { padding: 6px 10px; border-radius: 6px; background: var(--accent-soft); }
 .rc-row.arabic textarea { opacity: .55; }
+.rc-row.absent textarea { text-decoration: line-through; opacity: .45; }
+.rc-badge.absent { border-style: dashed; }
 .rc-lines.arabic .rc-row { opacity: .7; }
 .rc-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; margin-bottom: 8px; }
 .rc-head p { flex-basis: 100%; margin: 0; }

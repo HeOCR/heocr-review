@@ -40,5 +40,10 @@
   "rc_page_arabic_unset": ["סימון הערבית בוטל", "Arabic mark removed"],
   "rc_line_arabic_hint": ["שורה בערבית: לא צריך טקסט עברי, והיא לא תיכלל בייחוס העברי", "Arabic line: needs no Hebrew text and stays out of the Hebrew reference"],
   "rc_line_arabic_set": ["שורה {n} סומנה כערבית", "Line {n} marked as Arabic"],
-  "rc_line_arabic_unset": ["סימון הערבית בשורה {n} בוטל", "Arabic mark removed from line {n}"]
+  "rc_line_arabic_unset": ["סימון הערבית בשורה {n} בוטל", "Arabic mark removed from line {n}"],
+  "rc_not_on_page": ["לא מופיע", "Not on the page"],
+  "rc_not_on_page_hint": ["הקוראים המציאו את השורה: היא לא מופיעה בתמונה ולא תיכלל בטקסט הייחוס", "The readers invented this line: it is not on the page and adds no text to the reference"],
+  "rc_not_on_page_set": ["שורה {n} סומנה כלא מופיעה בדף", "Line {n} marked as not on the page"],
+  "rc_not_on_page_unset": ["הסימון \"לא מופיע\" בשורה {n} בוטל", "\"Not on the page\" removed from line {n}"],
+  "rc_count_not_on_page": ["{n} לא מופיעות", "{n} not on the page"]
 }
