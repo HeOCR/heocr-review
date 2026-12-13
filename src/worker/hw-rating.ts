@@ -4,7 +4,7 @@
  * answers a whole session; an invited rater one batch of HW_BATCH_SIZE consecutive trials at a time, handed out by
  * coverage. Trials are answered in order, one D1 row per answer, with undo of the last answer.
  */
-import { HW_BATCH_SIZE, HW_FLAG_REASONS, HW_NOTE_MAX_LENGTH, HW_SCORES, HW_TIE, OCR_REFERENCE_WRONG, OCR_REVIEW_CHOICES, type HwBatch, type HwFlagReason, type HwHome, type HwInvite, type HwMode, type HwQueue, type HwTrial } from "../shared/hw_rating";
+import { DRAFT_WRONG, HW_BATCH_SIZE, HW_FIX_MAX_LENGTH, HW_FLAG_REASONS, HW_NOTE_MAX_LENGTH, HW_SCORES, HW_TIE, OCR_REVIEW_CHOICES, referenceWrongIndex, type HwBatch, type HwFlagReason, type HwHome, type HwInvite, type HwMode, type HwQueue, type HwTrial } from "../shared/hw_rating";
 import { TERMS_VERSION } from "../shared/terms";
 import { PAINT_MAX_BODY, paintDimensions, paintMask, readPaintStrokes } from "../shared/hw-paint";
 import { readSession } from "./auth/session";
@@ -112,7 +112,7 @@ async function swapped(session: string, reviewer: string, position: number): Pro
 
 interface TrialRow {
   position: number; kind: "pair" | "score"; unit: "glyph" | "line"; prompt: string | null;
-  mode: HwMode; reference_text: string | null; note: string | null; notes_enabled: number;
+  mode: HwMode; reference_text: string | null; note: string | null; fix_text: string | null; notes_enabled: number;
   paint_width: number | null; paint_height: number | null;
 }
 
@@ -121,6 +121,7 @@ function trialView(session: string, row: TrialRow, revision: number): HwTrial {
   return {
     position: row.position, revision, kind: row.kind, unit: row.unit, prompt: row.prompt,
     ...(row.mode === "pointed" || row.mode === "error_triage" ? { review: { mode: row.mode, reference: row.reference_text, note: row.note } } : {}),
+    ...(row.mode === "draft_check" ? { review: { mode: row.mode, reference: row.reference_text, note: row.note, fix: row.fix_text } } : {}),
     ...(row.mode === "paint" ? { paint: { width: row.paint_width!, height: row.paint_height!, text: row.reference_text } } : {}),
     ...(row.mode === "rating" && row.notes_enabled === 1 ? { note: row.note } : {}),
     images: row.kind === "pair" ? [`${base}/0`, `${base}/1`] : [`${base}/0`],
@@ -136,7 +137,7 @@ export async function hwState(db: D1Database, session: string, reviewer: string,
       completed: number; previous_revision: number | null; current_revision: number; next_revision: number;
     }>())!;
   const first = range.lo + head.completed;
-  const { results } = await db.prepare(`SELECT t.position, t.kind, t.unit, t.prompt, t.reference_text, s.mode, s.notes_enabled, a.note,
+  const { results } = await db.prepare(`SELECT t.position, t.kind, t.unit, t.prompt, t.reference_text, s.mode, s.notes_enabled, a.note, a.fix_text,
       CASE WHEN s.mode='paint' THEN json_extract(i.meta_json, '$.width') END AS paint_width,
       CASE WHEN s.mode='paint' THEN json_extract(i.meta_json, '$.height') END AS paint_height
     FROM hw_rating_trials t JOIN hw_rating_sessions s ON s.id=t.session_id
@@ -162,12 +163,13 @@ function revisionOf(value: unknown): number {
 export async function hwAnswer(db: D1Database, session: string, reviewer: string, range: HwRange, position: number,
   body: Record<string, unknown>, now: number) {
   const revision = revisionOf(body.revision);
-  const { latency_ms, value, skip, flag, flag_reason, note, note_only } = body;
+  const { latency_ms, value, skip, flag, flag_reason, note, note_only, fix } = body;
   if (typeof latency_ms !== "number" || !Number.isSafeInteger(latency_ms) || latency_ms < 0 || latency_ms > 86_400_000 ||
     (skip !== undefined && typeof skip !== "boolean") || (flag !== undefined && typeof flag !== "boolean") ||
     (flag_reason !== undefined && (flag !== true || !HW_FLAG_REASONS.includes(flag_reason as HwFlagReason))) ||
     (note !== undefined && (typeof note !== "string" || note.length > HW_NOTE_MAX_LENGTH)) ||
-    (note_only !== undefined && (note_only !== true || note === undefined || value !== undefined || skip !== undefined || flag !== undefined))) {
+    (note_only !== undefined && (note_only !== true || note === undefined || value !== undefined || skip !== undefined || flag !== undefined)) ||
+    (fix !== undefined && (typeof fix !== "string" || fix.length > HW_FIX_MAX_LENGTH || value !== DRAFT_WRONG))) {
     throw new HttpError(400, "invalid_answer");
   }
   const reason = flag === true && flag_reason !== undefined ? (flag_reason as HwFlagReason) : null;
@@ -175,12 +177,14 @@ export async function hwAnswer(db: D1Database, session: string, reviewer: string
     JOIN hw_rating_sessions s ON s.id=t.session_id WHERE t.session_id=?1 AND t.position=?2`)
     .bind(session, position).first<{ kind: "pair" | "score"; mode: HwMode; notes_enabled: number }>();
   if (!trial || trial.mode === "paint") throw new HttpError(404, "not_found");
-  if ((trial.mode !== "rating" && flag === true) || (trial.mode === "rating" && trial.notes_enabled !== 1 && note !== undefined)) {
+  if ((trial.mode !== "rating" && flag === true) || (trial.mode === "rating" && trial.notes_enabled !== 1 && note !== undefined) ||
+    (trial.mode !== "draft_check" && fix !== undefined)) {
     throw new HttpError(400, "invalid_answer");
   }
   const swap = trial.kind === "pair" ? await swapped(session, reviewer, position) : 0;
   let stored: number | null = null;
-  const referenceWrong = trial.mode === "error_triage" && value === OCR_REFERENCE_WRONG;
+  const referenceWrong = (trial.mode === "error_triage" || trial.mode === "draft_check") && value === referenceWrongIndex(trial.mode);
+  const fixText = typeof fix === "string" ? fix.normalize("NFC").trim() || null : null;
   if (skip === true || note_only === true) {
     if (value !== undefined) throw new HttpError(400, "invalid_answer");
   } else if (trial.mode !== "rating") {
@@ -197,17 +201,18 @@ export async function hwAnswer(db: D1Database, session: string, reviewer: string
   }
   // The position and revision predicates are in the write, so a retry or a stale tab cannot answer another trial.
   await db.prepare(`INSERT INTO hw_rating_answers
-    (session_id,rater_id,position,revision,value,skipped,flagged,flag_reason,swapped,latency_ms,answered_at,note,reference_wrong)
-    SELECT ?1,?2,?3,?4+1,?5,?6,?7,?13,?8,?9,?10,NULLIF(?14,''),?15
+    (session_id,rater_id,position,revision,value,skipped,flagged,flag_reason,swapped,latency_ms,answered_at,note,reference_wrong,fix_text)
+    SELECT ?1,?2,?3,?4+1,?5,?6,?7,?13,?8,?9,?10,NULLIF(?14,''),?15,?16
     WHERE ?3=?11+${doneSql("?11", "?12")} AND ?3<=?12 AND ?4=COALESCE(${revisionSql("?3")},0)
       AND EXISTS (SELECT 1 FROM hw_rating_sessions WHERE id=?1 AND status='open')
     ON CONFLICT(session_id,rater_id,position) DO UPDATE SET revision=excluded.revision, value=excluded.value,
       skipped=excluded.skipped, flagged=excluded.flagged, flag_reason=excluded.flag_reason, swapped=excluded.swapped,
       latency_ms=excluded.latency_ms, answered_at=excluded.answered_at, reference_wrong=excluded.reference_wrong,
+      fix_text=CASE WHEN ?17=1 THEN hw_rating_answers.fix_text ELSE excluded.fix_text END,
       note=CASE WHEN ?14 IS NULL THEN hw_rating_answers.note ELSE excluded.note END`)
     .bind(session, reviewer, position, revision, stored, skip === true ? 1 : 0, flag === true ? 1 : 0, swap,
       note_only ? null : latency_ms, note_only ? null : now, range.lo, range.hi, reason,
-      typeof note === "string" ? note.trim() : null, referenceWrong ? 1 : 0).run();
+      typeof note === "string" ? note.trim() : null, referenceWrong ? 1 : 0, fixText, note_only === true ? 1 : 0).run();
   return hwState(db, session, reviewer, range);
 }
 
@@ -259,7 +264,7 @@ export async function hwUndo(db: D1Database, session: string, reviewer: string, 
   body: Record<string, unknown>) {
   const revision = revisionOf(body.revision);
   await db.prepare(`UPDATE hw_rating_answers SET revision=revision+1, value=NULL, skipped=0, flagged=0, flag_reason=NULL,
-    latency_ms=NULL, answered_at=NULL, reference_wrong=0
+    latency_ms=NULL, answered_at=NULL, reference_wrong=0, fix_text=NULL
     WHERE session_id=?1 AND rater_id=?2 AND position=?3 AND revision=?4 AND answered_at IS NOT NULL
       AND ?3=?5+${doneSql("?5", "?6")}-1 AND ?3>=?5
       AND EXISTS (SELECT 1 FROM hw_rating_sessions WHERE id=?1 AND status='open')`)

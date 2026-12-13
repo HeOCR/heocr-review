@@ -39,6 +39,8 @@ export interface HwManifest {
   mode?: OcrReviewMode | "paint";
   cohort_sha256?: string;
   notes?: boolean;
+  /** draft_check only: every item is a line of this split, and a round never mixes DEV and TRAIN. */
+  split?: "dev" | "train";
   items: HwManifestItem[];
   trials: HwManifestTrial[];
 }
@@ -65,6 +67,9 @@ export function manifestProblems(raw: unknown): string[] {
 
   const mode = raw.mode as HwManifest["mode"];
   if (mode !== undefined && mode !== "paint" && !OCR_REVIEW_MODES.includes(mode)) return ["invalid review mode"];
+  if (mode === "draft_check" ? raw.split !== "dev" && raw.split !== "train" : raw.split !== undefined) {
+    problems.push(mode === "draft_check" ? "draft_check needs split dev or train" : "split is for draft_check rounds only");
+  }
   if (mode === "paint" && (typeof raw.cohort_sha256 !== "string" || !SHA.test(raw.cohort_sha256))) {
     problems.push("paint requires the original input cohort SHA-256");
   } else if (mode !== "paint" && raw.cohort_sha256 !== undefined) problems.push("cohort_sha256 is for paint rounds only");
@@ -86,7 +91,7 @@ export function manifestProblems(raw: unknown): string[] {
     if (item.meta !== undefined && !isObject(item.meta)) problems.push(`${at}.meta must be an object`);
     if (item.meta !== undefined && JSON.stringify(item.meta).length > 4000) problems.push(`${at}.meta is over 4,000 characters`);
     if (mode !== undefined) {
-      const split = mode === "error_triage" ? "dev" : "train";
+      const split = mode === "error_triage" ? "dev" : mode === "draft_check" ? String(raw.split) : "train";
       const meta = isObject(item.meta) ? item.meta : {};
       if (item.unit !== "line" || meta.split !== split || typeof meta.source_id !== "string" || !meta.source_id.trim()) {
         problems.push(`${at} needs a ${split.toUpperCase()} line and a source_id`);
@@ -137,7 +142,14 @@ export function manifestProblems(raw: unknown): string[] {
     if (mode === "pointed" && (typeof trial.prompt !== "string" || !trial.prompt.trim())) {
       problems.push(`${at} needs a pointed reading or label`);
     }
-    if (mode === "error_triage") {
+    if (mode === "draft_check") {
+      if (typeof trial.reference !== "string" || !trial.reference.trim() || trial.reference.length > 300) {
+        problems.push(`${at} needs a draft of 1–300 characters`);
+      } else if (trial.prompt !== undefined && (typeof trial.prompt !== "string" || trial.prompt.length > 300 ||
+          trial.prompt.normalize("NFC").trim() === trial.reference.normalize("NFC").trim())) {
+        problems.push(`${at} needs a HeOCR reading that differs from the draft`);
+      }
+    } else if (mode === "error_triage") {
       if (typeof trial.reference !== "string" || !trial.reference.trim() || trial.reference.length > 300) {
         problems.push(`${at} needs a reference of 1–300 characters`);
       } else if (typeof trial.prompt === "string" && trial.reference.normalize("NFC").trim() === trial.prompt.normalize("NFC").trim()) {
@@ -214,6 +226,7 @@ export interface OcrExportRow {
   rater_id: string;
   value: number | null;
   reference_wrong?: number;
+  fix_text?: string | null;
   skipped: number;
   note?: string | null;
   latency_ms: number | null;
@@ -294,11 +307,12 @@ export function ocrReviewExport(mode: OcrReviewMode, session: ExportSession, row
   });
   const judgments = rows.flatMap((row) => {
     if (row.answered_at === null || row.skipped) return [];
-    const choice = row.reference_wrong === 1 && mode === "error_triage" ? "reference_wrong"
+    const choice = row.reference_wrong === 1 && (mode === "error_triage" || mode === "draft_check") ? "reference_wrong"
       : row.value === null ? undefined : choices[row.value];
     if (choice === undefined) return [];
     counts[choice] = counts[choice]! + 1;
-    return [{ ...key(row), judgment: choice, note: row.note ?? null, latency_ms: row.latency_ms,
+    return [{ ...key(row), judgment: choice, ...(mode === "draft_check" ? { fix: row.fix_text ?? null } : {}),
+      note: row.note ?? null, latency_ms: row.latency_ms,
       answered_at: new Date(row.answered_at).toISOString() }];
   });
   return { schema: "ocr_review_decisions.v1", mode, session_id: session.id, manifest_sha256: session.manifest_sha256,

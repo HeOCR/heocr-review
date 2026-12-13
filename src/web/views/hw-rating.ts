@@ -5,7 +5,7 @@
  */
 import { diffText, sides } from "../../shared/diff";
 import type { PaintOutcome } from "../../shared/hw-paint";
-import { HW_FLAG_REASONS, HW_NOTE_MAX_LENGTH, HW_TIE, OCR_REVIEW_CHOICES, type HwBatch, type HwHome, type HwInvite, type HwQueue, type HwRosterEntry, type HwTrial } from "../../shared/hw_rating";
+import { HW_FIX_MAX_LENGTH, HW_FLAG_REASONS, HW_NOTE_MAX_LENGTH, HW_TIE, OCR_REVIEW_CHOICES, type HwBatch, type HwHome, type HwInvite, type HwQueue, type HwRosterEntry, type HwTrial } from "../../shared/hw_rating";
 import { ApiFailure, del, get, post } from "../api";
 import { bdi, h, mount } from "../dom";
 import { t, type StringKey } from "../i18n";
@@ -145,6 +145,8 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
   const cache = new Map<number, { abort: AbortController; urls: string[]; images: Promise<HTMLImageElement[]> }>();
   let disposed = false;
   let busy = false;
+  /** A typed fix survives saving a note on the same trial (the trial is drawn again). */
+  let keptFix: { position: number; text: string } | null = null;
   let keys: ((event: KeyboardEvent) => boolean) | null = null;
   let paintView: ReturnType<typeof paintEditor> | null = null;
 
@@ -204,6 +206,7 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
     const bar = h("div", { class: "ranking-bar" }, back, counter, undoButton);
     const buttons: HTMLButtonElement[] = [];
     let noteField: HTMLTextAreaElement | null = null;
+    let fixField: HTMLInputElement | null = null;
     let stalePaint = false;
 
     async function save(path: string, payload: unknown, savedNote?: string, shownAt?: number) {
@@ -212,6 +215,7 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
       paintView?.setBusy(true);
       buttons.forEach((b) => { b.disabled = true; });
       if (noteField) noteField.disabled = true;
+      if (fixField) fixField.disabled = true;
       if (undoButton) undoButton.disabled = true;
       status.textContent = "";
       try {
@@ -225,6 +229,7 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
         if (stalePaint) status.append(" ", h("button", { type: "button", class: "act quiet", onclick: () => void load() }, t("retry")));
         buttons.forEach((b) => { b.disabled = false; });
         if (noteField) noteField.disabled = false;
+        if (fixField) fixField.disabled = false;
         if (undoButton) undoButton.disabled = false;
       } finally {
         busy = false;
@@ -310,7 +315,19 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
     const review = trial.review;
     const evidence = review ? reviewEvidence(trial) : null;
     const pointed = review?.mode === "pointed";
-    const choices = review ? OCR_REVIEW_CHOICES[review.mode] : null;
+    const draft = review?.mode === "draft_check";
+    // A draft check offers "HeOCR is right" only when HeOCR read something.
+    const choices = review ? (OCR_REVIEW_CHOICES[review.mode] as readonly string[])
+      .filter((choice) => !(draft && choice === "reference_wrong" && !(trial.prompt ?? "").trim())) : null;
+    const fix = draft ? h("input", { id: "hw-fix", type: "text", dir: "rtl", lang: "he", maxlength: HW_FIX_MAX_LENGTH,
+      autocomplete: "off", spellcheck: "false", disabled: true,
+      value: keptFix?.position === trial.position ? keptFix.text : review?.fix ?? "" }) as HTMLInputElement : null;
+    keptFix = null;
+    fixField = fix;
+    const fixes = fix ? h("div", { class: "hw-notes ocr-fix" }, h("label", { for: "hw-fix" }, t("ocr_fix")), fix,
+      h("p", { class: "muted" }, t("ocr_fix_hint"))) : null;
+    const wrong = choices ? choices.indexOf("wrong") : -1;
+    const answer = (i: number) => send(draft && i === wrong && fix?.value.trim() ? { value: i, fix: fix.value } : { value: i });
     const heading = h("h1", { id: "hw-heading" }, t(review ? `ocr_${review.mode}_q` : pair ? "hw_pair_q" : "hw_score_q"));
     const prompt = !review && trial.prompt
       ? h("p", { class: "hw-prompt" }, t("hw_prompt", { text: "" }), h("bdi", { class: "hw-prompt-text", dir: "auto" }, trial.prompt))
@@ -327,6 +344,7 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
       button(t("ocr_save_note"), null, () => {
         if (shownAt === null) return;
         const value = note.value;
+        if (fixField) keptFix = { position: trial.position, text: fixField.value };
         void save(`${base}/t/${trial.position}/answer`,
           { revision: trial.revision, latency_ms: latency(), note_only: true, note: value }, value, shownAt);
       }, "act quiet")) : null;
@@ -356,7 +374,7 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
 
     status.textContent = t("loading");
     mount(root, bar, heading, ...(prompt ? [prompt] : []), stage, ...(evidence && !pointed ? [evidence] : []),
-      answers, extras, ...(notes ? [notes] : []), status, ...(hint ? [hint] : []));
+      answers, ...(fixes ? [fixes] : []), extras, ...(notes ? [notes] : []), status, ...(hint ? [hint] : []));
     const images = prefetch(trial);
     if (next) {
       const preload = prefetch(next);
@@ -377,8 +395,11 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
       } else {
         stage.append(h("figure", { class: "hw-sample" }, h("span", { class: "hw-image" }, ready[0]!)));
         if (choices) {
-          choices.forEach((choice, i) => answers.append(button(t(`ocr_${choice}`), String(i + 1), () => send({ value: i }),
-            choice === "reference_wrong" ? "act ocr-reference-wrong" : "act")));
+          choices.forEach((choice, i) => answers.append(button(t(draft && choice === "reference_wrong" ? "ocr_draft_heocr_right" : `ocr_${choice}` as StringKey),
+            String(i + 1), () => answer(i), choice === "reference_wrong" ? "act ocr-reference-wrong" : "act")));
+          fix?.addEventListener("keydown", (event) => {
+            if (event.key === "Enter" && !event.isComposing && fix.value.trim()) { event.preventDefault(); answer(wrong); }
+          });
         } else {
           SCORE_LABELS.forEach((label, i) => {
             const b = button("", String(i + 1), () => send({ value: i + 1 }), "act hw-scorebtn");
@@ -394,6 +415,7 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
         armed = true;
         shownAt = noteSavedAt ?? performance.now();
         if (noteField) noteField.disabled = busy;
+        if (fixField) fixField.disabled = busy;
         buttons.forEach((b) => { b.disabled = busy; });
         keys = (event) => {
           const k = event.key;
@@ -407,7 +429,7 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
           if (choices) {
             const index = /^[1-7]$/.test(k) ? Number(k) - 1 : -1;
             if (index < 0 || index >= choices.length) return false;
-            send({ value: index });
+            answer(index);
             return true;
           }
           if (k === "x" || k === "X" || event.code === "KeyX") { pick(true); return true; }
@@ -450,6 +472,7 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
 }
 
 function reviewEvidence(trial: HwTrial): HTMLElement {
+  const draft = trial.review?.mode === "draft_check";
   const reading = trial.prompt ?? "";
   const reference = trial.review?.reference;
   const panel = (label: StringKey, text: HTMLElement) =>
@@ -463,5 +486,5 @@ function reviewEvidence(trial: HwTrial): HTMLElement {
     op === "equal" ? text : h(op === "delete" ? "del" : "ins", {}, text)));
   return h("div", { class: "ocr-evidence" },
     panel("ocr_reading", reading ? highlighted(before) : h("span", {}, t("ocr_no_reading"))),
-    panel("ocr_reference", highlighted(after)));
+    panel(draft ? "ocr_draft" : "ocr_reference", highlighted(after)));
 }

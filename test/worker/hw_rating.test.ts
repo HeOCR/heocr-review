@@ -385,3 +385,45 @@ it("keeps OCR review private, saves notes without advancing and exports DEV refe
   }]);
   expect(() => devReferenceCorrections(meta, rows, [], stamp)).toThrow("DEV provenance");
 });
+
+it("draft check: right, wrong with a typed fix, or HeOCR right; a fix only goes with wrong and is kept over a note", async () => {
+  const f = await fixture();
+  const round = "draft-check-fixture";
+  const url = `/api/hw-rating/s/${round}`;
+  await env.DB.batch([
+    env.DB.prepare(`INSERT INTO hw_rating_sessions (id,title,manifest_sha256,status,trials,imported_at,mode,notes_enabled)
+      VALUES (?1,'Draft check',?2,'open',4,'2026-12-13','draft_check',1)`).bind(round, sha(4)),
+    ...[["", "אבג דה"], ["אבנ דה", "אבג דה"], ["וזח", "וזה"], ["טי", "כל"]].map(([reading, draft], i) => env.DB.prepare(`INSERT INTO hw_rating_trials
+      (session_id,position,trial_id,kind,unit,item_a,prompt,reference_text)
+      VALUES (?1,?2,?3,'score','line','l1',?4,?5)`).bind(round, i + 1, `line-${i + 1}`, reading, draft)),
+  ]);
+  const first = await f.state(f.request(url + "/next"));
+  expect(first.current).toMatchObject({ prompt: "", review: { mode: "draft_check", reference: "אבג דה", fix: null } });
+  const body = { revision: 0, latency_ms: 5 };
+  // A fix goes only with "wrong" (1), and only in a draft check.
+  expect((await f.request(url + "/t/1/answer", { body: { ...body, value: 0, fix: "אבג" } })).status).toBe(400);
+  expect((await f.request(url + "/t/1/answer", { body: { ...body, value: 1, fix: "x".repeat(301) } })).status).toBe(400);
+  expect((await f.request(url + "/t/1/answer", { body: { ...body, value: 3 } })).status).toBe(400);
+  expect((await f.request(base + "/t/1/answer", { body: { ...body, value: 1, fix: "א" } })).status).toBe(400);
+  await f.state(f.request(url + "/t/1/answer", { body: { ...body, value: 0 } }));
+  const kept = await f.state(f.request(url + "/t/2/answer", { body: { ...body, note_only: true, note: "faded" } }));
+  expect(kept.current).toMatchObject({ position: 2, revision: 1, review: { note: "faded", fix: null } });
+  const fixed = await f.state(f.request(url + "/t/2/answer", { body: { ...body, revision: 1, value: 1, fix: "  אבג דו  " } }));
+  expect(fixed).toMatchObject({ completed: 2, current: { position: 3 } });
+  const undone = await f.state(f.request(url + "/t/2/undo", { body: { revision: 2 } }));
+  expect(undone.current).toMatchObject({ position: 2, review: { fix: null, note: "faded" } });
+  await f.state(f.request(url + "/t/2/answer", { body: { ...body, revision: 3, value: 1, fix: "אבג דו" } }));
+  await f.state(f.request(url + "/t/3/answer", { body: { ...body, value: 2, note: "old spelling" } }));
+  await f.state(f.request(url + "/t/4/answer", { body: { ...body, value: 1 } }));
+  const rows = (await env.DB.prepare(OCR_EXPORT_SQL).bind(round).all<OcrExportRow>()).results;
+  const meta = { id: round, title: "Draft check", manifest_sha256: sha(4), trials: 4 };
+  const items = [{ item_id: "l1", unit: "line" as const, sha256: sha(5), meta_json: '{"split":"train","source_id":"p#1"}' }];
+  const out = ocrReviewExport("draft_check", meta, rows, items, new Date(0).toISOString());
+  expect(out.counts).toEqual({ correct: 1, wrong: 2, reference_wrong: 1 });
+  expect(out.judgments).toMatchObject([
+    { trial_id: "line-1", judgment: "correct", fix: null },
+    { trial_id: "line-2", judgment: "wrong", fix: "אבג דו", note: "faded" },
+    { trial_id: "line-3", judgment: "reference_wrong", fix: null, note: "old spelling" },
+    { trial_id: "line-4", judgment: "wrong", fix: null },
+  ]);
+});

@@ -114,7 +114,7 @@ async function main() {
   if (painter && !d1Query(t, `SELECT 1 FROM reviewers WHERE id=${lit(painter)} AND blocked=0`)[0]?.length) {
     throw new Error("paint reviewer does not have an active reviewer record");
   }
-  if (manifest.mode === "pointed" || manifest.mode === "error_triage") {
+  if (manifest.mode === "pointed" || manifest.mode === "error_triage" || manifest.mode === "draft_check") {
     const [prior] = d1Query<{ sha256: string; source_id: string | null }>(t,
       "SELECT sha256, json_extract(meta_json, '$.source_id') AS source_id FROM hw_rating_items");
     const priorHashes = new Set(prior?.map((item) => item.sha256));

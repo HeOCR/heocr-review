@@ -16,5 +16,10 @@
   "ocr_reference_wrong": ["HeOCR צודק – טקסט הייחוס שגוי", "HeOCR is right, the reference is wrong"],
   "ocr_note": ["הערה", "Note"],
   "ocr_save_note": ["שמירת הערה", "Save note"],
-  "ocr_note_saved": ["ההערה נשמרה", "Note saved"]
+  "ocr_note_saved": ["ההערה נשמרה", "Note saved"],
+  "ocr_draft_check_q": ["האם טקסט הטיוטה נכון?", "Is the draft text right?"],
+  "ocr_draft": ["טקסט הטיוטה", "Draft text"],
+  "ocr_draft_heocr_right": ["HeOCR צודק – הטיוטה שגויה", "HeOCR is right, the draft is wrong"],
+  "ocr_fix": ["תיקון (לא חובה)", "Fix (optional)"],
+  "ocr_fix_hint": ["אפשר לכתוב כאן את הנוסח הנכון ואז ללחוץ ״שגוי״ או Enter.", "You can type the right text here, then press Wrong or Enter."]
 }
