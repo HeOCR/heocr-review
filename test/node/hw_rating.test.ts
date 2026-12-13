@@ -116,3 +116,20 @@ it("draft check needs one declared split for every line, a draft, and a HeOCR re
     { trial_id: "t4", kind: "score", item_a: "b", prompt: "שלום", reference: "שלום" });
   expect(manifestProblems(sample).join("\n")).toMatch(/TRAIN line[\s\S]*needs a draft[\s\S]*differs from the draft/);
 });
+
+it("a DEV draft check shows every reserved line: a blank draft and a draft that agrees with HeOCR are allowed there only", () => {
+  const sample = {
+    schema: "hw_rating_manifest.v1",
+    mode: "draft_check",
+    split: "dev",
+    session_id: "draft-dev",
+    title: "Draft check, DEV",
+    items: [{ item_id: "a", unit: "line", path: "images/a.jpg", sha256: sha(7), meta: { split: "dev", source_id: "p#1" } },
+      { item_id: "b", unit: "line", path: "images/b.jpg", sha256: sha(8), meta: { split: "dev", source_id: "p#2" } }],
+    trials: [{ trial_id: "t1", kind: "score", item_a: "a", prompt: "", reference: "" },
+      { trial_id: "t2", kind: "score", item_a: "b", prompt: "שלום", reference: "שלום" }],
+  };
+  expect(manifestProblems(sample)).toEqual([]);
+  sample.items.forEach((item) => { item.meta.split = "train"; });
+  expect(manifestProblems({ ...sample, split: "train" }).join("\n")).toMatch(/needs a draft of 1–300[\s\S]*differs from the draft/);
+});
