@@ -3,7 +3,7 @@ import { hash } from "../contributor/config";
 import { assertSameOrigin, json, readBytes } from "../http";
 import { UnsupportedPhoto } from "../ph1/exif";
 import { sanitizePhoto } from "../ph1/photo";
-import { codeFor, coverKey, pdfKey, sheetKey } from "../../shared/public-handwriting";
+import { codeFor, coverKey, MAX_SHEETS, pdfKey, sheetKey, sheetSlot } from "../../shared/public-handwriting";
 import { COVER_MAX_AGE, dailyKey, EXPIRY, fail, headers, photoLimit, tokenFor, tokenNumber } from "./policy";
 
 export type Storage = { covers: R2Bucket; staging: R2Bucket };
@@ -69,19 +69,35 @@ export async function download(ctx: Ctx, key: string, storage: Storage) {
   } });
 }
 
-export async function upload(ctx: Ctx, key: string, storage: Storage, slot: "cover" | "sheet") {
+/** How many sheets a live code has, so the upload page can ask for each. Nothing else about the code is exposed. */
+export async function sheetCount(ctx: Ctx, key: string) {
+  const n = await tokenNumber(key, ctx.request.headers.get("x-hw-code"));
+  const sheets = await ctx.env.DB.prepare(`SELECT sheets FROM public_hw_codes WHERE n=? AND issued_at>? AND outcome IS NULL
+    AND delete_pending IS NULL`).bind(n, ctx.now - EXPIRY).first<number>("sheets");
+  if (!sheets) return fail(400, "invalid_code");
+  return json({ sheets }, 200, headers);
+}
+
+/** The cover, or sheet 1..5 of a code (sheet 1 is the slot "sheet", as before multi-sheet codes). */
+export async function upload(ctx: Ctx, key: string, storage: Storage, part: "cover" | number) {
   assertSameOrigin(ctx.request);
   if (ctx.request.headers.get("content-type") !== "application/octet-stream") return fail(415, "bad_photo");
   const n = await tokenNumber(key, ctx.request.headers.get("x-hw-code"));
   const db = ctx.env.DB;
   const code = codeFor(n);
-  const live = await db.prepare(`SELECT issued_at FROM public_hw_codes WHERE n=? AND issued_at>? AND outcome IS NULL
-    AND delete_pending IS NULL`).bind(n, ctx.now - EXPIRY).first();
+  const live = await db.prepare(`SELECT sheets FROM public_hw_codes WHERE n=? AND issued_at>? AND outcome IS NULL
+    AND delete_pending IS NULL`).bind(n, ctx.now - EXPIRY).first<{ sheets: number }>();
   if (!live) return fail(400, "invalid_code");
+  if (part !== "cover" && (!Number.isInteger(part) || part < 1 || part > Math.min(live.sheets, MAX_SHEETS))) {
+    return fail(400, "invalid_sheet");
+  }
+  const slot = part === "cover" ? "cover" : sheetSlot(part);
   const { day, client } = await dailyKey(ctx, key);
+  // The cover, each sheet, and two retries per address and day (4 for a one-sheet code, as before).
+  const cap = live.sheets + 3;
   const limit = await db.prepare(`INSERT INTO public_hw_daily(day,ip_key,uploads) VALUES(?,?,1)
-    ON CONFLICT(day,ip_key) DO UPDATE SET uploads=uploads+1 WHERE uploads<4 RETURNING uploads`)
-    .bind(day, client).first();
+    ON CONFLICT(day,ip_key) DO UPDATE SET uploads=uploads+1 WHERE uploads<? RETURNING uploads`)
+    .bind(day, client, cap).first();
   if (!limit) return fail(429, "daily_limit");
 
   let file: ReturnType<typeof sanitizePhoto>;
@@ -100,7 +116,7 @@ export async function upload(ctx: Ctx, key: string, storage: Storage, slot: "cov
     ) ON CONFLICT(n,slot) DO NOTHING RETURNING sha`)
     .bind(slot, sha, now, n, now - EXPIRY, n, sha, now - COVER_MAX_AGE).first();
   const bucket = slot === "cover" ? storage.covers : storage.staging;
-  const object = slot === "cover" ? coverKey(code) : sheetKey(code);
+  const object = part === "cover" ? coverKey(code) : sheetKey(code, part);
   if (!reserved) {
     const previous = await db.prepare("SELECT sha,finished_at FROM public_hw_slots WHERE n=? AND slot=?").bind(n, slot)
       .first<{ sha: string; finished_at: number | null }>();
@@ -108,7 +124,7 @@ export async function upload(ctx: Ctx, key: string, storage: Storage, slot: "cov
       const row = await db.prepare("SELECT replacement FROM public_hw_codes WHERE n=?").bind(n).first<number>("replacement");
       return json({ received: true, held: row === 1 }, 200, headers);
     }
-    // The two slots are immutable. Hold the original submission for the operator on a conflicting replacement,
+    // The slots are immutable. Hold the original submission for the operator on a conflicting replacement,
     // without keeping unaudited extra images or allowing changes to a cover already under decision.
     if (previous && previous.sha !== sha) {
       const held = await db.prepare(`UPDATE public_hw_codes SET replacement=1 WHERE n=?
@@ -150,7 +166,7 @@ export async function upload(ctx: Ctx, key: string, storage: Storage, slot: "cov
       audit_seq=CASE WHEN ? OR (SELECT COUNT(*) FROM public_hw_codes WHERE received_seq IS NOT NULL)<50
         THEN 1+COALESCE((SELECT MAX(audit_seq) FROM public_hw_codes),0) END
       WHERE n=? AND received_at IS NULL AND outcome IS NULL AND delete_pending IS NULL
-        AND (SELECT COUNT(*) FROM public_hw_slots WHERE n=? AND finished_at IS NOT NULL)=2`)
+        AND (SELECT COUNT(*) FROM public_hw_slots WHERE n=? AND finished_at IS NOT NULL)=1+sheets`)
       .bind(now, Number(selected), n, n),
     db.prepare("SELECT replacement FROM public_hw_codes WHERE n=?").bind(n),
   ]);

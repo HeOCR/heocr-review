@@ -3,7 +3,7 @@ import { hash } from "../contributor/config";
 import { json, readBytes, readJson } from "../http";
 import { sanitizePhoto } from "../ph1/photo";
 import { UnsupportedPhoto } from "../ph1/exif";
-import { ASSENT_SHA, LINE_SHA, METHOD, cleanKey, codeFor, coverKey, linesKey, sheetKey } from "../../shared/public-handwriting";
+import { ASSENT_SHA, LINE_SHA, METHOD, SHEETS, cleanKey, codeFor, coverKey, linesKey, sheetKey, sheetSlot } from "../../shared/public-handwriting";
 import type { Storage } from "./contribution";
 import { COVER_MAX_AGE, DAY, digest, fail, headers, photoLimit, type Role } from "./policy";
 
@@ -24,7 +24,10 @@ export async function finishDeletion(db: D1Database, storage: Storage, n: number
   if (!pending) return;
   const code = codeFor(n);
   await remove(storage.covers, coverKey(code));
-  if (pending !== "accepted" && pending !== "held") await remove(storage.staging, sheetKey(code), cleanKey(code));
+  // Every possible sheet of the code, so a multi-sheet code leaves nothing behind.
+  if (pending !== "accepted" && pending !== "held") {
+    await remove(storage.staging, ...SHEETS.flatMap((sheet) => [sheetKey(code, sheet), cleanKey(code, sheet)]));
+  }
   await db.prepare(`UPDATE public_hw_codes SET outcome=?,delete_pending=NULL,cover_deleted_at=?
     WHERE n=? AND delete_pending=?`).bind(pending, now, n, pending).run();
 }
@@ -124,13 +127,20 @@ export async function stats(ctx: Ctx) {
 }
 
 async function accepted(ctx: Ctx, n: number) {
-  const row = await ctx.env.DB.prepare(`SELECT split, pdf_sha, lines_sha, received_at, clean_sha
+  const row = await ctx.env.DB.prepare(`SELECT split, pdf_sha, lines_sha, received_at, clean_sha, sheets
     FROM public_hw_codes WHERE n=? AND outcome='accepted' AND delete_pending IS NULL AND cover_deleted_at IS NOT NULL`)
-    .bind(n).first<{split: string; pdf_sha: string; lines_sha: string; received_at: number; clean_sha: string | null}>();
+    .bind(n).first<{split: string; pdf_sha: string; lines_sha: string; received_at: number; clean_sha: string | null; sheets: number}>();
   return row ?? fail(404, "not_found");
 }
 
-export async function intake(ctx: Ctx, storage: Storage, n: number, action: string) {
+/** A sheet's clean crop hash: sheet 1 on the code row (as before), sheets 2-5 on their slot rows. */
+async function cleanShaOf(ctx: Ctx, n: number, sheet: number, codeSha: string | null) {
+  if (sheet === 1) return codeSha;
+  return ctx.env.DB.prepare("SELECT clean_sha FROM public_hw_slots WHERE n=? AND slot=?").bind(n, sheetSlot(sheet))
+    .first<string | null>("clean_sha");
+}
+
+export async function intake(ctx: Ctx, storage: Storage, n: number, action: string, sheet = 1) {
   const code = codeFor(n);
   if (action === "withdraw" && ctx.request.method === "POST") {
     const row = await ctx.env.DB.prepare(`UPDATE public_hw_codes SET delete_pending='withdrawn'
@@ -150,18 +160,21 @@ export async function intake(ctx: Ctx, storage: Storage, n: number, action: stri
     return json({ discarded: true }, 200, headers);
   }
   const row = await accepted(ctx, n);
-  if (ctx.request.method === "GET" && action === "sheet") return photo(storage.staging, sheetKey(code));
+  if (sheet > row.sheets) return fail(404, "not_found");
+  if (ctx.request.method === "GET" && action === "sheet") return photo(storage.staging, sheetKey(code, sheet));
   if (ctx.request.method === "GET" && action === "clean") {
-    if (!row.clean_sha) return fail(404, "not_found");
-    return photo(storage.staging, cleanKey(code));
+    if (!await cleanShaOf(ctx, n, sheet, row.clean_sha)) return fail(404, "not_found");
+    return photo(storage.staging, cleanKey(code, sheet));
   }
   if (ctx.request.method === "GET" && action === "record") {
     const prompts = await storage.staging.get(linesKey(code));
-    if (!prompts || prompts.size > 8192) return fail(503, "prompts_unavailable");
+    if (!prompts || prompts.size > 65536) return fail(503, "prompts_unavailable");
     const body = await prompts.text();
     if (await hash(body) !== row.lines_sha) return fail(503, "prompts_unavailable");
     const { clean_sha, ...record } = row;
-    return json({ code, ...record, clean_sha256: clean_sha, lines: JSON.parse(body) as string[],
+    // Lines are in sheet order, ten per sheet; sheet_clean_sha256[k-1] is sheet k's crop (null until it is cleaned).
+    const crops = await Promise.all(SHEETS.filter((k) => k <= row.sheets).map((k) => cleanShaOf(ctx, n, k, clean_sha)));
+    return json({ code, ...record, clean_sha256: clean_sha, sheet_clean_sha256: crops, lines: JSON.parse(body) as string[],
       consent: { text_sha256: ASSENT_SHA, template_sha256: LINE_SHA, method: METHOD, decision: "accept",
         received_date: new Date(row.received_at).toISOString().slice(0, 10) } }, 200, headers);
   }
@@ -176,8 +189,8 @@ export async function intake(ctx: Ctx, storage: Storage, n: number, action: stri
     }
     if (file.mime !== "image/png" && file.mime !== "image/jpeg") return fail(415, "bad_photo");
     const sha = await hash(file.bytes as Uint8Array<ArrayBuffer>);
-    const key = cleanKey(code);
-    const raw = await storage.staging.head(sheetKey(code));
+    const key = cleanKey(code, sheet);
+    const raw = await storage.staging.head(sheetKey(code, sheet));
     if (!raw && !await storage.staging.head(key)) return fail(404, "not_found");
     const sourceSha = raw?.customMetadata?.sha;
     if (sourceSha === sha) return fail(409, "crop_unchanged");
@@ -193,9 +206,13 @@ export async function intake(ctx: Ctx, storage: Storage, n: number, action: stri
       if (put) await remove(storage.staging, key);
       throw error;
     }
-    await remove(storage.staging, sheetKey(code));
-    const finalized = await ctx.env.DB.prepare(`UPDATE public_hw_codes SET clean_sha=?
-      WHERE n=? AND outcome='accepted' AND delete_pending IS NULL RETURNING n`).bind(sha, n).first();
+    await remove(storage.staging, sheetKey(code, sheet));
+    const finalized = sheet === 1
+      ? await ctx.env.DB.prepare(`UPDATE public_hw_codes SET clean_sha=?
+        WHERE n=? AND outcome='accepted' AND delete_pending IS NULL RETURNING n`).bind(sha, n).first()
+      : await ctx.env.DB.prepare(`UPDATE public_hw_slots SET clean_sha=? WHERE n=? AND slot=? AND EXISTS (
+        SELECT 1 FROM public_hw_codes WHERE n=? AND outcome='accepted' AND delete_pending IS NULL) RETURNING n`)
+        .bind(sha, n, sheetSlot(sheet), n).first();
     if (!finalized) {
       if (put) await remove(storage.staging, key);
       return fail(409, "not_pending");
@@ -212,8 +229,14 @@ async function devExclusions(ctx: Ctx) {
     FROM public_hw_codes c LEFT JOIN public_hw_slots s ON s.n=c.n AND s.slot='sheet' AND s.finished_at IS NOT NULL
     WHERE c.n>? AND c.split='dev' AND c.issued_at IS NOT NULL ORDER BY c.n LIMIT 100`)
     .bind(after).all<{ n: number; clean_sha: string | null; upload_sha: string | null }>();
+  // Sheets 2-5 of a multi-sheet DEV code, so every uploaded or cropped sheet of it can be excluded.
+  const extra = results.length ? (await ctx.env.DB.prepare(`SELECT n, slot, sha, clean_sha FROM public_hw_slots
+    WHERE n BETWEEN ? AND ? AND slot LIKE 'sheet_' AND finished_at IS NOT NULL ORDER BY n, slot`)
+    .bind(results[0]!.n, results.at(-1)!.n).all<{ n: number; slot: string; sha: string; clean_sha: string | null }>()).results : [];
   return json({ rows: results.map(row => ({
     code: codeFor(row.n), upload_sha256: row.upload_sha, crop_sha256: row.clean_sha,
+    ...(extra.some((x) => x.n === row.n) ? { extra_sheets: extra.filter((x) => x.n === row.n).map((x) => ({
+      sheet: Number(x.slot.slice(5)), upload_sha256: x.sha, crop_sha256: x.clean_sha })) } : {}),
   })), next: results.length === 100 ? results.at(-1)?.n : null }, 200, headers);
 }
 
@@ -232,11 +255,13 @@ export async function operator(ctx: Ctx, storage: Storage, who: Role) {
     return json({ codes: results.map(({ n }) => codeFor(n)), next: results.length === 100 ? results.at(-1)?.n : null }, 200, headers);
   }
   if (who !== "intake" && method === "GET" && pathname === "/api/write/operator/queue") return queue(ctx, who);
-  const match = /^\/api\/write\/operator\/(HW\d{4,6})\/(cover|decision|sheet|clean|record|withdraw|discard)$/.exec(pathname);
+  const match = /^\/api\/write\/operator\/(HW\d{4,6})\/(cover|decision|sheet|clean|record|withdraw|discard)(?:\/([2-5]))?$/.exec(pathname);
   if (!match) return fail(404, "not_found");
   const n = Number(match[1]!.slice(2));
   if (codeFor(n) !== match[1]) return fail(404, "not_found");
-  if (who === "intake") return intake(ctx, storage, n, match[2]!);
+  // A sheet number only goes with a sheet or its clean crop.
+  if (match[3] && match[2] !== "sheet" && match[2] !== "clean") return fail(404, "not_found");
+  if (who === "intake") return intake(ctx, storage, n, match[2]!, match[3] ? Number(match[3]) : 1);
   if (method === "GET" && match[2] === "cover") return openCover(ctx, storage, who, n);
   if (method === "POST" && match[2] === "decision") return decide(ctx, storage, who, n);
   return fail(404, "not_found");

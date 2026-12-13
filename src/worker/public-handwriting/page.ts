@@ -47,6 +47,7 @@ export function volunteerPage(upload: boolean) {
       autocomplete="off" autocapitalize="off" spellcheck="false"></label>
     <label>${escape(copy.coverPhoto)}<input required id="cover" type="file" accept="image/jpeg,image/png,image/heic,.heic"></label>
     <label>${escape(copy.sheetPhoto)}<input required id="sheet" type="file" accept="image/jpeg,image/png,image/heic,.heic"></label>
+    <div id="more-sheets"></div>
     <p>${escape(copy.fileRules)}</p>
     <button>${escape(copy.send)}</button></form>${privacy}`, "public-hw");
   return document(copy.title, `<p>${escape(copy.intro)}</p>${adults}${common}<p>${escape(copy.steps)}</p>
@@ -130,24 +131,65 @@ if (get("upload")) {
     code.value = fragment;
     history.replaceState(null, "", location.pathname);
   } else if (tokenPattern.test(state?.token) && state.expires > Date.now()) code.value = state.token;
-  let cover, sheet;
+  // A multi-sheet code asks for a photo of each sheet; only the count comes from the server.
+  let sheets = 1, asked = "";
+  const sheetLabel = get("sheet").closest("label").firstChild;
+  const numbered = (k) => copy.sheetPhotoOf.replace("{k}", String(k)).replace("{n}", String(sheets));
+  let loading = Promise.resolve();
+  // One request per code; a submit waits for the same request, so it never sends with the sheet count unknown.
+  function askSheets() {
+    const token = code.value.trim();
+    if (!tokenPattern.test(token)) return Promise.resolve();
+    if (token !== asked) {
+      asked = token;
+      loading = loadSheets(token);
+    }
+    return loading;
+  }
+  async function loadSheets(token) {
+    try {
+      sheets = (await (await request("sheets", { headers: { "x-hw-code": token } })).json()).sheets;
+    } catch (error) {
+      asked = "";
+      throw error;
+    }
+    sheetLabel.textContent = sheets > 1 ? numbered(1) : copy.sheetPhoto;
+    const more = get("more-sheets");
+    more.replaceChildren();
+    for (let k = 2; k <= sheets; k++) {
+      const input = document.createElement("input");
+      Object.assign(input, { required: true, id: "sheet" + k, type: "file", accept: "image/jpeg,image/png,image/heic,.heic" });
+      const label = document.createElement("label");
+      label.append(numbered(k), input);
+      more.append(label);
+    }
+  }
+  code.addEventListener("change", () => { askSheets().catch(() => {}); });
+  askSheets().catch(() => {});
+  let chosen = [];
   const sent = new Set();
   get("upload").addEventListener("submit", (event) => {
     event.preventDefault();
     run(event.submitter, async () => {
       const token = code.value.trim();
       if (!tokenPattern.test(token)) throw new Error(copy.badCode);
-      if (cover !== get("cover").files[0] || sheet !== get("sheet").files[0]) sent.clear();
-      cover = get("cover").files[0];
-      sheet = get("sheet").files[0];
-      if (!cover || !sheet) throw new Error(copy.badPhoto);
-      if (Math.max(cover.size, sheet.size) > 15 * 1024 * 1024) throw new Error(copy.tooLarge);
-      if (cover === sheet) throw new Error(copy.badPhoto);
+      await askSheets();
+      const files = [get("cover").files[0], get("sheet").files[0]];
+      const slots = ["cover", "sheet"];
+      for (let k = 2; k <= sheets; k++) {
+        files.push(get("sheet" + k)?.files[0]);
+        slots.push("sheet/" + k);
+      }
+      if (files.length !== chosen.length || files.some((file, i) => file !== chosen[i])) sent.clear();
+      chosen = files;
+      if (files.some((file) => !file)) throw new Error(copy.badPhoto);
+      if (Math.max(...files.map((file) => file.size)) > 15 * 1024 * 1024) throw new Error(copy.tooLarge);
+      if (new Set(files).size !== files.length) throw new Error(copy.badPhoto);
       let held = false;
-      for (const [slot, file] of [["cover", cover], ["sheet", sheet]]) {
+      for (const [i, slot] of slots.entries()) {
         const mark = token + ":" + slot;
         if (sent.has(mark)) continue;
-        const result = await request("upload/" + slot, { method: "POST", body: file, headers: {
+        const result = await request("upload/" + slot, { method: "POST", body: files[i], headers: {
           "content-type": "application/octet-stream", "x-hw-code": token,
         } });
         held ||= (await result.json()).held;

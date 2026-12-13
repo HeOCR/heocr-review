@@ -44,6 +44,35 @@ a later screen finds overlapping), set `pulled_at` to the current time with
 read the row back, and delete its two staging objects. The issuer skips a
 pulled code.
 
+## Multi-sheet codes
+
+A code may have 1 to 5 sheets of ten printed lines (`public_hw_codes.sheets`,
+default 1): one code, one person. Each sheet page prints "דף k מתוך N" and the
+code in its left margin. The upload page asks the server for the count
+(`GET /api/write/sheets`) and shows one photo field per sheet. Sheet 1 keeps the
+`sheet` slot and key; sheets 2–5 use `POST /api/write/upload/sheet/k`, slot
+`sheetk` and key `public-hw/sheets/HWnnnn-k`. A code is received once the cover
+and every sheet are in. The per-address daily cap is the sheet count plus
+three (four for a one-sheet code, as before). Intake crops one sheet at a time
+(`intake.py --sheet k`). The record lists lines in sheet order, ten per
+sheet, and `sheet_clean_sha256`. A withdrawal or rejection deletes every sheet
+and crop.
+
+To give an issued code more sheets before anything is uploaded, reissue it.
+The code, its split and its upload token stay the same, and it keeps its own
+ten lines as sheet 1. Each further sheet takes the ten screened lines of a
+donor: a registered code of the same split that was never issued. The donor is
+pulled, its prompt hashes move to the reissued code and its staged files are
+deleted, so no line goes to two codes:
+
+    npx tsx scripts/public-handwriting/reissue.ts prepare --code HW0001 --donors HW0326,HW0327 --out DIR
+    python3 scripts/public-handwriting/render.py --reissue-code HW0001 --reissue-token TOKEN \
+      --reissue-lines DIR/lines.json --out DIR/render
+    npx tsx scripts/public-handwriting/reissue.ts apply --bundle DIR --yes-production
+
+Tell eval which codes were reissued and pulled (an amendment notice). A TRAIN
+reissue does not wait on eval.
+
 ## Provision and release
 
 Add two permanent private R2 bindings to the launch configuration
