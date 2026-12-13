@@ -20,6 +20,6 @@
   "ocr_draft_check_q": ["האם טקסט הטיוטה נכון?", "Is the draft text right?"],
   "ocr_draft": ["טקסט הטיוטה", "Draft text"],
   "ocr_draft_heocr_right": ["HeOCR צודק – הטיוטה שגויה", "HeOCR is right, the draft is wrong"],
-  "ocr_fix": ["תיקון (לא חובה)", "Fix (optional)"],
-  "ocr_fix_hint": ["אפשר לכתוב כאן את הנוסח הנכון ואז ללחוץ ״שגוי״ או Enter.", "You can type the right text here, then press Wrong or Enter."]
+  "ocr_fix": ["תיקון הטיוטה (לא חובה)", "Fix the draft (optional)"],
+  "ocr_fix_hint": ["אפשר לתקן כאן את הטיוטה ואז ללחוץ ״שגוי״ או Enter: הנוסח המתוקן יישמר.", "You can correct the draft here, then press Wrong or Enter: the corrected text is saved."]
 }

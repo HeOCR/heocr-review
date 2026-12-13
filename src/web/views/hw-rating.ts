@@ -206,7 +206,7 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
     const bar = h("div", { class: "ranking-bar" }, back, counter, undoButton);
     const buttons: HTMLButtonElement[] = [];
     let noteField: HTMLTextAreaElement | null = null;
-    let fixField: HTMLInputElement | null = null;
+    let fixField: HTMLTextAreaElement | null = null;
     let stalePaint = false;
 
     async function save(path: string, payload: unknown, savedNote?: string, shownAt?: number) {
@@ -319,15 +319,17 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
     // A draft check offers "HeOCR is right" only when HeOCR read something.
     const choices = review ? (OCR_REVIEW_CHOICES[review.mode] as readonly string[])
       .filter((choice) => !(draft && choice === "reference_wrong" && !(trial.prompt ?? "").trim())) : null;
-    const fix = draft ? h("input", { id: "hw-fix", type: "text", dir: "rtl", lang: "he", maxlength: HW_FIX_MAX_LENGTH,
-      autocomplete: "off", spellcheck: "false", disabled: true,
-      value: keptFix?.position === trial.position ? keptFix.text : review?.fix ?? "" }) as HTMLInputElement : null;
+    const fix = draft ? h("textarea", { id: "hw-fix", rows: 2, dir: "rtl", lang: "he", maxlength: HW_FIX_MAX_LENGTH,
+      autocomplete: "off", spellcheck: "false", disabled: true },
+      keptFix?.position === trial.position ? keptFix.text : review?.fix ?? review?.reference ?? "") as HTMLTextAreaElement : null;
     keptFix = null;
     fixField = fix;
     const fixes = fix ? h("div", { class: "hw-notes ocr-fix" }, h("label", { for: "hw-fix" }, t("ocr_fix")), fix,
       h("p", { class: "muted" }, t("ocr_fix_hint"))) : null;
     const wrong = choices ? choices.indexOf("wrong") : -1;
-    const answer = (i: number) => send(draft && i === wrong && fix?.value.trim() ? { value: i, fix: fix.value } : { value: i });
+    // The fix field starts with the draft: an edited draft goes with "wrong" as the fix, an unchanged one does not.
+    const edited = () => !!fix && !!fix.value.trim() && fix.value.normalize("NFC").trim() !== (review?.reference ?? "").normalize("NFC").trim();
+    const answer = (i: number) => send(draft && i === wrong && edited() ? { value: i, fix: fix!.value } : { value: i });
     const heading = h("h1", { id: "hw-heading" }, t(review ? `ocr_${review.mode}_q` : pair ? "hw_pair_q" : "hw_score_q"));
     const prompt = !review && trial.prompt
       ? h("p", { class: "hw-prompt" }, t("hw_prompt", { text: "" }), h("bdi", { class: "hw-prompt-text", dir: "auto" }, trial.prompt))
@@ -398,7 +400,7 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
           choices.forEach((choice, i) => answers.append(button(t(draft && choice === "reference_wrong" ? "ocr_draft_heocr_right" : `ocr_${choice}` as StringKey),
             String(i + 1), () => answer(i), choice === "reference_wrong" ? "act ocr-reference-wrong" : "act")));
           fix?.addEventListener("keydown", (event) => {
-            if (event.key === "Enter" && !event.isComposing && fix.value.trim()) { event.preventDefault(); answer(wrong); }
+            if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); if (edited()) answer(wrong); }
           });
         } else {
           SCORE_LABELS.forEach((label, i) => {
@@ -482,9 +484,14 @@ function reviewEvidence(trial: HwTrial): HTMLElement {
       panel("ocr_label", h("bdi", { class: "ocr-pointed-label", dir: "rtl", lang: "he" }, reading.normalize("NFC"))));
   }
   const { before, after } = sides(diffText(reading.normalize("NFC"), reference.normalize("NFC")));
+  // In a draft check the draft comes first, and the differences are marked only when the two readings are close:
+  // marking every letter of a far-off reading hides the draft.
+  const same = after.reduce((n, run) => n + (run.op === "equal" ? run.text.length : 0), 0);
+  const mark = !draft || same >= 0.5 * Math.max(1, reference.length);
   const highlighted = (runs: typeof before) => h("bdi", { dir: "rtl" }, ...runs.map(({ op, text }) =>
-    op === "equal" ? text : h(op === "delete" ? "del" : "ins", {}, text)));
-  return h("div", { class: "ocr-evidence" },
-    panel("ocr_reading", reading ? highlighted(before) : h("span", {}, t("ocr_no_reading"))),
-    panel(draft ? "ocr_draft" : "ocr_reference", highlighted(after)));
+    op === "equal" || !mark ? text : h(op === "delete" ? "del" : "ins", {}, text)));
+  const readingPanel = panel("ocr_reading", reading ? highlighted(before) : h("span", {}, t("ocr_no_reading")));
+  const referencePanel = panel(draft ? "ocr_draft" : "ocr_reference", highlighted(after));
+  return draft ? h("div", { class: "ocr-evidence ocr-draft-check" }, referencePanel, readingPanel)
+    : h("div", { class: "ocr-evidence" }, readingPanel, referencePanel);
 }
