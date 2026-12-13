@@ -70,7 +70,10 @@ def main():
     parser.add_argument("--model-sha256", required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--local", action="store_true")
+    parser.add_argument("--sheet", type=int, default=1, help="sheet 1-5 of a multi-sheet code (each is cropped on its own)")
     a = parser.parse_args()
+    if not 1 <= a.sheet <= 5:
+        parser.error("--sheet is 1 to 5")
     if not re.fullmatch(r"HW\d{4,6}", a.code) or not re.fullmatch(r"[0-9a-f]{64}", a.model_sha256):
         parser.error("invalid code or model SHA-256")
     if a.out.exists():
@@ -92,7 +95,13 @@ def main():
             return body, res.headers.get_content_type()
 
     record = json.loads(request("record")[0])
-    original, kind = request("sheet")
+    sheets = record.get("sheets", 1)
+    if a.sheet > sheets:
+        parser.error(f"{a.code} has {sheets} sheet(s)")
+    # Sheet k holds lines 10(k-1)+1 .. 10k of the code; sheet 1 keeps the original routes.
+    suffix = "" if a.sheet == 1 else f"/{a.sheet}"
+    given = record["lines"][10 * (a.sheet - 1):10 * a.sheet]
+    original, kind = request("sheet" + suffix)
     if kind == "image/heic":
         from pillow_heif import register_heif_opener
         register_heif_opener()
@@ -100,17 +109,21 @@ def main():
         if opened.width * opened.height > 50_000_000:
             raise ValueError("image dimensions exceed intake limit")
         page = page_crop(ImageOps.exif_transpose(opened).convert("RGB"), json.loads(a.corners))
-    crops = crop_lines(page, len(record["lines"]), json.loads(a.bands) if a.bands else None)
+    crops = crop_lines(page, len(given), json.loads(a.bands) if a.bands else None)
     import onnxruntime
     from heocr.ocr.crnn import CrnnReader
     onnxruntime.disable_telemetry_events()
     reader = CrnnReader(a.model, a.model_sha256)
     guesses = reader.recognize_many(crops)
-    keep = [i for i, (guess, line) in enumerate(zip(guesses, record["lines"], strict=True))
+    keep = [i for i, (guess, line) in enumerate(zip(guesses, given, strict=True))
             if guess and norm(guess) == norm(line)]
     if len(keep) < (len(crops) + 1) // 2:
-        request("discard", method="POST")
-        print(f"{a.code}: dropped ({len(keep)}/{len(crops)} matched)")
+        if sheets == 1:
+            request("discard", method="POST")
+            print(f"{a.code}: dropped ({len(keep)}/{len(crops)} matched)")
+        else:
+            # One weak sheet does not drop the person's other sheets; discard the code by hand if all are weak.
+            print(f"{a.code} sheet {a.sheet}: skipped ({len(keep)}/{len(crops)} matched)")
         return
 
     png = BytesIO()
@@ -125,16 +138,16 @@ def main():
         path = f"line-{i+1:02d}.png"
         crop = crops[i]
         Image.frombytes("RGB", crop.size, crop.tobytes()).save(a.out / path)
-        lines.append({"line": i + 1, "image": path, "text": record["lines"][i]})
-    result = json.loads(request("clean", cropped, "PUT")[0])
-    retained, _ = request("clean")
+        lines.append({"line": i + 1, "image": path, "text": given[i]})
+    result = json.loads(request("clean" + suffix, cropped, "PUT")[0])
+    retained, _ = request("clean" + suffix)
     if hashlib.sha256(retained).hexdigest() != result["sha256"]:
         raise ValueError("clean sheet failed read-back")
     # The manifest is written last. An incomplete local export is never a dataset input.
     record.pop("lines")
-    record.update(clean_sha256=result["sha256"], recognizer_sha256=a.model_sha256, lines=lines)
+    record.update(sheet=a.sheet, clean_sha256=result["sha256"], recognizer_sha256=a.model_sha256, lines=lines)
     (a.out / "manifest.json").write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    print(f"{a.code}: kept {len(lines)}/{len(crops)} matching lines")
+    print(f"{a.code} sheet {a.sheet}: kept {len(lines)}/{len(crops)} matching lines")
 
 
 if __name__ == "__main__":

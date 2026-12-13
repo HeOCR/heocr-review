@@ -1,7 +1,7 @@
 import type { Ctx } from "../api";
 import { canonicalContributorOrigin } from "../contributor/config";
 import type { Env } from "../env";
-import { availability, download, issue, upload } from "./contribution";
+import { availability, download, issue, sheetCount, upload } from "./contribution";
 import { operatorPage, operatorScript, volunteerPage, volunteerScript } from "./page";
 import { operator, sweep } from "./operator";
 import { fail, role, textResponse } from "./policy";
@@ -37,11 +37,14 @@ export async function publicHw(ctx: Ctx) {
     if (path === "/write/public-hw.js") return textResponse(volunteerScript, "application/javascript; charset=utf-8");
     if (path === "/api/write/pdf") return download(ctx, key, storage);
     if (path === "/api/write/availability") return availability(ctx);
+    if (path === "/api/write/sheets") return sheetCount(ctx, key);
   }
   if (request.method === "POST") {
     if (path === "/api/write/issue") return issue(ctx, key);
     if (path === "/api/write/upload/cover") return upload(ctx, key, storage, "cover");
-    if (path === "/api/write/upload/sheet") return upload(ctx, key, storage, "sheet");
+    if (path === "/api/write/upload/sheet") return upload(ctx, key, storage, 1);
+    const sheet = /^\/api\/write\/upload\/sheet\/([2-5])$/.exec(path);
+    if (sheet) return upload(ctx, key, storage, Number(sheet[1]));
   }
   return fail(404, "not_found");
 }

@@ -197,3 +197,52 @@ it("renders the approved Hebrew notice on the site privacy page", async () => {
   expect(page).toContain(copy.irreversible);
   expect(page).not.toContain('id="public-handwriting-privacy-he" hidden');
 });
+
+it("a multi-sheet code takes the cover and every sheet, then hands each sheet and its crop to intake", async () => {
+  const twenty = JSON.stringify(Array.from({ length: 20 }, (_, i) => `Invented prompt ${i + 1}`));
+  await cfg.DB.prepare("UPDATE public_hw_codes SET sheets=2, lines_sha=? WHERE n=1").bind(await hash(twenty)).run();
+  await cfg.PUBLIC_HW_STAGING!.put(linesKey("HW0001"), twenty);
+  const { token } = await (await issue()).json() as { token: string };
+  expect(await (await call("/api/write/sheets", { headers: { "x-hw-code": token } })).json()).toEqual({ sheets: 2 });
+  expect((await call("/api/write/sheets", { headers: { "x-hw-code": "HW0001." + "A".repeat(22) } })).status).toBe(400);
+  expect((await upload("sheet/3", photoFixture("png"), token)).status).toBe(400);
+  expect((await upload("cover", photoFixture("jpg"), token)).status).toBe(201);
+  expect((await upload("sheet", photoFixture("png"), token)).status).toBe(201);
+  // Not received until the second sheet is in.
+  expect(await cfg.DB.prepare("SELECT received_at FROM public_hw_codes WHERE n=1").first("received_at")).toBeNull();
+  expect(await operator("queue", primary).then((r) => r.json())).toEqual({ covers: [] });
+  expect((await upload("sheet/2", photoFixture("heic"), token)).status).toBe(201);
+  expect(await cfg.DB.prepare("SELECT received_at FROM public_hw_codes WHERE n=1").first("received_at")).not.toBeNull();
+  expect(await cfg.PUBLIC_HW_STAGING!.head(sheetKey("HW0001", 2))).not.toBeNull();
+  await decision(primary, "accept");
+  await decision(audit, "accept");
+  const record = await (await operator("HW0001/record", intake)).json() as { sheets: number; lines: string[]; sheet_clean_sha256: unknown[] };
+  expect(record).toMatchObject({ sheets: 2, sheet_clean_sha256: [null, null] });
+  expect(record.lines).toHaveLength(20);
+  expect((await operator("HW0001/sheet/2", intake)).status).toBe(200);
+  expect((await operator("HW0001/record/2", intake)).status).toBe(404);
+  expect((await operator("HW0001/clean/2", intake)).status).toBe(404);
+  expect((await operator("HW0001/clean/2", intake, { method: "PUT", body: photoFixture("jpg"),
+    headers: { "content-type": "application/octet-stream" } })).status).toBe(200);
+  expect(await cfg.PUBLIC_HW_STAGING!.head(sheetKey("HW0001", 2))).toBeNull();
+  expect((await operator("HW0001/clean/2", intake)).status).toBe(200);
+  const after = await (await operator("HW0001/record", intake)).json() as { sheet_clean_sha256: (string | null)[] };
+  expect(after.sheet_clean_sha256[0]).toBeNull();
+  expect(after.sheet_clean_sha256[1]).toMatch(/^[0-9a-f]{64}$/);
+  // A withdrawal deletes every sheet and crop of the code.
+  expect((await operator("HW0001/withdraw", intake, { method: "POST" })).status).toBe(200);
+  for (const key of [sheetKey("HW0001"), sheetKey("HW0001", 2), cleanKey("HW0001", 2)]) {
+    expect(await cfg.PUBLIC_HW_STAGING!.head(key)).toBeNull();
+  }
+});
+
+it("a two-sheet code allows five uploads per IP-day: cover, two sheets and two retries", async () => {
+  await cfg.DB.prepare("UPDATE public_hw_codes SET sheets=2 WHERE n=1").run();
+  const { token } = await (await issue()).json() as { token: string };
+  expect((await upload("cover", photoFixture("jpg"), token)).status).toBe(201);
+  expect((await upload("sheet", photoFixture("png"), token)).status).toBe(201);
+  expect((await upload("sheet/2", photoFixture("heic"), token)).status).toBe(201);
+  expect((await upload("cover", photoFixture("jpg"), token)).status).toBe(200);
+  expect((await upload("sheet", photoFixture("png"), token)).status).toBe(200);
+  expect((await upload("sheet/2", photoFixture("heic"), token)).status).toBe(429);
+});
