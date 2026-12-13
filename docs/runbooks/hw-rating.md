@@ -169,6 +169,12 @@ them. Use an independently licensed and cleared source and keep its pins with th
   differ. Set `prompt` to HeOCR's pointing and `reference` to Dicta Nakdan's. The answers are **HeOCR is right**,
   **Dicta is right**, **Both are wrong** (an optional typed fix goes with it; the field starts from HeOCR's pointing)
   and **Not sure**. The export carries `fix` per judgment.
+- Review lines are shown at reading size. The page finds the orange outline drawn around the reviewed line, then sizes
+  the image so the outlined line is at least 72 CSS pixels tall (at most 3× the image's pixels; a tall crop stops near
+  half the screen). A wide line scrolls sideways, starting at its right end, instead of shrinking to fit a phone.
+  Tapping the image opens it full screen with zoom (+ and −, up to 4×); Esc or Close returns, and the answer keys do
+  nothing while it is open. An image without an outline is fitted to the width as before. Round images keep their
+  context as built: the outline with about one line above and below.
 - A round can have its own volunteer cohort: an admin invite with `session` naming an OCR-review round
   (`POST /api/hw-rating/invites {"session": "<round>"}`). Who joins with it gets 40-line batches of that round only,
   never general handwriting batches. A handwriting rater who also uses the round invite gets both.
