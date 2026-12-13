@@ -89,8 +89,8 @@ def sheet_page(t, code, token, url, lines, sheet, sheets):
                    for i, text in enumerate(lines, 1))
     index = ""
     if sheets > 1:
-        label = html.escape(COPY["sheetIndex"].replace("{k}", str(sheet)).replace("{n}", str(sheets)))
-        index = f'<div class="sheet-index">{label} · {bdi(code)}</div>'
+        # Numbers and the code only ("k/N · HWnnnn"), so the approved copy is unchanged.
+        index = f'<div class="sheet-index">{bdi(f"{sheet}/{sheets} · {code}")}</div>'
     return f'''<section class="page sheet">{index}<header><div><h1>{t["sheetTitle"]}</h1><div>{t["writerCode"]} {bdi(code)}</div>
 <div class="instructions">{t["qrPrompt"]} <bdi dir="ltr" class="token">{html.escape(token)}</bdi></div></div>
 {qr_svg(url)}</header><p class="instructions sheet-intro">{t["sheetPrompt"]}</p><div class="rows">{rows}</div></section>'''

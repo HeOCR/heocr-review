@@ -134,7 +134,8 @@ if (get("upload")) {
   // A multi-sheet code asks for a photo of each sheet; only the count comes from the server.
   let sheets = 1, asked = "";
   const sheetLabel = get("sheet").closest("label").firstChild;
-  const numbered = (k) => copy.sheetPhotoOf.replace("{k}", String(k)).replace("{n}", String(sheets));
+  // The approved label and the sheet's number, "k/N": no new wording.
+  const numbered = (k) => copy.sheetPhoto + " " + k + "/" + sheets;
   let loading = Promise.resolve();
   // One request per code; a submit waits for the same request, so it never sends with the sheet count unknown.
   function askSheets() {

@@ -47,8 +47,8 @@ pulled code.
 ## Multi-sheet codes
 
 A code may have 1 to 5 sheets of ten printed lines (`public_hw_codes.sheets`,
-default 1): one code, one person. Each sheet page prints "דף k מתוך N" and the
-code in its left margin. The upload page asks the server for the count
+default 1): one code, one person. Each sheet page prints "k/N · HWnnnn" in its
+left margin (numbers only, so the approved copy is unchanged). The upload page asks the server for the count
 (`GET /api/write/sheets`) and shows one photo field per sheet. Sheet 1 keeps the
 `sheet` slot and key; sheets 2–5 use `POST /api/write/upload/sheet/k`, slot
 `sheetk` and key `public-hw/sheets/HWnnnn-k`. A code is received once the cover
