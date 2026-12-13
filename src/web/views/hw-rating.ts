@@ -9,6 +9,7 @@ import { HW_FIX_MAX_LENGTH, HW_FLAG_REASONS, HW_NOTE_MAX_LENGTH, HW_TIE, OCR_REV
 import { ApiFailure, del, get, post } from "../api";
 import { bdi, h, mount } from "../dom";
 import { t, type StringKey } from "../i18n";
+import { findLineBox, readingScale, type LineBox } from "../linebox";
 import type { ReviewHooks, ReviewScreen } from "./common";
 import { paintEditor } from "./hw-paint";
 
@@ -402,7 +403,8 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
         });
         answers.append(button(t("hw_tie"), "=", () => send({ value: HW_TIE }), "act hw-tie"));
       } else {
-        stage.append(h("figure", { class: "hw-sample" }, h("span", { class: "hw-image" }, ready[0]!)));
+        stage.append(h("figure", { class: "hw-sample" },
+          review && line ? readableLine(ready[0]!) : h("span", { class: "hw-image" }, ready[0]!)));
         if (choices) {
           choices.forEach((choice, i) => answers.append(button(t(draft && choice === "reference_wrong" ? "ocr_draft_heocr_right" : `ocr_${choice}` as StringKey),
             String(i + 1), () => answer(i), choice === "reference_wrong" ? "act ocr-reference-wrong" : "act")));
@@ -468,6 +470,8 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
     if (!keys || event.defaultPrevented || event.repeat || event.altKey || event.ctrlKey || event.metaKey) return;
     const target = event.target as HTMLElement | null;
     if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
+    // No answer is given while the enlarged image is open.
+    if (document.querySelector("dialog.hw-zoom[open]")) return;
     if (keys(event)) event.preventDefault();
   }
   window.addEventListener("keydown", keydown);
@@ -478,6 +482,84 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
     window.removeEventListener("keydown", keydown);
     for (const position of [...cache.keys()]) drop(position);
   } };
+}
+
+/** Where the image outlines the reviewed line, read from its pixels (the image is a same-origin blob). */
+function outline(image: HTMLImageElement): LineBox | null {
+  const { naturalWidth: w, naturalHeight: h0 } = image;
+  if (!w || !h0) return null;
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h0;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  if (!ctx) return null;
+  ctx.drawImage(image, 0, 0);
+  try {
+    return findLineBox(ctx.getImageData(0, 0, w, h0).data, w, h0);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A review line at reading size: the outlined line at least 72 CSS pixels tall, so a wide line scrolls sideways
+ * (starting at its right, where Hebrew starts) instead of shrinking to fit a phone. A tap opens the whole image
+ * full screen with zoom.
+ */
+function readableLine(image: HTMLImageElement): HTMLElement {
+  const box = outline(image);
+  const frame = h("div", { class: "hw-image hw-readable", dir: "rtl" });
+  const open = h("button", { type: "button", class: "hw-zoom-open", title: t("enlarge"), "aria-label": t("enlarge"),
+    onclick: () => zoomLine(image, box) }, image);
+  frame.append(open);
+  const size = () => {
+    const width = frame.clientWidth - 16;
+    if (width <= 0) return;
+    const scale = readingScale(box, { width: image.naturalWidth, height: image.naturalHeight }, width, window.innerHeight);
+    image.style.width = `${Math.round(image.naturalWidth * scale)}px`;
+    image.style.height = `${Math.round(image.naturalHeight * scale)}px`;
+  };
+  new ResizeObserver(size).observe(frame);
+  return frame;
+}
+
+const ZOOM_STEPS = [1, 1.5, 2, 3, 4] as const;
+
+/** The whole review image in a full-screen dialog: zoom in and out, scroll, Esc or Close to go back. */
+function zoomLine(source: HTMLImageElement, box: LineBox | null) {
+  let step = 0;
+  const image = h("img", { src: source.src, alt: "" });
+  const scroller = h("div", { class: "hw-zoom-scroll", dir: "rtl", tabindex: "0" }, image);
+  const level = h("span", { class: "zoomlevel", dir: "ltr" });
+  const render = () => {
+    // Step 1 fits the dialog's width, or makes the outlined line 120 CSS pixels tall if that is larger;
+    // never past 4x the image's own pixels.
+    const fit = Math.max((scroller.clientWidth || window.innerWidth) / Math.max(1, source.naturalWidth),
+      box ? 120 / Math.max(1, box.height) : 0);
+    const scale = Math.min(4, fit * ZOOM_STEPS[step]!);
+    image.style.width = `${Math.round(source.naturalWidth * scale)}px`;
+    level.textContent = `${Math.round(ZOOM_STEPS[step]! * 100)}%`;
+    if (box) {
+      const centre = (box.y + box.height / 2) * scale;
+      scroller.scrollTop = Math.max(0, centre - scroller.clientHeight / 2);
+    }
+  };
+  const zoom = (by: number) => { step = Math.min(ZOOM_STEPS.length - 1, Math.max(0, step + by)); render(); };
+  const dialog = h("dialog", { class: "hw-zoom", "aria-label": t("enlarge") },
+    h("div", { class: "zoombar" },
+      h("button", { type: "button", class: "act quiet", "aria-label": t("zoom_out"), onclick: () => zoom(-1) }, "−"),
+      level,
+      h("button", { type: "button", class: "act quiet", "aria-label": t("zoom_in"), onclick: () => zoom(1) }, "+"),
+      h("button", { type: "button", class: "act", autofocus: true, onclick: () => dialog.close() }, t("close"))),
+    scroller);
+  dialog.addEventListener("keydown", (event) => {
+    if (event.key === "+" || event.key === "=") { event.preventDefault(); zoom(1); }
+    if (event.key === "-") { event.preventDefault(); zoom(-1); }
+  });
+  dialog.addEventListener("close", () => dialog.remove());
+  document.body.append(dialog);
+  dialog.showModal();
+  requestAnimationFrame(render);
 }
 
 function reviewEvidence(trial: HwTrial): HTMLElement {

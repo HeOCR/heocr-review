@@ -333,6 +333,16 @@ main#app.task .state { padding-inline: 16px; }
 .hw-glyph .hw-image { height: clamp(140px, 34vh, 300px); }
 .hw-glyph .hw-image img { height: 100%; width: auto; }
 .hw-line .hw-image img { width: 100%; max-height: 28vh; }
+/* A review line at reading size (hw-rating.ts readableLine): sized by script, scrolls sideways, tap to enlarge. */
+.hw-image.hw-readable { display: block; overflow-x: auto; overflow-y: hidden; }
+.hw-readable .hw-zoom-open { display: block; width: max-content; min-width: 100%; min-height: 0; padding: 0; margin: 0; border: 0; background: none; cursor: zoom-in; }
+.hw-line .hw-readable img { max-width: none; max-height: none; width: 100%; }
+.hw-zoom { width: 96vw; max-width: 96vw; height: 92vh; max-height: 92vh; padding: 8px; background: var(--bg); color: var(--text); border: 1px solid var(--line); }
+.hw-zoom[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 6px; }
+.hw-zoom::backdrop { background: rgb(0 0 0 / .7); }
+.hw-zoom .zoombar { display: flex; gap: 6px; align-items: center; justify-content: flex-end; }
+.hw-zoom-scroll { overflow: auto; background: #fff; touch-action: pan-x pan-y pinch-zoom; }
+.hw-zoom-scroll img { display: block; max-width: none; height: auto; }
 .hw-choose, .hw-tie, .hw-scorebtn { min-height: 48px; }
 .hw-answers { display: grid; gap: 6px; margin-block: 10px; }
 .hw-pair .hw-answers, .hw-answers:has(.hw-tie) { justify-items: center; }
