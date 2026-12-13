@@ -23,7 +23,7 @@ async function fixture() {
   await stranger.acceptTerms();
   await env.DB.batch([
     ...["hw_rating_answers", "hw_rating_trials", "hw_rating_items", "hw_rating_sessions", "hw_raters", "hw_rating_invites", "hw_rating_invite_claims",
-      "hw_rating_batches"]
+      "hw_rating_batches", "hw_rater_rounds"]
       .map((table) => env.DB.prepare(`DELETE FROM ${table}`)),
     env.DB.prepare(`INSERT INTO hw_rating_sessions (id,title,manifest_sha256,status,trials,imported_at)
       VALUES (?1,'Fixture round',?2,'open',3,'2026-12-09')`).bind(session, sha(1)),
@@ -426,4 +426,71 @@ it("draft check: right, wrong with a typed fix, or HeOCR right; a fix only goes 
     { trial_id: "line-3", judgment: "reference_wrong", fix: null, note: "old spelling" },
     { trial_id: "line-4", judgment: "wrong", fix: null },
   ]);
+});
+
+it("pointed comparison: ours, Dicta, both wrong with a typed fix, or unsure; a fix goes only with both wrong", async () => {
+  const f = await fixture();
+  const round = "pointed-compare-fixture";
+  const url = `/api/hw-rating/s/${round}`;
+  await env.DB.batch([
+    env.DB.prepare(`INSERT INTO hw_rating_sessions (id,title,manifest_sha256,status,trials,imported_at,mode,notes_enabled)
+      VALUES (?1,'Pointed comparison',?2,'open',4,'2026-12-13','pointed_compare',1)`).bind(round, sha(6)),
+    ...[["שָׁלוֹם", "שְׁלוֹם"], ["דָּבָר", "דְּבַר"], ["סֵפֶר", "סְפַר"], ["עִיר", "עִירָ"]].map(([ours, dicta], i) => env.DB.prepare(
+      `INSERT INTO hw_rating_trials (session_id,position,trial_id,kind,unit,item_a,prompt,reference_text)
+      VALUES (?1,?2,?3,'score','line','l1',?4,?5)`).bind(round, i + 1, `pc-${i + 1}`, ours, dicta)),
+  ]);
+  const first = await f.state(f.request(url + "/next"));
+  expect(first.current).toMatchObject({ prompt: "שָׁלוֹם", review: { mode: "pointed_compare", reference: "שְׁלוֹם", fix: null } });
+  const body = { revision: 0, latency_ms: 5 };
+  expect((await f.request(url + "/t/1/answer", { body: { ...body, value: 0, fix: "שָׁלֹום" } })).status).toBe(400);
+  expect((await f.request(url + "/t/1/answer", { body: { ...body, value: 4 } })).status).toBe(400);
+  await f.state(f.request(url + "/t/1/answer", { body: { ...body, value: 0 } }));
+  await f.state(f.request(url + "/t/2/answer", { body: { ...body, value: 1, note: "construct state" } }));
+  await f.state(f.request(url + "/t/3/answer", { body: { ...body, value: 2, fix: " סֵפֶר " } }));
+  await f.state(f.request(url + "/t/4/answer", { body: { ...body, value: 3 } }));
+  const rows = (await env.DB.prepare(OCR_EXPORT_SQL).bind(round).all<OcrExportRow>()).results;
+  const meta = { id: round, title: "Pointed comparison", manifest_sha256: sha(6), trials: 4 };
+  const items = [{ item_id: "l1", unit: "line" as const, sha256: sha(7), meta_json: '{"split":"train","source_id":"pd#1"}' }];
+  const out = ocrReviewExport("pointed_compare", meta, rows, items, new Date(0).toISOString());
+  expect(out.counts).toEqual({ ours: 1, dicta: 1, both_wrong: 1, unsure: 1 });
+  expect(out.judgments).toMatchObject([
+    { trial_id: "pc-1", judgment: "ours", fix: null },
+    { trial_id: "pc-2", judgment: "dicta", fix: null, note: "construct state" },
+    { trial_id: "pc-3", judgment: "both_wrong", fix: "סֵפֶר" },
+    { trial_id: "pc-4", judgment: "unsure", fix: null },
+  ]);
+});
+
+it("a round invite gives its volunteers batches of that OCR-review round only; general raters never get it", async () => {
+  const f = await fixture();
+  const round = "pointed-compare-cohort";
+  await env.DB.batch([
+    env.DB.prepare(`INSERT INTO hw_rating_sessions (id,title,manifest_sha256,status,trials,imported_at,mode,notes_enabled)
+      VALUES (?1,'Pointed comparison',?2,'open',2,'2026-12-14','pointed_compare',1)`).bind(round, sha(8)),
+    ...[1, 2].map((i) => env.DB.prepare(`INSERT INTO hw_rating_trials (session_id,position,trial_id,kind,unit,item_a,prompt,reference_text)
+      VALUES (?1,?2,?3,'score','line','l1','שָׁלוֹם','שְׁלוֹם')`).bind(round, i, `pcc-${i}`)),
+  ]);
+  expect((await f.request("/api/hw-rating/invites", { body: { session: session } })).status).toBe(400);
+  expect((await f.request("/api/hw-rating/invites", { body: { session: "missing" } })).status).toBe(400);
+  const roundInvite = await (await f.request("/api/hw-rating/invites", { body: { session: round } })).json<{ url: string }>();
+  const general = await (await f.request("/api/hw-rating/invites", { body: {} })).json<{ url: string }>();
+  const volunteer = new Client();
+  await volunteer.signIn("hw-volunteer");
+  await volunteer.acceptTerms();
+  expect((await f.request("/api/hw-rating/join", { who: volunteer, body: { code: roundInvite.url.split("#hw/join/")[1]! } })).status).toBe(200);
+  expect((await f.request("/api/hw-rating/join", { who: f.ben, body: { code: general.url.split("#hw/join/")[1]! } })).status).toBe(200);
+  // The volunteer gets the round, never the handwriting round; the general rater never gets the comparison round.
+  expect(await f.batch(volunteer)).toMatchObject({ session: round, total: 2, completed: 0 });
+  expect(await f.batch(f.ben)).toMatchObject({ session });
+  expect((await f.request(`/api/hw-rating/s/${round}/next`, { who: f.ben })).status).toBe(404);
+  const url = `/api/hw-rating/s/${round}`;
+  const first = await f.state(f.request(url + "/next", { who: volunteer }));
+  expect(first.current).toMatchObject({ prompt: "שָׁלוֹם", review: { mode: "pointed_compare", reference: "שְׁלוֹם" } });
+  await f.state(f.request(url + "/t/1/answer", { who: volunteer, body: { revision: 0, latency_ms: 4, value: 2, fix: "שָׁלֹום" } }));
+  await f.state(f.request(url + "/t/2/answer", { who: volunteer, body: { revision: 0, latency_ms: 4, value: 0 } }));
+  expect(await f.batch(volunteer)).toMatchObject({ session: null });
+  // A general rater who also joins with the round invite is added to that round (its batches come after their open one).
+  expect((await f.request("/api/hw-rating/join", { who: f.ben, body: { code: roundInvite.url.split("#hw/join/")[1]! } })).status).toBe(200);
+  expect(await env.DB.prepare("SELECT session_id FROM hw_rater_rounds WHERE reviewer_id=?1").bind(f.benId).all())
+    .toMatchObject({ results: [{ session_id: round }] });
 });

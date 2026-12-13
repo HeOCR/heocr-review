@@ -22,5 +22,14 @@
   "ocr_draft_empty": ["אין טקסט בטיוטה: האם השורה ריקה?", "The draft has no text: is the line blank?"],
   "ocr_draft_heocr_right": ["HeOCR צודק – הטיוטה שגויה", "HeOCR is right, the draft is wrong"],
   "ocr_fix": ["תיקון הטיוטה (לא חובה)", "Fix the draft (optional)"],
-  "ocr_fix_hint": ["אפשר לתקן כאן את הטיוטה ואז ללחוץ ״שגוי״ או Enter: הנוסח המתוקן יישמר.", "You can correct the draft here, then press Wrong or Enter: the corrected text is saved."]
+  "ocr_fix_hint": ["אפשר לתקן כאן את הטיוטה ואז ללחוץ ״שגוי״ או Enter: הנוסח המתוקן יישמר.", "You can correct the draft here, then press Wrong or Enter: the corrected text is saved."],
+  "ocr_pointed_compare_q": ["איזה ניקוד נכון לשורה שבתמונה?", "Which pointing is right for the line in the image?"],
+  "ocr_compare_ours": ["הניקוד של HeOCR", "HeOCR's pointing"],
+  "ocr_compare_dicta": ["הניקוד של נקדן דיקטה", "Dicta Nakdan's pointing"],
+  "ocr_ours": ["HeOCR צודק", "HeOCR is right"],
+  "ocr_dicta": ["דיקטה צודקת", "Dicta is right"],
+  "ocr_both_wrong": ["שניהם שגויים", "Both are wrong"],
+  "ocr_unsure": ["לא בטוח/ה", "Not sure"],
+  "ocr_compare_fix": ["הניקוד הנכון (לא חובה)", "The right pointing (optional)"],
+  "ocr_compare_fix_hint": ["אם שניהם שגויים, אפשר לתקן כאן את הניקוד ואז ללחוץ ״שניהם שגויים״ או Enter: הנוסח המתוקן יישמר.", "If both are wrong, you can correct the pointing here, then press Both are wrong or Enter: the corrected text is saved."]
 }

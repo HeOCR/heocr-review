@@ -165,13 +165,20 @@ them. Use an independently licensed and cleared source and keep its pins with th
   and `reference` to the reference for the same crop. The view highlights edits in both readings. Choose
   **HeOCR is right, the reference is wrong** when the scan supports the model's reading, including historical spelling.
   Send the aggregate counts and number of judgments to lead and release.
+- Pointed-comparison rounds (`mode: "pointed_compare"`) take TRAIN lines where two pointings of the same letters
+  differ. Set `prompt` to HeOCR's pointing and `reference` to Dicta Nakdan's. The answers are **HeOCR is right**,
+  **Dicta is right**, **Both are wrong** (an optional typed fix goes with it; the field starts from HeOCR's pointing)
+  and **Not sure**. The export carries `fix` per judgment.
+- A round can have its own volunteer cohort: an admin invite with `session` naming an OCR-review round
+  (`POST /api/hw-rating/invites {"session": "<round>"}`). Who joins with it gets 40-line batches of that round only,
+  never general handwriting batches. A handwriting rater who also uses the round invite gets both.
 - An optional note can be saved without advancing, or saved together with an answer. Reloading or undoing an
   answer restores its saved note. A note without an answer does not count as a judgment.
 
 Use `kind: "score"` for each single-image trial. Each item needs a unique `meta.source_id`, the applicable
 `meta.split` (`train` or `dev`), and private provenance. Import rejects old image hashes and source IDs.
 At most 5% of the trials can be repeats, and each item can repeat at most once. The usual export command writes
-`ocr_review_decisions.v1` for these two modes. Counts exclude skipped trials. The `skipped` field gives the
+`ocr_review_decisions.v1` for these modes. Counts exclude skipped trials. The `skipped` field gives the
 number of explicitly skipped responses. `notes` includes saved notes from answered, skipped, and otherwise unanswered items.
 For error triage, add `--reference-corrections-out <private-json>` to the export command. Give only that DEV-only
 list to the data team. It includes the source line ID, crop hash, reading, current reference, and note, with reviewer

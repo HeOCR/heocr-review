@@ -133,3 +133,23 @@ it("a DEV draft check shows every reserved line: a blank draft and a draft that 
   sample.items.forEach((item) => { item.meta.split = "train"; });
   expect(manifestProblems({ ...sample, split: "train" }).join("\n")).toMatch(/needs a draft of 1–300[\s\S]*differs from the draft/);
 });
+
+it("a pointed comparison takes TRAIN lines where our pointing and Dicta's differ", () => {
+  const sample = {
+    schema: "hw_rating_manifest.v1",
+    mode: "pointed_compare",
+    notes: true,
+    session_id: "pointed-compare",
+    title: "Pointing: HeOCR or Dicta",
+    items: [{ item_id: "a", unit: "line", path: "images/a.png", sha256: sha(9), meta: { split: "train", source_id: "pd#1" } },
+      { item_id: "b", unit: "line", path: "images/b.png", sha256: sha(10), meta: { split: "train", source_id: "pd#2" } }],
+    trials: [{ trial_id: "t1", kind: "score", item_a: "a", prompt: "שָׁלוֹם", reference: "שְׁלוֹם" },
+      { trial_id: "t2", kind: "score", item_a: "b", prompt: "דָּבָר", reference: "דְּבַר" }],
+  };
+  expect(manifestProblems(sample)).toEqual([]);
+  expect(manifestProblems({ ...sample, split: "train" }).join("\n")).toMatch(/split is for draft_check rounds only/);
+  sample.items[1]!.meta.split = "dev";
+  sample.trials.push({ trial_id: "t3", kind: "score", item_a: "a", prompt: "שָׁלוֹם", reference: "" },
+    { trial_id: "t4", kind: "score", item_a: "b", prompt: "דָּבָר", reference: "דָּבָר" });
+  expect(manifestProblems(sample).join("\n")).toMatch(/TRAIN line[\s\S]*Dicta pointing of 1–300[\s\S]*different from Dicta's/);
+});
