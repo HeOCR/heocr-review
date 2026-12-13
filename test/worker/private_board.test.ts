@@ -25,6 +25,10 @@ it("serves the board only to the restricted reviewer; everyone else, signed out 
   }
   expect((await get("/api/private-board/he", owner, { RESTRICTED_REFERENCE_REVIEWER_ID: "rv_00000000" })).status).toBe(404);
   expect((await get("/api/private-board/en", owner)).status).toBe(404);   // no page uploaded for English
+  expect((await get("/api/private-board/v3", owner)).status).toBe(404);   // not a board page
+  await env.RESTRICTED_REFERENCE_MEDIA!.put(BOARD_KEY("v2"), page);
+  expect((await get("/api/private-board/v2", owner)).status).toBe(200);
+  for (const who of [null, peer]) expect((await get("/api/private-board/v2", who)).status).toBe(404);
   expect((await get("/api/private-board/xx", owner)).status).toBe(404);
   const res = await get("/api/private-board/he", owner);
   expect(res.status).toBe(200);
