@@ -48,8 +48,8 @@ p {margin:2mm 0}
 .sheet-intro {position:absolute;margin:0;top:40mm;right:12mm}
 .rows {position:absolute;top:47mm;right:12mm;left:12mm}
 .sheet {position:relative}
-.sheet-index {position:absolute;left:3mm;top:50%;transform:translateY(-50%) rotate(-90deg);transform-origin:center;
-  font:10pt Arial,Hebrew,sans-serif;color:#182a3a;white-space:nowrap}
+.sheet-index {position:absolute;left:3mm;top:0;bottom:0;margin:auto 0;height:max-content;writing-mode:vertical-rl;
+  transform:rotate(180deg);font:10pt Arial,Hebrew,sans-serif;color:#182a3a;white-space:nowrap}
 """
 LINES_PER_SHEET = 10
 MAX_SHEETS = 5
