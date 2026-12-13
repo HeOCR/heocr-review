@@ -143,10 +143,13 @@ export function manifestProblems(raw: unknown): string[] {
       problems.push(`${at} needs a pointed reading or label`);
     }
     if (mode === "draft_check") {
-      if (typeof trial.reference !== "string" || !trial.reference.trim() || trial.reference.length > 300) {
-        problems.push(`${at} needs a draft of 1–300 characters`);
+      // A DEV round shows every reserved line, so its references are all checked: a draft may be empty (a blank line)
+      // or agree with HeOCR. A TRAIN round shows only the doubtful lines.
+      const every = raw.split === "dev";
+      if (typeof trial.reference !== "string" || (!every && !trial.reference.trim()) || trial.reference.length > 300) {
+        problems.push(every ? `${at} needs a draft of at most 300 characters` : `${at} needs a draft of 1–300 characters`);
       } else if (trial.prompt !== undefined && (typeof trial.prompt !== "string" || trial.prompt.length > 300 ||
-          trial.prompt.normalize("NFC").trim() === trial.reference.normalize("NFC").trim())) {
+          (!every && trial.prompt.normalize("NFC").trim() === trial.reference.normalize("NFC").trim()))) {
         problems.push(`${at} needs a HeOCR reading that differs from the draft`);
       }
     } else if (mode === "error_triage") {
