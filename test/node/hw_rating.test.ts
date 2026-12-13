@@ -89,3 +89,30 @@ it("requires DEV evidence and rejects repeat or TRAIN items in error triage", ()
   sample.trials.push({ ...sample.trials[0]!, trial_id: "t2", prompt: "שלום" });
   expect(manifestProblems(sample).join("\n")).toMatch(/DEV line[\s\S]*no difference[\s\S]*5%/);
 });
+
+it("draft check needs one declared split for every line, a draft, and a HeOCR reading that differs from it", () => {
+  const sample = {
+    schema: "hw_rating_manifest.v1",
+    mode: "draft_check",
+    split: "train",
+    notes: true,
+    session_id: "draft-train",
+    title: "Draft check, TRAIN",
+    items: [
+      { item_id: "a", unit: "line", path: "images/a.jpg", sha256: sha(5), meta: { split: "train", source_id: "p#1" } },
+      { item_id: "b", unit: "line", path: "images/b.jpg", sha256: sha(6), meta: { split: "train", source_id: "p#2" } },
+    ],
+    trials: [
+      { trial_id: "t1", kind: "score", item_a: "a", prompt: "", reference: "שלום" },
+      { trial_id: "t2", kind: "score", item_a: "b", prompt: "שלוס", reference: "שלום" },
+    ],
+  };
+  expect(manifestProblems(sample)).toEqual([]);
+  expect(manifestProblems({ ...sample, split: undefined }).join("\n")).toMatch(/needs split dev or train/);
+  expect(manifestProblems({ ...sample, mode: "pointed" }).join("\n")).toMatch(/split is for draft_check rounds only/);
+  // A DEV line in a TRAIN round, a missing draft and a reading equal to the draft are all refused.
+  sample.items[1]!.meta.split = "dev";
+  sample.trials.push({ trial_id: "t3", kind: "score", item_a: "a", prompt: "", reference: " " },
+    { trial_id: "t4", kind: "score", item_a: "b", prompt: "שלום", reference: "שלום" });
+  expect(manifestProblems(sample).join("\n")).toMatch(/TRAIN line[\s\S]*needs a draft[\s\S]*differs from the draft/);
+});

@@ -2,7 +2,7 @@
 
 export type HwUnit = "glyph" | "line";
 export type HwKind = "pair" | "score";
-export const OCR_REVIEW_MODES = ["pointed", "error_triage"] as const;
+export const OCR_REVIEW_MODES = ["pointed", "error_triage", "draft_check"] as const;
 export type OcrReviewMode = (typeof OCR_REVIEW_MODES)[number];
 export type HwMode = "rating" | "paint" | OcrReviewMode;
 
@@ -10,8 +10,15 @@ export type HwMode = "rating" | "paint" | OcrReviewMode;
 export const OCR_REVIEW_CHOICES = {
   pointed: ["correct", "wrong"],
   error_triage: ["points", "final_letters", "order", "punctuation", "missing_line", "other", "reference_wrong"],
+  /** The draft (the trial's reference) is right; it is wrong (an optional typed fix goes with it); HeOCR's reading is right. */
+  draft_check: ["correct", "wrong", "reference_wrong"],
 } as const;
 export const OCR_REFERENCE_WRONG = OCR_REVIEW_CHOICES.error_triage.indexOf("reference_wrong");
+/** The choice index that records "HeOCR is right, the reference (or draft) is wrong" in a mode, or -1. */
+export const referenceWrongIndex = (mode: OcrReviewMode): number => (OCR_REVIEW_CHOICES[mode] as readonly string[]).indexOf("reference_wrong");
+/** In a draft check, the choice a typed fix may go with. */
+export const DRAFT_WRONG = OCR_REVIEW_CHOICES.draft_check.indexOf("wrong");
+export const HW_FIX_MAX_LENGTH = 300;
 export const HW_NOTE_MAX_LENGTH = 2000;
 
 /** A pair answer names the displayed slot (0 = first shown, 1 = second) or a tie. A score answer is 1–5. */
@@ -28,7 +35,7 @@ export interface HwTrial {
   unit: HwUnit;
   /** What the sample is meant to show (a letter or a line's text), when the session provides it. */
   prompt: string | null;
-  review?: { mode: OcrReviewMode; reference: string | null; note?: string | null };
+  review?: { mode: OcrReviewMode; reference: string | null; note?: string | null; fix?: string | null };
   paint?: { width: number; height: number; text: string | null };
   /** A note on a handwriting rating trial, omitted when the round has notes disabled. */
   note?: string | null;
