@@ -2,7 +2,7 @@
  * The handwriting rating contract: `hw_rating_manifest.v1` in (from the handwriting session), `hw_ratings_export.v1`
  * out. Item metadata is kept server-side and returned only in the admin export.
  */
-import { HW_BATCH_SIZE, OCR_REVIEW_CHOICES, OCR_REVIEW_MODES, type HwKind, type HwUnit, type OcrReviewMode } from "../../shared/hw_rating";
+import { FIX_CHOICE, HW_BATCH_SIZE, OCR_REVIEW_CHOICES, OCR_REVIEW_MODES, type HwKind, type HwUnit, type OcrReviewMode } from "../../shared/hw_rating";
 import { paintDimensions } from "../../shared/hw-paint";
 
 export const HW_MANIFEST_SCHEMA = "hw_rating_manifest.v1";
@@ -151,6 +151,14 @@ export function manifestProblems(raw: unknown): string[] {
       } else if (trial.prompt !== undefined && (typeof trial.prompt !== "string" || trial.prompt.length > 300 ||
           (!every && trial.prompt.normalize("NFC").trim() === trial.reference.normalize("NFC").trim()))) {
         problems.push(`${at} needs a HeOCR reading that differs from the draft`);
+      }
+    } else if (mode === "pointed_compare") {
+      // Only lines where the two pointings differ: the letters are the same text, the points are not.
+      if (typeof trial.reference !== "string" || !trial.reference.trim() || trial.reference.length > 300) {
+        problems.push(`${at} needs a Dicta pointing of 1–300 characters`);
+      } else if (typeof trial.prompt !== "string" || trial.prompt.length > 300 ||
+          trial.prompt.normalize("NFC").trim() === trial.reference.normalize("NFC").trim()) {
+        problems.push(`${at} needs our pointing, different from Dicta's`);
       }
     } else if (mode === "error_triage") {
       if (typeof trial.reference !== "string" || !trial.reference.trim() || trial.reference.length > 300) {
@@ -314,7 +322,7 @@ export function ocrReviewExport(mode: OcrReviewMode, session: ExportSession, row
       : row.value === null ? undefined : choices[row.value];
     if (choice === undefined) return [];
     counts[choice] = counts[choice]! + 1;
-    return [{ ...key(row), judgment: choice, ...(mode === "draft_check" ? { fix: row.fix_text ?? null } : {}),
+    return [{ ...key(row), judgment: choice, ...(FIX_CHOICE[mode] !== undefined ? { fix: row.fix_text ?? null } : {}),
       note: row.note ?? null, latency_ms: row.latency_ms,
       answered_at: new Date(row.answered_at).toISOString() }];
   });

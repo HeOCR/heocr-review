@@ -4,7 +4,7 @@
  * answers a whole session; an invited rater one batch of HW_BATCH_SIZE consecutive trials at a time, handed out by
  * coverage. Trials are answered in order, one D1 row per answer, with undo of the last answer.
  */
-import { DRAFT_WRONG, HW_BATCH_SIZE, HW_FIX_MAX_LENGTH, HW_FLAG_REASONS, HW_NOTE_MAX_LENGTH, HW_SCORES, HW_TIE, OCR_REVIEW_CHOICES, referenceWrongIndex, type HwBatch, type HwFlagReason, type HwHome, type HwInvite, type HwMode, type HwQueue, type HwTrial } from "../shared/hw_rating";
+import { FIX_CHOICE, HW_BATCH_SIZE, HW_FIX_MAX_LENGTH, HW_FLAG_REASONS, HW_NOTE_MAX_LENGTH, HW_SCORES, HW_TIE, OCR_REVIEW_CHOICES, referenceWrongIndex, type HwBatch, type HwFlagReason, type HwHome, type HwInvite, type HwMode, type HwQueue, type HwTrial } from "../shared/hw_rating";
 import { TERMS_VERSION } from "../shared/terms";
 import { PAINT_MAX_BODY, paintDimensions, paintMask, readPaintStrokes } from "../shared/hw-paint";
 import { readSession } from "./auth/session";
@@ -95,7 +95,9 @@ async function rangeOf(env: Env, session: string, reviewer: string): Promise<HwR
     return { lo: 1, hi: trials, batch: null, paint: true };
   }
   if (admin(env, reviewer)) return { lo: 1, hi: trials, batch: null };
-  if (mode !== "rating") throw new HttpError(404, "not_found");
+  // An OCR-review round is open to an invited rater only through that round's own invite.
+  if (mode !== "rating" && !(await env.DB.prepare("SELECT 1 AS ok FROM hw_rater_rounds WHERE reviewer_id=?1 AND session_id=?2")
+    .bind(reviewer, session).first("ok"))) throw new HttpError(404, "not_found");
   const row = await env.DB.prepare(`SELECT b.batch, b.first_position AS lo, b.last_position AS hi FROM hw_rating_batches b
     WHERE b.session_id=?1 AND b.rater_id=?2
     ORDER BY (${batchDoneSql} < b.last_position - b.first_position + 1) DESC, b.assigned_at DESC, b.batch DESC LIMIT 1`)
@@ -121,7 +123,8 @@ function trialView(session: string, row: TrialRow, revision: number): HwTrial {
   return {
     position: row.position, revision, kind: row.kind, unit: row.unit, prompt: row.prompt,
     ...(row.mode === "pointed" || row.mode === "error_triage" ? { review: { mode: row.mode, reference: row.reference_text, note: row.note } } : {}),
-    ...(row.mode === "draft_check" ? { review: { mode: row.mode, reference: row.reference_text, note: row.note, fix: row.fix_text } } : {}),
+    ...(row.mode === "draft_check" || row.mode === "pointed_compare"
+      ? { review: { mode: row.mode, reference: row.reference_text, note: row.note, fix: row.fix_text } } : {}),
     ...(row.mode === "paint" ? { paint: { width: row.paint_width!, height: row.paint_height!, text: row.reference_text } } : {}),
     ...(row.mode === "rating" && row.notes_enabled === 1 ? { note: row.note } : {}),
     images: row.kind === "pair" ? [`${base}/0`, `${base}/1`] : [`${base}/0`],
@@ -169,7 +172,7 @@ export async function hwAnswer(db: D1Database, session: string, reviewer: string
     (flag_reason !== undefined && (flag !== true || !HW_FLAG_REASONS.includes(flag_reason as HwFlagReason))) ||
     (note !== undefined && (typeof note !== "string" || note.length > HW_NOTE_MAX_LENGTH)) ||
     (note_only !== undefined && (note_only !== true || note === undefined || value !== undefined || skip !== undefined || flag !== undefined)) ||
-    (fix !== undefined && (typeof fix !== "string" || fix.length > HW_FIX_MAX_LENGTH || value !== DRAFT_WRONG))) {
+    (fix !== undefined && (typeof fix !== "string" || fix.length > HW_FIX_MAX_LENGTH || typeof value !== "number"))) {
     throw new HttpError(400, "invalid_answer");
   }
   const reason = flag === true && flag_reason !== undefined ? (flag_reason as HwFlagReason) : null;
@@ -178,7 +181,7 @@ export async function hwAnswer(db: D1Database, session: string, reviewer: string
     .bind(session, position).first<{ kind: "pair" | "score"; mode: HwMode; notes_enabled: number }>();
   if (!trial || trial.mode === "paint") throw new HttpError(404, "not_found");
   if ((trial.mode !== "rating" && flag === true) || (trial.mode === "rating" && trial.notes_enabled !== 1 && note !== undefined) ||
-    (trial.mode !== "draft_check" && fix !== undefined)) {
+    (fix !== undefined && (trial.mode === "rating" || FIX_CHOICE[trial.mode] !== value))) {
     throw new HttpError(400, "invalid_answer");
   }
   const swap = trial.kind === "pair" ? await swapped(session, reviewer, position) : 0;
@@ -334,9 +337,18 @@ export async function image(ctx: HwCtx, session: string, position: number, slot:
   return hwImage(ctx.env, session, reviewer, await rangeOf(ctx.env, session, reviewer), position, slot);
 }
 
+/**
+ * The rounds rater ?1 may get batches of, for a round aliased `s`: their own OCR-review rounds (joined with a round
+ * invite), and handwriting rating rounds unless every invite they joined with names a round.
+ */
+const eligibleSql = (s: string) => `(EXISTS (SELECT 1 FROM hw_rater_rounds rr WHERE rr.reviewer_id=?1 AND rr.session_id=${s}.id)
+  OR (${s}.mode='rating' AND (NOT EXISTS (SELECT 1 FROM hw_rater_rounds rr WHERE rr.reviewer_id=?1)
+    OR EXISTS (SELECT 1 FROM hw_rating_invite_claims ic JOIN hw_rating_invites iv ON iv.invite_sha256=ic.invite_sha256
+      WHERE ic.reviewer_id=?1 AND iv.session_id IS NULL))))`;
+
 /** Open sessions' batches of this rater with answers still missing. */
 const unfinishedSql = `SELECT b.session_id, b.batch, b.first_position, b.last_position, ${batchDoneSql} AS completed
-  FROM hw_rating_batches b JOIN hw_rating_sessions s ON s.id=b.session_id AND s.status='open' AND s.mode='rating'
+  FROM hw_rating_batches b JOIN hw_rating_sessions s ON s.id=b.session_id AND s.status='open' AND ${eligibleSql("s")}
   WHERE b.rater_id=?1 AND ${batchDoneSql} < b.last_position - b.first_position + 1`;
 
 /** After this long, a batch no longer counts toward coverage unless it is finished, or half done and touched since. */
@@ -364,7 +376,7 @@ export async function hwAssign(db: D1Database, reviewer: string, now: number): P
     cand AS (SELECT o.id AS session_id, n.k AS batch, (n.k-1)*?2+1 AS first_position, MIN(n.k*?2, o.trials) AS last_position,
         o.imported_at, (SELECT COUNT(*) FROM hw_rating_batches c WHERE c.session_id=o.id AND c.batch=n.k AND ${liveBatchSql}) AS coverage
       FROM hw_rating_sessions o JOIN n ON (n.k-1)*?2 < o.trials
-      WHERE o.status='open' AND o.mode='rating' AND NOT EXISTS (SELECT 1 FROM hw_rating_batches x WHERE x.session_id=o.id AND x.rater_id=?1 AND x.batch=n.k))
+      WHERE o.status='open' AND o.mode<>'paint' AND ${eligibleSql("o")} AND NOT EXISTS (SELECT 1 FROM hw_rating_batches x WHERE x.session_id=o.id AND x.rater_id=?1 AND x.batch=n.k))
     INSERT INTO hw_rating_batches (session_id, rater_id, batch, first_position, last_position, assigned_at)
     SELECT session_id, ?1, batch, first_position, last_position, ?3 FROM cand
     WHERE NOT EXISTS (${unfinishedSql})
@@ -385,11 +397,17 @@ export async function createInvite(ctx: HwCtx): Promise<Response> {
   const body = await readJson(ctx.request);
   const uses = body.max_uses ?? INVITE_DEFAULT_USES;
   if (typeof uses !== "number" || !Number.isSafeInteger(uses) || uses < 1 || uses > INVITE_MAX_USES) throw new HttpError(400, "invalid_uses");
+  // An invite for one OCR-review round (its own volunteer cohort), or a general handwriting invite.
+  const round = body.session ?? null;
+  if (round !== null && (typeof round !== "string" || !(await ctx.env.DB.prepare(
+    "SELECT 1 AS ok FROM hw_rating_sessions WHERE id=?1 AND mode NOT IN ('rating','paint')").bind(round).first("ok")))) {
+    throw new HttpError(400, "invalid_session");
+  }
   const code = base64url(crypto.getRandomValues(new Uint8Array(18)));
   const sha = hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(code)));
   const expires = ctx.now + INVITE_TTL_MS;
-  await ctx.env.DB.prepare("INSERT INTO hw_rating_invites (invite_sha256,created_by,created_at,expires_at,max_uses) VALUES (?1,?2,?3,?4,?5)")
-    .bind(sha, by, ctx.now, expires, uses).run();
+  await ctx.env.DB.prepare(`INSERT INTO hw_rating_invites (invite_sha256,created_by,created_at,expires_at,max_uses,session_id)
+    VALUES (?1,?2,?3,?4,?5,?6)`).bind(sha, by, ctx.now, expires, uses, round).run();
   return json({ url: `${ctx.url.origin}/app/#hw/join/${code}`, expires_at: new Date(expires).toISOString(), max_uses: uses } satisfies HwInvite);
 }
 
@@ -400,9 +418,13 @@ export async function join(ctx: HwCtx): Promise<Response> {
   assertSameOrigin(ctx.request);
   enforce(LIMITS.writeMinute, reviewer.id, ctx.now);
   const { code } = await readJson(ctx.request);
-  if (await isRater(ctx.env, reviewer.id)) return json({ ok: true });
+  const already = await isRater(ctx.env, reviewer.id);
+  if (already && (typeof code !== "string" || !/^[A-Za-z0-9_-]{20,40}$/.test(code))) return json({ ok: true });
   if (typeof code !== "string" || !/^[A-Za-z0-9_-]{20,40}$/.test(code)) throw new HttpError(400, "invite_invalid");
   const sha = hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(code)));
+  // A rater already on the roster uses an invite only to join one more round; a general invite adds nothing for them.
+  if (already && !(await ctx.env.DB.prepare("SELECT 1 AS ok FROM hw_rating_invites WHERE invite_sha256=?1 AND session_id IS NOT NULL")
+    .bind(sha).first("ok"))) return json({ ok: true });
   // One batch (a transaction): the claim row is written only while uses remain, and the count and roster follow it.
   const claimed = `EXISTS (SELECT 1 FROM hw_rating_invite_claims WHERE invite_sha256=?1 AND reviewer_id=?2 AND claimed_at=?3)`;
   const [claim] = await ctx.env.DB.batch([
@@ -414,6 +436,9 @@ export async function join(ctx: HwCtx): Promise<Response> {
       WHERE invite_sha256=?1 AND ${claimed}`).bind(sha, reviewer.id, ctx.now),
     ctx.env.DB.prepare(`INSERT OR IGNORE INTO hw_raters (reviewer_id,added_at,invite_sha256)
       SELECT ?2, ?3, ?1 WHERE ${claimed}`).bind(sha, reviewer.id, ctx.now),
+    ctx.env.DB.prepare(`INSERT OR IGNORE INTO hw_rater_rounds (reviewer_id,session_id,added_at)
+      SELECT ?2, session_id, ?3 FROM hw_rating_invites WHERE invite_sha256=?1 AND session_id IS NOT NULL AND ${claimed}`)
+      .bind(sha, reviewer.id, ctx.now),
   ]);
   if (!claim?.meta.changes && !(await isRater(ctx.env, reviewer.id))) throw new HttpError(400, "invite_invalid");
   return json({ ok: true });

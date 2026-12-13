@@ -2,7 +2,7 @@
 
 export type HwUnit = "glyph" | "line";
 export type HwKind = "pair" | "score";
-export const OCR_REVIEW_MODES = ["pointed", "error_triage", "draft_check"] as const;
+export const OCR_REVIEW_MODES = ["pointed", "error_triage", "draft_check", "pointed_compare"] as const;
 export type OcrReviewMode = (typeof OCR_REVIEW_MODES)[number];
 export type HwMode = "rating" | "paint" | OcrReviewMode;
 
@@ -12,12 +12,19 @@ export const OCR_REVIEW_CHOICES = {
   error_triage: ["points", "final_letters", "order", "punctuation", "missing_line", "other", "reference_wrong"],
   /** The draft (the trial's reference) is right; it is wrong (an optional typed fix goes with it); HeOCR's reading is right. */
   draft_check: ["correct", "wrong", "reference_wrong"],
+  /** Our pointing (the prompt) against Dicta Nakdan's pointing of the same letters (the reference). */
+  pointed_compare: ["ours", "dicta", "both_wrong", "unsure"],
 } as const;
 export const OCR_REFERENCE_WRONG = OCR_REVIEW_CHOICES.error_triage.indexOf("reference_wrong");
 /** The choice index that records "HeOCR is right, the reference (or draft) is wrong" in a mode, or -1. */
 export const referenceWrongIndex = (mode: OcrReviewMode): number => (OCR_REVIEW_CHOICES[mode] as readonly string[]).indexOf("reference_wrong");
 /** In a draft check, the choice a typed fix may go with. */
 export const DRAFT_WRONG = OCR_REVIEW_CHOICES.draft_check.indexOf("wrong");
+/** The modes that take a typed fix, and the one choice a fix may go with in each. */
+export const FIX_CHOICE: Partial<Record<OcrReviewMode, number>> = {
+  draft_check: DRAFT_WRONG,
+  pointed_compare: OCR_REVIEW_CHOICES.pointed_compare.indexOf("both_wrong"),
+};
 export const HW_FIX_MAX_LENGTH = 300;
 export const HW_NOTE_MAX_LENGTH = 2000;
 
