@@ -45,18 +45,18 @@ it("binds the registered real form's original PDF, page and values to private in
       tasks:[items[index*2]!.tasks[0]!.task,items[index*2+1]!.tasks[0]!.task],
     }))};
   manifest.writers[0]!.tasks.splice(1,0,items[0]!.tasks[1]!.task);
-  await expect(parseContributorManifest(manifest,"private_eval_only")).resolves.toBe(manifest);
+  await expect(parseContributorManifest(manifest,"heldout_forms")).resolves.toBe(manifest);
   const invalid = structuredClone(manifest);
   invalid.writers[4]!.tasks = manifest.writers[0]!.tasks;
-  await expect(parseContributorManifest(invalid,"private_eval_only")).rejects.toThrow();
+  await expect(parseContributorManifest(invalid,"heldout_forms")).rejects.toThrow();
   const singleFamily = structuredClone(manifest);
   singleFamily.writers[0]!.tasks.pop();
-  await expect(parseContributorManifest(singleFamily,"private_eval_only")).rejects.toThrow();
+  await expect(parseContributorManifest(singleFamily,"heldout_forms")).rejects.toThrow();
   const overBudget = structuredClone(manifest);
   for (const member of overBudget.writers) {
     for (const task of member.tasks) if (task.kind === "form" && task.realForm) task.realForm.expectedLines = 60;
   }
-  await expect(parseContributorManifest(overBudget,"private_eval_only")).rejects.toThrow();
+  await expect(parseContributorManifest(overBudget,"heldout_forms")).rejects.toThrow();
   expect(validRealFormValue("id","000000000")).toBe(false);
   expect(validRealFormValue("phone","012000004")).toBe(false);
 
@@ -467,9 +467,10 @@ it("serves and stores private form assignments only in the writer's registered s
     [{...devWriter,split:"train"},testWriter,...reserves],
     [devWriter,{...testWriter,writerAccount:devWriter.writerAccount},...reserves],
     [devWriter,{...testWriter,tasks:[left.task]},...reserves],
+    [devWriter,{...testWriter,tasks:[{...right.task,page:"FI-01-L01-P01"}]},...reserves],
   ];
   for (const writers of invalidRosters) {
-    await expect(parseContributorManifest({...manifest,writers},"private_eval_only")).rejects.toThrow();
+    await expect(parseContributorManifest({...manifest,writers},"heldout_forms")).rejects.toThrow();
   }
   await expect(parseContributorManifest(manifest)).rejects.toThrow();
 
@@ -484,6 +485,15 @@ it("serves and stores private form assignments only in the writer's registered s
   ]});
   expect((await f.req(dev,path(devId),{env:competingPlan})).status).toBe(404);
   expect((await f.req(f.writer,f.path,{env:competingPlan})).status).toBe(200);
+  const competingTrainId = "cw-" + "c".repeat(32);
+  const competingTrain = JSON.stringify({...manifest,policy:f.manifest.policy,writers:[{
+    ...devWriter,id:competingTrainId,split:"train",tasks:[{...left.task,page:"FI-01-L01-P01"}],
+  }]});
+  const competingTrainPin = await hash(competingTrain);
+  await f.bucket.put(contributorRoot+"train-forms/"+competingTrainPin+".json",competingTrain);
+  const withCompetingTrain = {...noLegacy,CONTRIBUTOR_TRAIN_FORMS_CONFIG_SHA256:competingTrainPin};
+  expect((await f.req(dev,path(competingTrainId),{env:withCompetingTrain})).status).toBe(404);
+  expect((await f.req(dev,path(devId),{env:withCompetingTrain})).status).toBe(200);
   const missingPlan = {...config,CONTRIBUTOR_HELDOUT_FORMS_CONFIG_SHA256:"0".repeat(64)};
   expect((await f.req(f.writer,f.path,{env:missingPlan})).status).toBe(200);
   expect((await f.req(dev,path(devId),{env:missingPlan})).status).toBe(404);
@@ -519,6 +529,51 @@ it("serves and stores private form assignments only in the writer's registered s
     expect(await f.bucket.head(storage_key)).toBeNull();
     expect(await otherBucket.head(storage_key)).toBeNull();
   }
+});
+
+it("accepts a consented fictional Shakedia form into TRAIN quarantine by its exact reference", async () => {
+  const f = await fixture("shakedia-train");
+  const writer = new Client(), guardian = new Client();
+  const writerAccount = await writer.signIn("shakedia-writer");
+  const guardianAccount = await guardian.signIn("shakedia-guardian");
+  const writerId = "cw-" + "b".repeat(32);
+  const page = "FI-01-L01-P01";
+  const worksheetSha256 = await hash(new Uint8Array(sheet));
+  const fields = [{id:"id",label:"מספר זהות",value:"000000001"}, {id:"fictional-name",label:"שם",value:"דמות בדיקה"}];
+  const install = async (assignedFields: typeof fields) => {
+    const reference = JSON.stringify({schema:"heocr.contributor.form_reference.v1",page,worksheetSha256,fields:assignedFields});
+    const referenceSha256 = await hash(reference);
+    const manifest: Manifest = {...f.manifest,writers:[{id:writerId,writerAccount,guardianAccount,ageBand:"13_15",split:"train",
+      tasks:[{id:page,kind:"form",pack:"FORMS-INV",variant:"worksheet",page,sheetSha256:worksheetSha256,referenceSha256}]}]};
+    const bytes = JSON.stringify(manifest), pin = await hash(bytes);
+    await f.bucket.put(contributorRoot+"train-forms/"+pin+".json",bytes);
+    await f.bucket.put(contributorRoot+"form-references/"+referenceSha256+".json",reference);
+    return {referenceSha256,env:{CONTRIBUTOR_TRAIN_FORMS_CONFIG_SHA256:pin}};
+  };
+  const {env:config,referenceSha256} = await install(fields);
+  const path = CONTRIBUTOR_API+"/writers/"+writerId;
+  const download = path+"/tasks/"+page+"/sheet";
+  const submit = path+"/tasks/"+page+"/submit";
+  const consent = (role: "guardian" | "assent") => ({version:f.manifest.policy.version,accept:true,lang:"en",
+    sha256:f.manifest.policy[role].en.sha256});
+  expect((await f.req(f.stranger,path,{env:config})).status).toBe(404);
+  expect((await f.req(writer,download,{env:config})).status).toBe(404);
+  expect((await f.req(guardian,path+"/consent",{body:consent("guardian"),env:config})).status).toBe(200);
+  const accepted = await f.req(writer,path+"/consent",{body:consent("assent"),env:config});
+  expect(accepted.status).toBe(200);
+  expect(await accepted.json()).toMatchObject({licence:"cc0_open",queues:[{kind:"form",next:{fields,referenceSha256}}]});
+  expect(new Uint8Array(await (await f.req(writer,download,{env:config})).arrayBuffer())).toEqual(sheet);
+  const invalidId = await install([{...fields[0]!,value:"000000000"},fields[1]!]);
+  expect((await f.req(writer,path,{env:invalidId.env})).status).toBe(404);
+  expect((await f.req(writer,submit,{env:config,image:jpg,reference:referenceSha256})).status).toBe(400);
+  expect((await f.req(writer,submit,{env:config,image:jpg,ok:true,reference:"0".repeat(64)})).status).toBe(409);
+  expect((await f.req(writer,submit,{env:config,image:jpg,ok:true,reference:referenceSha256})).status).toBe(200);
+  const receipt = await env.DB.prepare(`SELECT storage_key,policy_licence,reference_sha256 FROM contributor_submissions WHERE writer_id=?`)
+    .bind(writerId).first<{storage_key:string;policy_licence:string;reference_sha256:string}>();
+  expect(receipt).toMatchObject({policy_licence:"cc0_open",reference_sha256:referenceSha256});
+  expect(await f.bucket.head(receipt!.storage_key)).not.toBeNull();
+  expect(await env.HANDWRITING_MEDIA!.head(receipt!.storage_key)).toBeNull();
+  expect(await env.HANDWRITING_CONTROL!.head(receipt!.storage_key)).toBeNull();
 });
 
 it("gates v3 worksheet downloads, accepts adult CC0 consent and routes scans into quarantine", async () => {

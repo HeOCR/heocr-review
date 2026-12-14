@@ -20,10 +20,9 @@ import { hmacSha256, randomId } from "../crypto";
 import { assertSameOrigin, HttpError, json, readBytes, readJson } from "../http";
 import { enforce, LIMITS } from "../ratelimit";
 import { openContributionEnabled } from "../open-contribution";
-import { fictionalId } from "../../shared/real-forms";
 import { enrolOpenIntake, openIntakeWriter, openSheetPrefix } from "./open-intake";
 import {
-  canonicalContributorOrigin, contributorManifest, contributorRoot, formFields, gone, hash, heldoutFormManifest, invalid, optionalPrintTask,
+  canonicalContributorOrigin, contributorManifest, contributorRoot, formFields, formManifests, gone, hash, invalid, optionalPrintTask,
   quarantinePrefix, submissionBucket,
   type Manifest, type PrintTask, type Task, type Writer,
 } from "./config";
@@ -63,8 +62,8 @@ export async function isContributorWriter(ctx: Ctx, actor: string) {
   const restricted = await ctx.env.DB.prepare(`SELECT 1 FROM contributor_enrolments WHERE writer_account=?1 AND open_contribution=0
     UNION ALL SELECT 1 FROM reviewers WHERE id=?1 AND handwriting_opted_out=1 LIMIT 1`).bind(actor).first();
   if (restricted) return true;
-  const forms = await heldoutFormManifest(ctx.env);
-  if (forms?.writers.some(w => w.writerAccount === actor)) return true;
+  const forms = await formManifests(ctx.env);
+  if (formWriterReserved(forms, actor)) return true;
   if (!ctx.env.CONTRIBUTOR_CONFIG_SHA256) return false;
   return (await contributorManifest(ctx.env)).writers.some(w => w.writerAccount === actor);
 }
@@ -84,13 +83,22 @@ async function session(ctx: Ctx) {
   return actor;
 }
 
-async function assignedFormWriter(ctx: Ctx, forms: Manifest, actor: string) {
-  const writer = forms.writers.find(w => w.writerAccount === actor);
-  if (!writer) return undefined;
-  const conflict = await ctx.env.DB.prepare(`SELECT 1 FROM contributor_enrolments
-    WHERE (writer_account=?1 AND (writer_id<>?2 OR split<>?3)) OR guardian_account=?1 LIMIT 1`)
-    .bind(actor, writer.id, writer.split).first();
-  return conflict ? undefined : writer;
+function formWriterReserved(plans: Manifest[], actor: string) {
+  return plans.some(plan => plan.writers.some(writer => writer.writerAccount === actor));
+}
+
+async function assignedFormWriters(ctx: Ctx, plans: Manifest[], actor: string, requested?: string | null) {
+  const matches = plans.flatMap(manifest => manifest.writers
+    .filter(w => (!requested || w.id === requested) && (w.writerAccount === actor || w.guardianAccount === actor))
+    .map(writer => ({writer,manifest})));
+  const checked = await Promise.all(matches.map(async assignment => {
+    const {writer} = assignment;
+    const conflict = await ctx.env.DB.prepare(`SELECT 1 FROM contributor_enrolments
+      WHERE (writer_account=?1 AND (writer_id<>?2 OR split<>?3)) OR guardian_account=?1 LIMIT 1`)
+      .bind(writer.writerAccount, writer.id, writer.split).first();
+    return {...assignment,conflict};
+  }));
+  return checked.filter(assignment => !assignment.conflict);
 }
 
 async function writerAccess(ctx: Ctx, actor: string, writer: Writer, manifest: Manifest,
@@ -117,11 +125,8 @@ async function access(ctx: Ctx, requested: string | null): Promise<Access> {
   enforce(ctx.request.method === "GET" ? LIMITS.readMinute : LIMITS.writeMinute, actor, ctx.now);
   const publicWriter = await openAccess(ctx,actor,requested);
   if (publicWriter) return publicWriter;
-  const forms = await heldoutFormManifest(ctx.env);
-  if (forms) {
-    const writer = await assignedFormWriter(ctx, forms, actor);
-    if (writer && (!requested || writer.id === requested)) return writerAccess(ctx, actor, writer, forms, null, false);
-  }
+  const [form] = await assignedFormWriters(ctx, await formManifests(ctx.env), actor, requested);
+  if (form) return writerAccess(ctx, actor, form.writer, form.manifest, null, false);
   const signup = await handwritingPlan(ctx);
   const family = await familyStaffPlan(ctx);
   const familyOwn = family ? await familyStaffWriters(ctx, family, actor) : [];
@@ -181,7 +186,7 @@ async function nextView(a: Access, task: Task, done: Set<string>): Promise<Contr
   switch(task.kind) {
     case "print": return printView(a, task, done);
     case "form": return {...base,kind:task.kind,sheet:path+"/sheet",
-      fields:await assignedFormFields(a,task),referenceSha256:task.referenceSha256,
+      fields:await formFields(requireReady(a),task,a.writer.split),referenceSha256:task.referenceSha256,
       ...(task.realForm ? {physicalPage:task.realForm.pageNumber} : {})};
     case "line": return {...base,kind:task.kind,crop:path+"/crop",candidate:candidateOf(await line(a,task))};
     case "handwriting": return {...base,kind:task.kind,prompt:task.sentences.join("\n"),rights:task.rights,referenceSha256:task.promptSha256,
@@ -189,15 +194,6 @@ async function nextView(a: Access, task: Task, done: Set<string>): Promise<Contr
   }
 }
 
-async function assignedFormFields(a: Access, task: Extract<Task,{kind:"form"}>) {
-  const fields = await formFields(requireReady(a),task);
-  if (a.openIntake) {
-    const id = fields.find(f => f.id === "id")?.value ?? "";
-    if (!fictionalId(id) || fields.some(f => f.id === "signature" || f.id === "stamp" ||
-      f.id === "phone" && !/^000[0-9]{6}$/.test(f.value))) throw gone();
-  }
-  return fields;
-}
 /**
  * The writer's payment code, derived over the whole roster of their plan so a collision is caught: then no code is
  * shown to anyone (fail closed), and the operator view refuses to run.
@@ -379,7 +375,7 @@ async function submit(a: Access, task: Task) {
     if (request.headers.get("x-contributor-privacy")!=="confirmed") throw invalid();
     const ref=referencePin(task);
     if (ref && request.headers.get("x-contributor-reference")!==ref) throw new HttpError(409,"contributor_reference_changed");
-    if (task.kind==="form") await assignedFormFields(a,task);
+    if (task.kind==="form") await formFields(bucket,task,a.writer.split);
     const bytes=await readBytes(request,maxPhoto,"invalid_contributor_image");
     const mime=contributorPhotoType(bytes);
     if (!mime) throw new HttpError(400,"contributor_photo_format");
@@ -471,24 +467,24 @@ export async function contributor(ctx: Ctx) {
     const signup=await handwritingPlan(ctx);
     const family=await familyStaffPlan(ctx);
     if (suffix==="/enrolments" && method==="GET") {
-      const forms = await heldoutFormManifest(ctx.env);
-      const formWriter = forms ? await assignedFormWriter(ctx, forms, actor) : undefined;
-      const formsOnly = forms && !ctx.env.CONTRIBUTOR_CONFIG_SHA256;
-      const writers=[...(formWriter ? [formWriter] : []), ...(family ? await familyStaffWriters(ctx,family,actor) : []),
+      const forms = await formManifests(ctx.env);
+      const assigned = await assignedFormWriters(ctx, forms, actor);
+      const formsOnly = forms.length > 0 && !ctx.env.CONTRIBUTOR_CONFIG_SHA256;
+      const writers=[...assigned.map(a => a.writer), ...(family ? await familyStaffWriters(ctx,family,actor) : []),
         ...(signup ? await selfWriters(ctx,signup,actor) : family || formsOnly ? [] :
           (await contributorManifest(ctx.env)).writers)];
       // Existing private v3 writers can still pair a guardian. Public enrolment uses its own consent and route.
       const open=signup ?? (publicSignup ? null : family);
       return json({enrolments:writers.filter(w=>w.guardianAccount===actor||w.writerAccount===actor)
         .map(w=>({writer:w.id,ageBand:w.ageBand,role:w.writerAccount===actor?"writer":"guardian"})),
-        ...(open && !formWriter && !await handwritingOptedOut(ctx,actor) ? {signup:{guardian:open.manifest.policy.guardian,
+        ...(open && !formWriterReserved(forms, actor) && !await handwritingOptedOut(ctx,actor) ? {signup:{guardian:open.manifest.policy.guardian,
           version:open.manifest.policy.version,...(publicSignup ? {guardianOnly:true} : {})}} : {})},200,privateHeaders);
     }
     if (!signup && !family) throw gone();
     if (revoke && method==="POST") return revokeHandwritingInvite(ctx,signup,actor,family);
     if ((options || suffix==="/enrolments") && method==="POST") {
-      const forms = await heldoutFormManifest(ctx.env);
-      if (forms?.writers.some(writer => writer.writerAccount === actor)) throw gone();
+      const forms = await formManifests(ctx.env);
+      if (formWriterReserved(forms, actor)) throw gone();
       const body=await readInvitation(ctx,actor);
       // The family-staff code picks its own plan; every other code goes to the v3 plan as before.
       const familyCode=family && typeof body.inviteCode==="string" &&

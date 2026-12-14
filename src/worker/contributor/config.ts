@@ -2,7 +2,7 @@ import { ageBands, captureModes, requiredPrintModes, type AgeBand, type CaptureM
 import { hex } from "../crypto";
 import type { Env } from "../env";
 import { HttpError } from "../http";
-import { validRealFormsRound, validRealFormValue, type RealFormPart, type RealFormsRound } from "../../shared/real-forms";
+import { fictionalId, validRealFormsRound, validRealFormValue, type RealFormPart, type RealFormsRound } from "../../shared/real-forms";
 
 export const contributorRoot = "contributor-v1/";
 export const ROSTER_OPERATOR_ID = "eval-operator";
@@ -12,9 +12,11 @@ const opaque = /^[A-Za-z0-9_-]{1,64}$/;
 const account = /^rv_[a-f0-9]{8}$/;
 const v3Page = /^HW-V3-([A-G])0[1-4]$/;
 const familyPage = /^HW-FS-[TD](0[1-9]|10)$/;
+const shakediaPage = /^FI-(0[1-9]|1[0-9]|20)-L(0[1-9]|10)-P0[12]$/;
 const writerKey = /^cw-[a-f0-9]{32}$/;
 const minHeldoutFormWriters = 8;
 type Copy = Record<Language, ConsentCopy>;
+type ContributorScope = "mixed" | "heldout_forms" | "train_forms";
 
 type CommonTask = { id: string; page: string };
 export type Task = CommonTask & (
@@ -58,14 +60,14 @@ function isCopy(copy: Copy | undefined): copy is Copy {
     return typeof v?.text === "string" && v.text.trim().length > 0 && v.text.length <= 12000 && digest.test(v.sha256);
   });
 }
-function validTask(task: Task, split: ContributorSplit, heldoutForms: boolean) {
+function validTask(task: Task, split: ContributorSplit, scope: ContributorScope) {
   if (!task || typeof task.id !== "string" || !opaque.test(task.id) || typeof task.page !== "string" || !opaque.test(task.page)) return false;
   if (task.kind === "form") {
-    return (heldoutForms ? split !== "train" && task.pack === "FORMS-INV" :
-      split === "train" && task.pack === "TRN-FM01") && task.variant === "worksheet" &&
-      digest.test(task.sheetSha256) && digest.test(task.referenceSha256);
+    const allowed = scope === "heldout_forms" ? split !== "train" && task.pack === "FORMS-INV" && !shakediaPage.test(task.page) :
+      split === "train" && (scope === "train_forms" ? task.pack === "FORMS-INV" && shakediaPage.test(task.page) : task.pack === "TRN-FM01");
+    return allowed && task.variant === "worksheet" && digest.test(task.sheetSha256) && digest.test(task.referenceSha256);
   }
-  if (heldoutForms) return false;
+  if (scope !== "mixed") return false;
   if (task.kind === "handwriting") {
     const v3 = v3Page.test(task.page);
     const length = task.sentences?.length;
@@ -99,10 +101,11 @@ function validPrintSequences(tasks: Task[]) {
   }
   return true;
 }
-export async function parseContributorManifest(data: unknown, licence: ContributorLicence = "cc0_open"): Promise<Manifest> {
+export async function parseContributorManifest(data: unknown, scope: ContributorScope = "mixed"): Promise<Manifest> {
   const m = data as Manifest | null;
   const policy = m?.policy;
-  const heldoutForms = licence === "private_eval_only";
+  const heldoutForms = scope === "heldout_forms";
+  const licence: ContributorLicence = heldoutForms ? "private_eval_only" : "cc0_open";
   if (m?.schema !== "heocr.contributor.v1" || !digest.test(m.approval?.evalSplitSha256 ?? "") ||
     !opaque.test(m.approval?.leadGo ?? "") || !policy || typeof policy.version !== "string" || !opaque.test(policy.version) ||
     policy.licence !== licence ||
@@ -120,7 +123,7 @@ export async function parseContributorManifest(data: unknown, licence: Contribut
         typeof w.guardianAccount !== "string" || !account.test(w.guardianAccount) || w.guardianAccount === w.writerAccount) ||
       !ageBands.includes(w.ageBand) || (heldoutForms && w.ageBand !== "18_plus") || !["train", "dev", "eval_open"].includes(w.split) ||
       !Array.isArray(w.tasks) || !w.tasks.length || w.tasks.length > 100 ||
-      !w.tasks.every(t => validTask(t, w.split, heldoutForms)) || new Set(w.tasks.map(t => t.id)).size !== w.tasks.length ||
+      !w.tasks.every(t => validTask(t, w.split, scope)) || new Set(w.tasks.map(t => t.id)).size !== w.tasks.length ||
       !validPrintSequences(w.tasks)) throw gone();
     writers.add(w.id);
     writerAccounts.add(w.writerAccount);
@@ -178,16 +181,20 @@ export async function contributorManifest(env: Env): Promise<Manifest> {
   return parseContributorManifest(await pinnedJSON(env.TRAIN_CAPTURE_MEDIA, "config", pin, 256 * 1024));
 }
 
-export async function heldoutFormManifest(env: Env): Promise<Manifest | null> {
+function shareWriter(writers: Writer[], other: Writer[]) {
+  return writers.some(w => other.some(o => o.writerAccount === w.writerAccount || o.id === w.id));
+}
+
+async function heldoutFormManifest(env: Env): Promise<Manifest | null> {
   const pin = env.CONTRIBUTOR_HELDOUT_FORMS_CONFIG_SHA256;
   if (!pin || !digest.test(pin) || !env.CONTRIBUTOR_EVAL_MEDIA || !env.CONTRIBUTOR_DEV_MEDIA) return null;
   try {
     const data = await pinnedJSON(env.CONTRIBUTOR_EVAL_MEDIA, "heldout-forms", pin, 256 * 1024);
-    const forms = await parseContributorManifest(data, "private_eval_only");
+    const forms = await parseContributorManifest(data, "heldout_forms");
     if (env.CONTRIBUTOR_CONFIG_SHA256) {
       const contributor = await contributorManifest(env);
       const train = contributor.writers.filter(w => w.split === "train");
-      if (train.some(w => forms.writers.some(f => f.writerAccount === w.writerAccount || f.id === w.id))) return null;
+      if (shareWriter(train, forms.writers)) return null;
     }
     return forms;
   } catch (error) {
@@ -195,6 +202,27 @@ export async function heldoutFormManifest(env: Env): Promise<Manifest | null> {
     if (error instanceof HttpError && error.status === 404) return null;
     throw error;
   }
+}
+
+async function trainFormManifest(env: Env): Promise<Manifest | null> {
+  const pin = env.CONTRIBUTOR_TRAIN_FORMS_CONFIG_SHA256;
+  if (!pin || !digest.test(pin) || !env.TRAIN_CAPTURE_MEDIA) return null;
+  try {
+    const data = await pinnedJSON(env.TRAIN_CAPTURE_MEDIA, "train-forms", pin, 256 * 1024);
+    const forms = await parseContributorManifest(data, "train_forms");
+    if (env.CONTRIBUTOR_CONFIG_SHA256 && shareWriter(forms.writers, (await contributorManifest(env)).writers)) return null;
+    return forms;
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 404) return null;
+    throw error;
+  }
+}
+
+export async function formManifests(env: Env): Promise<Manifest[]> {
+  const [heldout, train] = await Promise.all([heldoutFormManifest(env), trainFormManifest(env)]);
+  const trainAllowed = train && (!env.CONTRIBUTOR_HELDOUT_FORMS_CONFIG_SHA256 ||
+    heldout && !shareWriter(heldout.writers, train.writers));
+  return [...(heldout ? [heldout] : []), ...(trainAllowed ? [train] : [])];
 }
 
 type FormReference = {
@@ -209,7 +237,7 @@ function fieldText(value: unknown, max: number): value is string {
     value === value.trim() && !/[\p{Cc}\p{Cf}]/u.test(value);
 }
 
-export async function formFields(bucket: R2Bucket, task: Extract<Task, { kind: "form" }>): Promise<FormField[]> {
+export async function formFields(bucket: R2Bucket, task: Extract<Task, { kind: "form" }>, split: ContributorSplit): Promise<FormField[]> {
   const ref = await pinnedJSON(bucket,task.realForm ? "real-forms/form-references" : "form-references",
     task.referenceSha256,32 * 1024) as FormReference | null;
   if (ref?.schema !== "heocr.contributor.form_reference.v1" || ref.page !== task.page ||
@@ -219,5 +247,9 @@ export async function formFields(bucket: R2Bucket, task: Extract<Task, { kind: "
       new Set(ref.fields.map(f => f.id)).size !== ref.fields.length) throw gone();
   if (task.realForm && (ref.fields.length !== task.realForm.expectedLines ||
       !ref.fields.every(f => validRealFormValue(f.valueKind,f.value)))) throw gone();
+  if (split === "train" && task.pack === "FORMS-INV" && (
+    !ref.fields.some(f => f.id === "id" && fictionalId(f.value)) ||
+    ref.fields.some(f => f.id === "signature" || f.id === "stamp" || f.id === "phone" && !/^000[0-9]{6}$/.test(f.value))
+  )) throw gone();
   return ref.fields.map(({ id, label, value }) => ({ id, label, value }));
 }

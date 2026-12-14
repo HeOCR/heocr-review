@@ -56,6 +56,8 @@ export interface Env {
   CONTRIBUTOR_HANDWRITING_CONFIG_SHA256?: string;
   /** Pinned private forms plan in CONTRIBUTOR_EVAL_MEDIA. Absent = no held-out form intake. */
   CONTRIBUTOR_HELDOUT_FORMS_CONFIG_SHA256?: string;
+  /** Pinned Shakedia TRAIN forms plan in TRAIN_CAPTURE_MEDIA. Absent = no Shakedia form intake. */
+  CONTRIBUTOR_TRAIN_FORMS_CONFIG_SHA256?: string;
   /** Pinned family-staff plan (allocation amendment 6), stored in CONTRIBUTOR_DEV_MEDIA. Absent = that cohort is off. */
   CONTRIBUTOR_FAMILY_STAFF_CONFIG_SHA256?: string;
   CONTRIBUTOR_ROSTER_REVIEWER_ID?: string;
