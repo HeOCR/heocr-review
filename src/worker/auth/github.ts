@@ -39,9 +39,13 @@ function reject(stage: string, reason: string, status?: number, secretMatches?: 
 async function providerJson(stage: "token" | "user", url: string, init: RequestInit, secretMatches?: boolean) {
   let response: Response;
   try {
-    response = await fetch(url, {...init,redirect:"error"});
+    // The pinned Workers runtime does not implement redirect:"error".
+    response = await fetch(url, {...init,redirect:"manual"});
   } catch {
     throw reject(stage,"request_failed",undefined,secretMatches);
+  }
+  if (response.status >= 300 && response.status < 400) {
+    throw reject(stage,"redirect_rejected",response.status,secretMatches);
   }
   let body: Record<string,unknown> | null;
   try {
