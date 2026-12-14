@@ -18,6 +18,7 @@ import type { Ctx } from "./api";
 import type { Env } from "./env";
 import { HttpError, errorResponse, json } from "./http";
 import { isD1QuotaError, secondsToUtcMidnight } from "./ratelimit";
+import { openContributionEnabled } from "./open-contribution";
 
 type Handler = (ctx: Ctx, ...params: string[]) => Promise<Response>;
 
@@ -105,7 +106,16 @@ export async function handle(request: Request, env: Env, exec: ExecutionContext)
   }
   if ((request.method === "GET" || request.method === "HEAD") && OLD_CONTRIBUTION_PATH.test(url.pathname)) {
     return new Response(null, { status: 302, headers: {
-      location: `/contribute${url.search}`,
+      location: `/contribute${url.search || (openContributionEnabled(env,url) ? "?lang=he" : "")}`,
+      "cache-control": "private, no-store",
+      "referrer-policy": "no-referrer",
+    } });
+  }
+  if ((request.method === "GET" || request.method === "HEAD") &&
+      (url.pathname === "/contribute" || url.pathname === "/contribute/") &&
+      !url.search && openContributionEnabled(env,url)) {
+    return new Response(null, { status: 302, headers: {
+      location: "/app/#open",
       "cache-control": "private, no-store",
       "referrer-policy": "no-referrer",
     } });
