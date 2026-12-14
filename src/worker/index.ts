@@ -106,7 +106,7 @@ export async function handle(request: Request, env: Env, exec: ExecutionContext)
   }
   if ((request.method === "GET" || request.method === "HEAD") && OLD_CONTRIBUTION_PATH.test(url.pathname)) {
     return new Response(null, { status: 302, headers: {
-      location: `/contribute${url.search}`,
+      location: `/contribute${url.search || (openContributionEnabled(env,url) ? "?lang=he" : "")}`,
       "cache-control": "private, no-store",
       "referrer-policy": "no-referrer",
     } });

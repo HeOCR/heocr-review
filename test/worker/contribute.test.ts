@@ -84,6 +84,9 @@ it("opens sign-in from the bare contribution URL without redirecting print pack 
   expect(page.status).toBe(200);
   expect(await page.text()).toContain('data-package="P-02-01"');
   expect((await get("/contribute?lang=en", undefined, enabled)).status).toBe(200);
+  const bookmark = await get("/upload", undefined, enabled);
+  expect(bookmark.headers.get("location")).toBe("/contribute?lang=he");
+  expect((await get(bookmark.headers.get("location")!,undefined,enabled)).status).toBe(200);
   expect((await get("/contribute?invite=preview", undefined, enabled)).status).toBe(404);
   expect((await send(undefined, {}, enabled)).status).toBe(201);
   expect((await get("/contribute")).status).toBe(200);
