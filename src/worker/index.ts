@@ -19,6 +19,7 @@ import type { Env } from "./env";
 import { HttpError, errorResponse, json } from "./http";
 import { isD1QuotaError, secondsToUtcMidnight } from "./ratelimit";
 import { openContributionEnabled } from "./open-contribution";
+import { notebookIssue, notebookPage, notebookPrompts, notebookUpload } from "./notebook";
 
 type Handler = (ctx: Ctx, ...params: string[]) => Promise<Response>;
 
@@ -34,6 +35,10 @@ const ROUTES: [string, RegExp, Handler][] = [
   ["GET", /^\/api\/me$/, (c) => api.getMe(c)],
   ["POST", /^\/api\/me\/terms$/, (c) => api.acceptTerms(c)],
   ["POST", /^\/api\/me\/open-consent$/, (c) => api.acceptOpenConsent(c)],
+  ["GET", /^\/api\/notebook$/, (c) => notebookPrompts(c)],
+  ["POST", /^\/api\/notebook\/pages$/, (c) => notebookIssue(c)],
+  ["GET", /^\/api\/notebook\/pages\/(NB-[A-F0-9]{12})$/, (c, code) => notebookPage(c, code!)],
+  ["POST", /^\/api\/notebook\/pages\/(NB-[A-F0-9]{12})\/photo$/, (c, code) => notebookUpload(c, code!)],
   ["POST", /^\/api\/me\/display-name$/, (c) => api.setDisplayName(c)],
   ["GET", /^\/api\/batches$/, (c) => api.batches(c)],
   ["GET", /^\/api\/page-sweep\/([A-Za-z0-9._-]{1,100})\/next$/, (c, b) => sweepRead(c, b!)],
@@ -119,6 +124,12 @@ export async function handle(request: Request, env: Env, exec: ExecutionContext)
       "cache-control": "private, no-store",
       "referrer-policy": "no-referrer",
     } });
+  }
+  if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/write/notebook" &&
+      openContributionEnabled(env, url)) {
+    const language = url.searchParams.get("lang") === "en" ? "en" : "he";
+    return new Response(null, {status:302, headers:{location:`/app/?lang=${language}#notebook`,
+      "cache-control":"private, no-store", "referrer-policy":"no-referrer"}});
   }
   const capture = isCapturePath(url.pathname), privateHandwriting = isHandwritingPath(url.pathname);
   const ph1 = isPh1Path(url.pathname), ph2 = isPh2Path(url.pathname), contribute = isContributePath(url.pathname);

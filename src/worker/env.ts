@@ -14,6 +14,8 @@ export interface Env {
   OPEN_INTAKE_ADMISSION_SHA256?: string;
   GITHUB_CLIENT_ID?: string;
   GITHUB_CLIENT_SECRET?: string;
+  NOTEBOOK_CATALOG_SHA256?: string;
+  NOTEBOOK_ADMISSION_SHA256?: string;
   /** "1": non-admins get only the handwriting rating; every other task is hidden and refused (admins.ts hwOnly). */
   RATERS_HW_ONLY?: string;
   /** Set only after lead approval and private eval registration. */

@@ -7,6 +7,12 @@ export function openContributionEnabled(env: Env, url: URL) {
       env.ENVIRONMENT === "development" && ["127.0.0.1","localhost","[::1]"].includes(url.hostname));
 }
 
+export function notebookConfigured(env: Env, url: URL) {
+  const pin = /^[a-f0-9]{64}$/;
+  return openContributionEnabled(env, url) && Boolean(env.TRAIN_CAPTURE_MEDIA &&
+    pin.test(env.NOTEBOOK_CATALOG_SHA256 ?? "") && pin.test(env.NOTEBOOK_ADMISSION_SHA256 ?? ""));
+}
+
 export async function hasOpenConsent(db: D1Database, reviewer: string) {
   return Boolean(await db.prepare(`SELECT 1 FROM open_contribution_consents WHERE reviewer_id=?1 AND version=?2
     AND ((language='he' AND copy_sha256=?3) OR (language='en' AND copy_sha256=?4))`)

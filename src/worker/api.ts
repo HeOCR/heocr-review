@@ -25,7 +25,7 @@ import type { IdentityProvider } from "./auth/provider";
 import { reviewerIdentityTag } from "./auth/pseudonym";
 import { finishGithub, githubEnabled, githubSubject } from "./auth/github";
 import { OPEN_CONSENT_VERSION, openConsentHash } from "../shared/open-contribution";
-import { hasOpenConsent, openContributionEnabled } from "./open-contribution";
+import { hasOpenConsent, notebookConfigured, openContributionEnabled } from "./open-contribution";
 import { openIntakeConfigured } from "./contributor/open-intake";
 import { clearSessionCookie, createSessionCookie, readSession } from "./auth/session";
 import { randomId } from "./crypto";
@@ -73,7 +73,7 @@ const day = (ms: number) => iso(ms).slice(0, 10);
 
 export { isAdmin } from "./admins";
 
-async function requireReviewer(ctx: Ctx): Promise<ReviewerRow> {
+export async function requireReviewer(ctx: Ctx): Promise<ReviewerRow> {
   const id = await readSession(ctx.env, ctx.request, ctx.now);
   if (!id) throw new HttpError(401, "sign_in_required");
   const reviewer = await getReviewer(ctx.env.DB, id);
@@ -104,6 +104,7 @@ export async function config(ctx: Ctx): Promise<Response> {
     ...(githubEnabled(ctx.env,ctx.url) ? {githubAuth:true} : {}),
     ...(openContributionEnabled(ctx.env,ctx.url) ? {openContribution:true} : {}),
     ...(openIntakeConfigured(ctx) ? {openIntake:true} : {}),
+    ...(notebookConfigured(ctx.env,ctx.url) ? {notebook:true} : {}),
     ...(ctx.env.CONTRIBUTOR_APP_ENABLED === "1" && canonicalContributorOrigin(ctx.env, ctx.url) ? { contributorEnabled: true } : {}),
   };
   return json(body);

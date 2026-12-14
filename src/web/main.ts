@@ -19,6 +19,7 @@ import { pageReviewView } from "./views/page";
 import { reviewView } from "./views/review";
 import { settingsView } from "./views/settings";
 import { signInView } from "./views/signin";
+import { NOTEBOOK_COPY, notebookView } from "./views/notebook";
 import { pagePasteTrainView } from "./views/page_paste_train";
 import { synthRealismView } from "./views/synth_realism";
 import { realismRankingView } from "./views/realism-ranking";
@@ -173,14 +174,16 @@ function signedOut(): void {
   else keepTarget(currentHash());
   me = null;
   renderNav();
-  const mode = contributorRoute() ? "contributor" : config.openContribution && currentHash() === "open" ? "open" : "review";
+  const mode = contributorRoute() ? "contributor" : config.openContribution &&
+    (currentHash() === "open" || currentHash() === "notebook") ? "open" : "review";
   show("doc", signInView(config, signedIn, mode));
 }
 
-function openConsentView(): HTMLElement {
+function openConsentView(notebook = false): HTMLElement {
   const language = lang(), copy = OPEN_CONSENT[language];
   const notice = h("p", {role:"status"});
-  const button = h("button", {type:"submit",class:"act primary"},copy.accept);
+  const button = h("button", {type:"submit",class:"act primary",disabled:notebook},copy.accept);
+  const check = h("input", {type:"checkbox",required:true,onchange:() => { button.disabled = !check.checked; }});
   return h("form", {class:"card",onsubmit:async (event:Event) => {
     event.preventDefault();
     button.disabled = true;
@@ -192,11 +195,12 @@ function openConsentView(): HTMLElement {
       notice.textContent = t("sr_retry");
       button.disabled = false;
     }
-  }},h("h1",{},copy.title),h("p",{},copy.body),button,notice);
+  }},h("h1",{},copy.title),notebook ? h("label",{},check," ",copy.body) : h("p",{},copy.body),button,notice);
 }
 
 function openTaskPicker(): Node[] {
   const tasks = [h("a",{href:"#hw",class:"card pick"},t("hw_title"))];
+  if (config.notebook) tasks.push(h("a",{href:"#notebook",class:"card pick"},NOTEBOOK_COPY[lang()].title));
   const notice = h("p",{role:"status"});
   const enroll = h("button",{class:"act",type:"button",onclick:async () => {
     enroll.disabled = true;
@@ -247,6 +251,14 @@ async function route(): Promise<void> {
     changed: (next) => ((me = next), renderNav()), prefsChanged: (next) => setPrefs(next, false), signedOut,
   }, contributor));
   if (contributor) return show("doc", contributorView(me.reviewerId, config.contributorEnabled === true, signedOut));
+  if (hash === "notebook") {
+    if (!config.notebook || me.isAdmin) return show("doc", h("p", { role: "status" }, NOTEBOOK_COPY[lang()].unavailable));
+    if (!me.openConsentCurrent) return show("doc", openConsentView(true));
+    const view = notebookView(signedOut);
+    show("doc", view.el);
+    dispose = view.dispose;
+    return;
+  }
   if (hash === "admin" && me.isAdmin) return show("legacy", adminView());
   if (config.openContribution && me.hwOnly && (hash === "open" || !hash || !me.termsCurrent ||
       (hash === "hw" && !me.openConsentCurrent))) {

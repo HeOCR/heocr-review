@@ -12,6 +12,7 @@ export interface ConfigResponse {
   githubAuth?: boolean;
   openContribution?: boolean;
   openIntake?: boolean;
+  notebook?: boolean;
 }
 
 export interface MeResponse {
