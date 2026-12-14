@@ -1,6 +1,6 @@
 # Open contribution
 
-The public entry is `https://review.heocr.org/app/#open`. Google and GitHub sign-in derive a pseudonym from the provider and its stable account identifier. GitHub uses OAuth authorization code with state and PKCE, requests no scopes, and uses only the numeric account ID. The Worker discards the OAuth token after reading that ID. The contribution receipt retains the pseudonym, language, exact copy hash, version and acceptance time. Adults sign in, accept the single CC0 consent screen and get any available admitted assignments. They can return at any time while a round is open. Existing private assignments and guardian pairing retain their original scope.
+The public entry is `https://review.heocr.org/contribute`, which opens the sign-in screen at `/app/#open` when open contribution is enabled. Print-and-scan upload links keep their package and language query parameters. Google and GitHub sign-in derive a pseudonym from the provider and its stable account identifier. GitHub uses OAuth authorization code with state and PKCE, requests no scopes, and uses only the numeric account ID. The Worker discards the OAuth token after reading that ID. The contribution receipt retains the pseudonym, language, exact copy hash, version and acceptance time. Adults sign in, accept the single CC0 consent screen and get any available admitted assignments. They can return at any time while a round is open. Existing private assignments and guardian pairing retain their original scope.
 
 ## Enable the app
 

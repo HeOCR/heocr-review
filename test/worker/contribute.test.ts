@@ -70,6 +70,25 @@ it("keeps upload API requests and non-navigation requests outside the redirect",
   expect((await send()).status).toBe(201);
 });
 
+it("opens sign-in from the bare contribution URL without redirecting print pack links", async () => {
+  const enabled = {OPEN_CONTRIBUTION_ENABLED:"1", RATERS_HW_ONLY:"1"};
+  for (const path of ["/contribute", "/contribute/"]) {
+    const response = await get(path, undefined, enabled);
+    expect(response.status).toBe(302);
+    expect(response.headers.get("location")).toBe("/app/#open");
+    expect(response.headers.get("cache-control")).toContain("no-store");
+  }
+  const head = await handle(new Request(origin+"/contribute",{method:"HEAD"}),{...config,...enabled},exec);
+  expect(head.headers.get("location")).toBe("/app/#open");
+  const page = await get("/contribute?lang=en&package=P-02-01", undefined, enabled);
+  expect(page.status).toBe(200);
+  expect(await page.text()).toContain('data-package="P-02-01"');
+  expect((await get("/contribute?lang=en", undefined, enabled)).status).toBe(200);
+  expect((await get("/contribute?invite=preview", undefined, enabled)).status).toBe(404);
+  expect((await send(undefined, {}, enabled)).status).toBe(201);
+  expect((await get("/contribute")).status).toBe(200);
+});
+
 it("stays closed unless its settings are valid, and opens to a preview key before it opens to everyone", async () => {
   expect((await get("/contribute")).status).toBe(200);
   for (const broken of [undefined, "{}", JSON.stringify({ ...settings, event: "ph2-x" }), JSON.stringify({ ...settings, daily_cap: 0 }),
