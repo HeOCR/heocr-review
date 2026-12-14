@@ -142,6 +142,7 @@ it("uses a GitHub state cookie and does not persist profile details",async () =>
     const [tokenUrl,tokenRequest] = mock.mock.calls[0]!;
     const [profileUrl,profileRequest] = mock.mock.calls[1]!;
     expect(tokenUrl).toBe("https://github.com/login/oauth/access_token");
+    expect(new Request(tokenUrl,tokenRequest).redirect).toBe("manual");
     expect(tokenRequest.method).toBe("POST");
     expect(new Headers(tokenRequest.headers).get("accept")).toBe("application/json");
     const form = new URLSearchParams(String(tokenRequest.body));
@@ -151,6 +152,7 @@ it("uses a GitHub state cookie and does not persist profile details",async () =>
     expect(base64url(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(verifier))))
       .toBe(authorize.searchParams.get("code_challenge"));
     expect(profileUrl).toBe("https://api.github.com/user");
+    expect(new Request(profileUrl,profileRequest).redirect).toBe("manual");
     expect(new Headers(profileRequest.headers).get("authorization")).toBe("Bearer fake");
     expect(new Headers(profileRequest.headers).get("user-agent")).toBe("HeOCR Review");
     const session = success.headers.getSetCookie().find(c => c.startsWith("__Host-hr_session="))!.split(";")[0]!;
@@ -192,6 +194,15 @@ it("checks the deployed secret digest and reports only allowlisted exchange erro
     mock.mockResolvedValueOnce(Response.json({error:"private fixture text"}));
     expect((await callback(digest)).status).toBe(401);
     expect(warn).toHaveBeenLastCalledWith("github_oauth_failure",expect.objectContaining({reason:"provider_error"}));
+    mock.mockClear();
+    mock.mockResolvedValueOnce(Response.json({access_token:"private fixture text"}, {
+      status:302,headers:{location:"https://example.invalid/redirect"},
+    }));
+    expect((await callback(digest)).status).toBe(401);
+    expect(mock).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenLastCalledWith("github_oauth_failure",expect.objectContaining({
+      reason:"redirect_rejected",status:302,
+    }));
     expect(JSON.stringify(warn.mock.calls)).not.toMatch(/private fixture text|fixture_secret|fake-code/);
   } finally {
     warn.mockRestore();
