@@ -32,7 +32,7 @@ export const HW_NOTE_MAX_LENGTH = 2000;
 export const HW_TIE = 2;
 export const HW_SCORES = [1, 2, 3, 4, 5] as const;
 
-/** An invited rater gets this many consecutive trials at a time; admins rate whole rounds. */
+/** A contributor gets this many consecutive trials at a time; admins rate whole rounds. */
 export const HW_BATCH_SIZE = 40;
 
 export interface HwTrial {
@@ -51,10 +51,10 @@ export interface HwTrial {
 }
 
 export interface HwQueue {
-  /** Trials in this queue: the whole round for an admin, the batch for an invited rater. */
+  /** Trials in this queue: the whole round for an admin, the batch for a contributor. */
   total: number;
   completed: number;
-  /** The batch number for an invited rater, null for an admin's whole round. */
+  /** The contributor's batch number, null for an admin's whole round. */
   batch: number | null;
   current: HwTrial | null;
   next: HwTrial | null;
@@ -91,20 +91,13 @@ export interface HwAnswer {
 export const HW_FLAG_REASONS = ["broken_letter", "blob", "stray_marks", "digits", "other"] as const;
 export type HwFlagReason = (typeof HW_FLAG_REASONS)[number];
 
-export interface HwInvite {
-  url: string;
-  expires_at: string;
-  /** How many different raters the link admits. */
-  max_uses: number;
-}
-
 export interface HwRosterEntry {
   id: string;
   added_at: string;
   answers: number;
 }
 
-/** POST /api/hw-rating/batch: an invited rater's current batch, or session null when nothing is left to rate. */
+/** POST /api/hw-rating/batch: a contributor's current batch, or session null when nothing is left to rate. */
 export interface HwBatch {
   session: string | null;
   total: number;

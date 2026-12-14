@@ -43,6 +43,7 @@ it("lets consented users rate the admitted bytes only and retains excluded answe
   expect((await request(volunteer,"/api/me/open-consent",opted,settings)).status).toBe(200);
   expect((await request(volunteer,"/api/me/open-consent",opted,settings)).status).toBe(200);
   expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM open_contribution_consents WHERE reviewer_id=?").bind(id).first("n")).toBe(1);
+  await env.DB.prepare("UPDATE open_contribution_consents SET accepted_at=1 WHERE reviewer_id=?1").bind(id).run();
   expect(await (await request(volunteer,"/api/hw-rating/batch",{},settings)).json()).toMatchObject({session:"open-round"});
   expect((await request(volunteer,"/api/hw-rating/s/targeted-round/t/1/image/0",undefined,settings)).status).toBe(404);
   expect((await request(volunteer,"/api/hw-rating/raters",undefined,settings)).status).toBe(404);

@@ -262,7 +262,7 @@ export function contributorView(account: string, enabled: boolean, signedOut: ()
     if (!signup) return;
     notice("");
     root.replaceChildren(h("h1",{},contributorTitle()),notices);
-    if (!showGuardian) {
+    if (!showGuardian && !signup.guardianOnly) {
       const heading=h("h2",{},text("הרשמה לכתיבה ביד","Handwriting enrolment"));
       if (choice) {
         const {offer,inviteCode,ageBand}=choice;
@@ -326,7 +326,7 @@ export function contributorView(account: string, enabled: boolean, signedOut: ()
       signup=data.signup;
       if (!data.enrolments.length && signup) return signupView();
       if (!data.enrolments.length) {
-        notice(text("אין משימות לחשבון הזה. אם הוזמנתם, שלחו למארגני המיזם באופן פרטי את קוד החשבון.","This account has no assignments. If you were invited, share the account code privately with your organiser."));
+        notice(t("empty_p"));
         root.append(h("p",{},text("קוד חשבון", "Account code")," ",bdi(account,"ltr")));
         return;
       }

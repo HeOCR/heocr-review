@@ -49,6 +49,7 @@ export type ContributorProfile = {
 export type HandwritingSignup = {
   guardian: Record<Language, ConsentCopy>;
   version: string;
+  guardianOnly?: true;
 };
 
 export type HandwritingOffer = { split: ContributorSplit; sets: (HandwritingSet | "FS")[] };

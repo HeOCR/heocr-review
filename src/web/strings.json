@@ -1376,10 +1376,6 @@
   "דירוג כתב יד",
   "Handwriting rating"
  ],
- "hw_not_rater": [
-  "הדף הזה מיועד למדרגים מוזמנים. כדי להצטרף צריך קישור הזמנה.",
-  "This page is for invited raters. You need an invite link to join."
- ],
  "hw_no_sessions": [
   "אין כרגע סבב פתוח לדירוג.",
   "There is no open rating round right now."
@@ -1399,14 +1395,6 @@
  "hw_closed": [
   "סגור",
   "Closed"
- ],
- "hw_joining": [
-  "מצטרפים…",
-  "Joining…"
- ],
- "hw_invite_bad": [
-  "הקישור הזה לא תקף: אולי נוצלו כל ההצטרפויות שלו או שפג תוקפו. אפשר לבקש קישור חדש.",
-  "This link is not valid: it may be used up or expired. Ask for a new one."
  ],
  "hw_counter": [
   "{current} מתוך {total}",
@@ -1527,22 +1515,6 @@
  "hw_all_done": [
   "אין כרגע עוד מה לדרג. תודה רבה על העזרה!",
   "There is nothing more to rate right now. Thank you for your help!"
- ],
- "hw_invite": [
-  "יצירת קישור הזמנה",
-  "Create invite link"
- ],
- "hw_invite_made": [
-  "הקישור מצרף עד {uses} מדרגים, בתוקף עד {date}:",
-  "The link admits up to {uses} raters, valid until {date}:"
- ],
- "hw_copy": [
-  "העתקה",
-  "Copy"
- ],
- "hw_copied": [
-  "הועתק",
-  "Copied"
  ],
  "hw_raters": [
   "מדרגים",

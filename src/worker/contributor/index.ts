@@ -19,6 +19,7 @@ import { captureImageType } from "../capture-image";
 import { hmacSha256, randomId } from "../crypto";
 import { assertSameOrigin, HttpError, json, readBytes, readJson } from "../http";
 import { enforce, LIMITS } from "../ratelimit";
+import { openContributionEnabled } from "../open-contribution";
 import { enrolOpenIntake, openIntakeWriter, openSheetPrefix } from "./open-intake";
 import {
   canonicalContributorOrigin, contributorManifest, contributorRoot, formFields, gone, hash, heldoutFormManifest, invalid, optionalPrintTask,
@@ -455,6 +456,8 @@ export async function contributor(ctx: Ctx) {
     if (ctx.env.CONTRIBUTOR_APP_ENABLED!=="1" || !canonicalContributorOrigin(ctx.env,ctx.url)) throw gone();
     const actor=await session(ctx);
     enforce(method==="GET" ? LIMITS.readMinute : LIMITS.writeMinute,actor,ctx.now);
+    const publicSignup = openContributionEnabled(ctx.env,ctx.url);
+    if (publicSignup && method==="POST" && (options || suffix==="/enrolments")) throw gone();
     if (suffix==="/enrolments" && method==="GET") {
       const publicWriter = await openAccess(ctx,actor);
       if (publicWriter) return json({enrolments:[{writer:publicWriter.writer.id,ageBand:"18_plus",role:"writer"}]},200,privateHeaders);
@@ -468,11 +471,12 @@ export async function contributor(ctx: Ctx) {
       const writers=[...(formWriter ? [formWriter] : []), ...(family ? await familyStaffWriters(ctx,family,actor) : []),
         ...(signup ? await selfWriters(ctx,signup,actor) : family || formsOnly ? [] :
           (await contributorManifest(ctx.env)).writers)];
-      const open=signup ?? family;
+      // Existing private v3 writers can still pair a guardian. Public enrolment uses its own consent and route.
+      const open=signup ?? (publicSignup ? null : family);
       return json({enrolments:writers.filter(w=>w.guardianAccount===actor||w.writerAccount===actor)
         .map(w=>({writer:w.id,ageBand:w.ageBand,role:w.writerAccount===actor?"writer":"guardian"})),
         ...(open && !formWriter && !await handwritingOptedOut(ctx,actor) ? {signup:{guardian:open.manifest.policy.guardian,
-          version:open.manifest.policy.version}} : {})},200,privateHeaders);
+          version:open.manifest.policy.version,...(publicSignup ? {guardianOnly:true} : {})}} : {})},200,privateHeaders);
     }
     if (!signup && !family) throw gone();
     if (revoke && method==="POST") return revokeHandwritingInvite(ctx,signup,actor,family);

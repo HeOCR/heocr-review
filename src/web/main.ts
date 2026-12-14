@@ -22,7 +22,7 @@ import { signInView } from "./views/signin";
 import { pagePasteTrainView } from "./views/page_paste_train";
 import { synthRealismView } from "./views/synth_realism";
 import { realismRankingView } from "./views/realism-ranking";
-import { hwHomeView, hwJoinView, hwRateView } from "./views/hw-rating";
+import { hwHomeView, hwRateView } from "./views/hw-rating";
 import { rcHomeView, rcPageView, rcRoundView } from "./views/ref-correct";
 import { termsView } from "./views/terms";
 
@@ -234,6 +234,9 @@ function needTerms(): Promise<void> {
 }
 
 async function route(): Promise<void> {
+  if (currentHash().startsWith("hw/join/")) {
+    history.replaceState(null, "", config.openContribution ? "#open" : "#hw");
+  }
   renderNav();
   const hash = currentHash();
   const contributor = contributorRoute(hash);
@@ -244,7 +247,8 @@ async function route(): Promise<void> {
   }, contributor));
   if (contributor) return show("doc", contributorView(me.reviewerId, config.contributorEnabled === true, signedOut));
   if (hash === "admin" && me.isAdmin) return show("legacy", adminView());
-  if (config.openContribution && me.hwOnly && (hash === "open" || !hash || !me.termsCurrent)) {
+  if (config.openContribution && me.hwOnly && (hash === "open" || !hash || !me.termsCurrent ||
+      (hash === "hw" && !me.openConsentCurrent))) {
     if (!me.openConsentCurrent) return show("doc", openConsentView());
     return show("doc", ...openTaskPicker());
   }
@@ -267,9 +271,8 @@ async function route(): Promise<void> {
   }
   if (hwRoute(hash)) {
     const hooks = { needTerms, signedOut, where: (line: string | null) => setWhere(whereTitle, line) };
-    const join = /^hw\/join\/([A-Za-z0-9_-]{20,40})$/.exec(hash);
     const rate = /^hw\/s\/([A-Za-z0-9._-]{1,100})$/.exec(hash);
-    const view = join ? hwJoinView(join[1]!, hooks) : rate ? hwRateView(rate[1]!, hooks) : hwHomeView(hooks);
+    const view = rate ? hwRateView(rate[1]!, hooks) : hwHomeView(hooks);
     show("task", view.el);
     setWhere(t("hw_title"));
     dispose = view.dispose;

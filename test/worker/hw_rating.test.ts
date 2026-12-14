@@ -11,6 +11,24 @@ const base = `/api/hw-rating/s/${session}`;
 const exec = { waitUntil() {}, passThroughOnException() {}, props: {} } as unknown as ExecutionContext;
 const sha = (n: number) => n.toString(16).padStart(64, "0");
 
+// Preserve access for accounts with an existing private assignment. The historical
+// link behind a general grant is deliberately long expired.
+async function grant(who: Client, round?: string) {
+  const {body:{reviewerId}} = await who.get<{reviewerId:string}>("/api/me");
+  await env.DB.prepare("INSERT OR IGNORE INTO hw_raters (reviewer_id,added_at) VALUES (?1,0)").bind(reviewerId).run();
+  if (round) {
+    await env.DB.prepare("INSERT INTO hw_rater_rounds (reviewer_id,session_id,added_at) VALUES (?1,?2,0)")
+      .bind(reviewerId,round).run();
+    return;
+  }
+  await env.DB.batch([
+    env.DB.prepare("INSERT OR IGNORE INTO hw_rating_invites (invite_sha256,created_by,created_at,expires_at) VALUES (?1,?2,0,1)")
+      .bind(sha(901),reviewerId),
+    env.DB.prepare("INSERT INTO hw_rating_invite_claims (invite_sha256,reviewer_id,claimed_at) VALUES (?1,?2,0)")
+      .bind(sha(901),reviewerId),
+  ]);
+}
+
 async function fixture() {
   const owner = new Client();
   const ownerId = await owner.signIn("hw-owner");
@@ -77,18 +95,9 @@ it("is invisible when off or to anyone who is not a rater, and hides item identi
   expect((await f.request(base + "/t/2/image/1")).status).toBe(404);
 });
 
-it("admits a reviewer once with an invite, records answers in order with undo, and exports logical outcomes", async () => {
+it("keeps an existing private grant, records answers in order with undo, and exports logical outcomes", async () => {
   const f = await fixture();
-  const invite = await (await f.request("/api/hw-rating/invites", { body: { max_uses: 1 } })).json<{ url: string; max_uses: number }>();
-  expect(invite.max_uses).toBe(1);
-  expect((await f.request("/api/hw-rating/invites", { who: f.ben, body: {} })).status).toBe(404);
-  const code = invite.url.split("#hw/join/")[1]!;
-  expect(invite.url.startsWith("http://localhost/app/#hw/join/")).toBe(true);
-  expect((await f.request("/api/hw-rating/join", { who: f.ben, body: { code: "x".repeat(24) } })).status).toBe(400);
-  expect((await f.request("/api/hw-rating/join", { who: f.ben, body: { code }, origin: "https://evil.invalid" })).status).toBe(403);
-  expect((await f.request("/api/hw-rating/join", { who: f.ben, body: { code } })).status).toBe(200);
-  expect((await f.request("/api/hw-rating/join", { who: f.stranger, body: { code } })).status).toBe(400);
-  expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM hw_rating_invites WHERE invite_sha256 = ?1").bind(code).first("n")).toBe(0);
+  await grant(f.ben);
   expect(await (await f.request("/api/hw-rating", { who: f.ben })).json()).toEqual({ rater: true, admin: false, sessions: [] });
   expect((await f.request(base + "/next", { who: f.ben })).status).toBe(404);
   expect(await f.batch(f.ben)).toEqual({ session, total: 3, completed: 0 });
@@ -158,38 +167,23 @@ it("stops answers on a closed round and lets the admin reopen it", async () => {
   expect((await f.state(f.request(base + "/next"))).current).toMatchObject({ position: 1 });
 });
 
-it("admits up to max_uses different raters with one link, once each, and never a removed rater again", async () => {
+it("retires link issuance and redemption, and lets admins exclude an existing rater", async () => {
   const f = await fixture();
-  expect((await f.request("/api/hw-rating/invites", { body: { max_uses: 0 } })).status).toBe(400);
-  expect((await f.request("/api/hw-rating/invites", { body: { max_uses: 101 } })).status).toBe(400);
-  const standard = await (await f.request("/api/hw-rating/invites", { body: {} })).json<{ max_uses: number }>();
-  expect(standard.max_uses).toBe(30);
-  const invite = await (await f.request("/api/hw-rating/invites", { body: { max_uses: 2 } })).json<{ url: string }>();
-  const code = invite.url.split("#hw/join/")[1]!;
-  const third = new Client();
-  await third.signIn("hw-third");
-  await third.acceptTerms();
-  expect((await f.request("/api/hw-rating/join", { who: f.ben, body: { code } })).status).toBe(200);
-  expect((await f.request("/api/hw-rating/join", { who: f.ben, body: { code } })).status).toBe(200);
-  expect((await f.request("/api/hw-rating/join", { who: f.stranger, body: { code } })).status).toBe(200);
-  expect((await f.request("/api/hw-rating/join", { who: third, body: { code } })).status).toBe(400);
-  expect(await env.DB.prepare("SELECT uses FROM hw_rating_invites WHERE max_uses=2").first("uses")).toBe(2);
-  await f.batch(f.stranger);
-  expect((await f.state(f.request(base + "/next", { who: f.stranger }))).current).toMatchObject({ position: 1 });
-
-  const roomy = await (await f.request("/api/hw-rating/invites", { body: { max_uses: 5 } })).json<{ url: string }>();
-  await f.request(`/api/hw-rating/raters/${f.benId}`, { method: "DELETE", body: {} });
-  expect((await f.request("/api/hw-rating/join", { who: f.ben, body: { code } })).status).toBe(400);
-  expect((await f.request("/api/hw-rating/join", { who: f.ben, body: { code: roomy.url.split("#hw/join/")[1]! } })).status).toBe(200);
-  const [both] = await Promise.all([
-    f.request("/api/hw-rating/join", { who: third, body: { code: roomy.url.split("#hw/join/")[1]! } }),
-    f.request("/api/hw-rating/join", { who: third, body: { code: roomy.url.split("#hw/join/")[1]! } }),
-  ]);
-  expect(both.status).toBe(200);
-  expect(await env.DB.prepare("SELECT uses FROM hw_rating_invites WHERE max_uses=5").first("uses")).toBe(2);
+  await grant(f.ben);
+  for (const who of [f.owner,f.ben,f.stranger]) {
+    expect((await f.request("/api/hw-rating/invites",{who,body:{}})).status).toBe(404);
+    expect((await f.request("/api/hw-rating/join",{who,body:{code:"x".repeat(24)}})).status).toBe(404);
+  }
+  expect((await f.request("/api/hw-rating/batch",{who:f.stranger,body:{}})).status).toBe(404);
+  expect(await f.batch(f.ben)).toMatchObject({session});
+  expect((await f.request(`${base}/t/1/answer`,{who:f.ben,body:{revision:0,latency_ms:1,value:0}})).status).toBe(200);
+  expect((await f.request(`/api/hw-rating/raters/${f.benId}`,{method:"DELETE"})).status).toBe(200);
+  expect((await f.request("/api/hw-rating/batch",{who:f.ben,body:{}})).status).toBe(404);
+  expect(await env.DB.prepare("SELECT value FROM hw_rating_answers WHERE rater_id=?1").bind(f.benId).first("value")).not.toBeNull();
+  expect(await env.DB.prepare("SELECT dropped_at FROM hw_rater_drops WHERE rater_id=?1").bind(f.benId).first("dropped_at")).not.toBeNull();
 });
 
-it("gives invited raters one batch at a time, unrated batches first, newest round first, and keeps them inside it", async () => {
+it("gives raters one batch at a time, unrated batches first, newest round first, and keeps them inside it", async () => {
   const f = await fixture();
   const big = "hw-big", bigBase = `/api/hw-rating/s/${big}`;
   await env.DB.batch([
@@ -201,8 +195,6 @@ it("gives invited raters one batch at a time, unrated batches first, newest roun
       VALUES (?1,?2,?3,'score','line','x')`).bind(big, i + 1, `s${i + 1}`)),
   ]);
   await env.RESTRICTED_REFERENCE_MEDIA!.put("hw-rating/hw-big/x.png", "bytes-x");
-  const invite = await (await f.request("/api/hw-rating/invites", { body: {} })).json<{ url: string }>();
-  const code = invite.url.split("#hw/join/")[1]!;
   const raters = [f.ben, f.stranger];
   for (const name of ["hw-third", "hw-fourth"]) {
     const c = new Client();
@@ -210,7 +202,7 @@ it("gives invited raters one batch at a time, unrated batches first, newest roun
     await c.acceptTerms();
     raters.push(c);
   }
-  for (const r of raters) expect((await f.request("/api/hw-rating/join", { who: r, body: { code } })).status).toBe(200);
+  for (const r of raters) await grant(r);
   const [r1, r2, r3, r4] = raters as [Client, Client, Client, Client];
 
   expect((await f.request("/api/hw-rating/batch", { body: {} })).status).toBe(404);
@@ -261,8 +253,6 @@ it("returns a batch to the pool after a day unless it is finished, or half done 
       VALUES (?1,?2,?3,'score','line','x')`).bind(big, i + 1, `s${i + 1}`)),
     env.DB.prepare("UPDATE hw_rating_sessions SET status='closed' WHERE id=?1").bind(session),
   ]);
-  const invite = await (await f.request("/api/hw-rating/invites", { body: {} })).json<{ url: string }>();
-  const code = invite.url.split("#hw/join/")[1]!;
   const raters = [f.ben, f.stranger];
   for (const name of ["hw-r3", "hw-r4", "hw-r5", "hw-r6"]) {
     const c = new Client();
@@ -270,7 +260,7 @@ it("returns a batch to the pool after a day unless it is finished, or half done 
     await c.acceptTerms();
     raters.push(c);
   }
-  for (const r of raters) expect((await f.request("/api/hw-rating/join", { who: r, body: { code } })).status).toBe(200);
+  for (const r of raters) await grant(r);
   const [r1, r2, r3, r4, r5, r6] = raters as [Client, Client, Client, Client, Client, Client];
   const firstOf = async (who: Client) => {
     await f.batch(who);
@@ -461,7 +451,7 @@ it("pointed comparison: ours, Dicta, both wrong with a typed fix, or unsure; a f
   ]);
 });
 
-it("a round invite gives its volunteers batches of that OCR-review round only; general raters never get it", async () => {
+it("keeps historical OCR-review grants scoped to their assigned round", async () => {
   const f = await fixture();
   const round = "pointed-compare-cohort";
   await env.DB.batch([
@@ -470,15 +460,11 @@ it("a round invite gives its volunteers batches of that OCR-review round only; g
     ...[1, 2].map((i) => env.DB.prepare(`INSERT INTO hw_rating_trials (session_id,position,trial_id,kind,unit,item_a,prompt,reference_text)
       VALUES (?1,?2,?3,'score','line','l1','שָׁלוֹם','שְׁלוֹם')`).bind(round, i, `pcc-${i}`)),
   ]);
-  expect((await f.request("/api/hw-rating/invites", { body: { session: session } })).status).toBe(400);
-  expect((await f.request("/api/hw-rating/invites", { body: { session: "missing" } })).status).toBe(400);
-  const roundInvite = await (await f.request("/api/hw-rating/invites", { body: { session: round } })).json<{ url: string }>();
-  const general = await (await f.request("/api/hw-rating/invites", { body: {} })).json<{ url: string }>();
   const volunteer = new Client();
   await volunteer.signIn("hw-volunteer");
   await volunteer.acceptTerms();
-  expect((await f.request("/api/hw-rating/join", { who: volunteer, body: { code: roundInvite.url.split("#hw/join/")[1]! } })).status).toBe(200);
-  expect((await f.request("/api/hw-rating/join", { who: f.ben, body: { code: general.url.split("#hw/join/")[1]! } })).status).toBe(200);
+  await grant(volunteer,round);
+  await grant(f.ben);
   // The volunteer gets the round, never the handwriting round; the general rater never gets the comparison round.
   expect(await f.batch(volunteer)).toMatchObject({ session: round, total: 2, completed: 0 });
   expect(await f.batch(f.ben)).toMatchObject({ session });
@@ -489,8 +475,7 @@ it("a round invite gives its volunteers batches of that OCR-review round only; g
   await f.state(f.request(url + "/t/1/answer", { who: volunteer, body: { revision: 0, latency_ms: 4, value: 2, fix: "שָׁלֹום" } }));
   await f.state(f.request(url + "/t/2/answer", { who: volunteer, body: { revision: 0, latency_ms: 4, value: 0 } }));
   expect(await f.batch(volunteer)).toMatchObject({ session: null });
-  // A general rater who also joins with the round invite is added to that round (its batches come after their open one).
-  expect((await f.request("/api/hw-rating/join", { who: f.ben, body: { code: roundInvite.url.split("#hw/join/")[1]! } })).status).toBe(200);
+  await grant(f.ben,round);
   expect(await env.DB.prepare("SELECT session_id FROM hw_rater_rounds WHERE reviewer_id=?1").bind(f.benId).all())
     .toMatchObject({ results: [{ session_id: round }] });
 });

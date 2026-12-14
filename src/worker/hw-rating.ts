@@ -1,14 +1,13 @@
 /**
- * Handwriting realism rating (docs/runbooks/hw-rating.md). Off unless HW_RATING_ENABLED is "1". Raters are admins and
- * reviewers admitted by an invite link (up to its number of uses); nobody else learns that a session exists. An admin
- * answers a whole session; an invited rater one batch of HW_BATCH_SIZE consecutive trials at a time, handed out by
+ * Handwriting realism rating (docs/runbooks/hw-rating.md). An admin answers a whole round. A consented public
+ * contributor or a rater with a historical private assignment gets one batch at a time, handed out by
  * coverage. Trials are answered in order, one D1 row per answer, with undo of the last answer.
  */
-import { FIX_CHOICE, HW_BATCH_SIZE, HW_FIX_MAX_LENGTH, HW_FLAG_REASONS, HW_NOTE_MAX_LENGTH, HW_SCORES, HW_TIE, OCR_REVIEW_CHOICES, referenceWrongIndex, type HwBatch, type HwFlagReason, type HwHome, type HwInvite, type HwMode, type HwQueue, type HwTrial } from "../shared/hw_rating";
+import { FIX_CHOICE, HW_BATCH_SIZE, HW_FIX_MAX_LENGTH, HW_FLAG_REASONS, HW_NOTE_MAX_LENGTH, HW_SCORES, HW_TIE, OCR_REVIEW_CHOICES, referenceWrongIndex, type HwBatch, type HwFlagReason, type HwHome, type HwMode, type HwQueue, type HwTrial } from "../shared/hw_rating";
 import { TERMS_VERSION } from "../shared/terms";
 import { PAINT_MAX_BODY, paintDimensions, paintMask, readPaintStrokes } from "../shared/hw-paint";
 import { readSession } from "./auth/session";
-import { base64url, hex } from "./crypto";
+import { hex } from "./crypto";
 import { getReviewer, type ReviewerRow } from "./db";
 import type { Env } from "./env";
 import { HttpError, assertSameOrigin, json, readJson } from "./http";
@@ -24,10 +23,6 @@ export interface HwCtx {
   url: URL;
   now: number;
 }
-
-export const INVITE_TTL_MS = 7 * 24 * 3600 * 1000;
-export const INVITE_DEFAULT_USES = 30;
-export const INVITE_MAX_USES = 100;
 
 /** The positions a rater works on in a session: the whole round for an admin, the current batch for anyone else. */
 export interface HwRange { lo: number; hi: number; batch: number | null; paint?: true; publicMedia?: true }
@@ -94,7 +89,7 @@ async function openSession(db: D1Database, id: string) {
 }
 
 /**
- * An admin's range is the whole open session. An invited rater's is their unfinished batch in it, else the batch they
+ * An admin's range is the whole open session. A contributor's is their unfinished batch in it, else the batch they
  * finished last (so the last answer can still be undone); a session they have no batch in does not exist for them.
  */
 async function rangeOf(env: Env, session: string, reviewer: string, open: boolean): Promise<HwRange> {
@@ -329,7 +324,7 @@ export async function home(ctx: HwCtx): Promise<Response> {
     return json({rater:false,admin:false,sessions:[]} satisfies HwHome);
   }
   enforce(LIMITS.hwReadMinute, reviewer.id, ctx.now);
-  // Invited raters never see the rounds or batches: the app asks POST /batch for their next batch instead.
+  // Contributors never see the rounds or batches: the app asks POST /batch for their next batch instead.
   if (!isAdmin) return json({ rater: true, admin: false, sessions: [] } satisfies HwHome);
   const { results } = await ctx.env.DB.prepare(`SELECT s.id, s.title, s.status, s.trials AS total,
       (SELECT COUNT(*) FROM hw_rating_answers a WHERE a.session_id=s.id AND a.rater_id=?1 AND a.answered_at IS NOT NULL) AS completed
@@ -365,8 +360,8 @@ export async function image(ctx: HwCtx, session: string, position: number, slot:
 }
 
 /**
- * The rounds rater ?1 may get batches of, for a round aliased `s`: their own OCR-review rounds (joined with a round
- * invite), and handwriting rating rounds unless every invite they joined with names a round.
+ * The rounds rater ?1 may get batches of, for a round aliased `s`: admitted public rounds with the current
+ * consent, plus any private access already recorded for the account.
  */
 const eligibleSql = (s: string, open: string) => `(
   (${open}=1 AND ${s}.public=1 AND ${s}.public_admission_sha256 IS NOT NULL)
@@ -397,7 +392,7 @@ const liveBatchSql = (() => {
 })();
 
 /**
- * An invited rater's current batch: the unfinished one, else a new one. A new batch is the one fewest raters are
+ * A contributor's current batch: the unfinished one, else a new one. A new batch is the one fewest raters are
  * covering (liveBatchSql), so every trial gets a rating before any gets a second; ties go to the newest open round,
  * then the earliest batch. A rater never gets the same batch twice. One statement, so a double click cannot hand out two.
  */
@@ -423,59 +418,6 @@ export async function batch(ctx: HwCtx): Promise<Response> {
   return json(await hwAssign(ctx.env.DB, id, ctx.now, open));
 }
 
-export async function createInvite(ctx: HwCtx): Promise<Response> {
-  const by = await adminOnly(ctx, true);
-  const body = await readJson(ctx.request);
-  const uses = body.max_uses ?? INVITE_DEFAULT_USES;
-  if (typeof uses !== "number" || !Number.isSafeInteger(uses) || uses < 1 || uses > INVITE_MAX_USES) throw new HttpError(400, "invalid_uses");
-  // An invite for one OCR-review round (its own volunteer cohort), or a general handwriting invite.
-  const round = body.session ?? null;
-  if (round !== null && (typeof round !== "string" || !(await ctx.env.DB.prepare(
-    "SELECT 1 AS ok FROM hw_rating_sessions WHERE id=?1 AND mode NOT IN ('rating','paint')").bind(round).first("ok")))) {
-    throw new HttpError(400, "invalid_session");
-  }
-  const code = base64url(crypto.getRandomValues(new Uint8Array(18)));
-  const sha = hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(code)));
-  const expires = ctx.now + INVITE_TTL_MS;
-  await ctx.env.DB.prepare(`INSERT INTO hw_rating_invites (invite_sha256,created_by,created_at,expires_at,max_uses,session_id)
-    VALUES (?1,?2,?3,?4,?5,?6)`).bind(sha, by, ctx.now, expires, uses, round).run();
-  return json({ url: `${ctx.url.origin}/app/#hw/join/${code}`, expires_at: new Date(expires).toISOString(), max_uses: uses } satisfies HwInvite);
-}
-
-/** A signed-in reviewer redeems an invite, once per reviewer. An unknown, used-up or expired code gets one answer. */
-export async function join(ctx: HwCtx): Promise<Response> {
-  enabled(ctx.env);
-  const reviewer = await signedIn(ctx);
-  assertSameOrigin(ctx.request);
-  if (await isDropped(ctx.env,reviewer.id)) throw new HttpError(404,"not_found");
-  enforce(LIMITS.writeMinute, reviewer.id, ctx.now);
-  const { code } = await readJson(ctx.request);
-  const already = await isRater(ctx.env, reviewer.id);
-  if (already && (typeof code !== "string" || !/^[A-Za-z0-9_-]{20,40}$/.test(code))) return json({ ok: true });
-  if (typeof code !== "string" || !/^[A-Za-z0-9_-]{20,40}$/.test(code)) throw new HttpError(400, "invite_invalid");
-  const sha = hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(code)));
-  // A rater already on the roster uses an invite only to join one more round; a general invite adds nothing for them.
-  if (already && !(await ctx.env.DB.prepare("SELECT 1 AS ok FROM hw_rating_invites WHERE invite_sha256=?1 AND session_id IS NOT NULL")
-    .bind(sha).first("ok"))) return json({ ok: true });
-  // One batch (a transaction): the claim row is written only while uses remain, and the count and roster follow it.
-  const claimed = `EXISTS (SELECT 1 FROM hw_rating_invite_claims WHERE invite_sha256=?1 AND reviewer_id=?2 AND claimed_at=?3)`;
-  const [claim] = await ctx.env.DB.batch([
-    ctx.env.DB.prepare(`INSERT INTO hw_rating_invite_claims (invite_sha256,reviewer_id,claimed_at)
-      SELECT ?1, ?2, ?3 FROM hw_rating_invites WHERE invite_sha256=?1 AND uses < max_uses AND expires_at > ?3
-        AND NOT EXISTS (SELECT 1 FROM hw_rating_invite_claims WHERE invite_sha256=?1 AND reviewer_id=?2)`).bind(sha, reviewer.id, ctx.now),
-    ctx.env.DB.prepare(`UPDATE hw_rating_invites SET claimed_by=?2, claimed_at=?3,
-        uses=(SELECT COUNT(*) FROM hw_rating_invite_claims WHERE invite_sha256=?1)
-      WHERE invite_sha256=?1 AND ${claimed}`).bind(sha, reviewer.id, ctx.now),
-    ctx.env.DB.prepare(`INSERT OR IGNORE INTO hw_raters (reviewer_id,added_at,invite_sha256)
-      SELECT ?2, ?3, ?1 WHERE ${claimed}`).bind(sha, reviewer.id, ctx.now),
-    ctx.env.DB.prepare(`INSERT OR IGNORE INTO hw_rater_rounds (reviewer_id,session_id,added_at)
-      SELECT ?2, session_id, ?3 FROM hw_rating_invites WHERE invite_sha256=?1 AND session_id IS NOT NULL AND ${claimed}`)
-      .bind(sha, reviewer.id, ctx.now),
-  ]);
-  if (!claim?.meta.changes && !(await isRater(ctx.env, reviewer.id))) throw new HttpError(400, "invite_invalid");
-  return json({ ok: true });
-}
-
 export async function roster(ctx: HwCtx): Promise<Response> {
   await adminOnly(ctx, false);
   const { results } = await ctx.env.DB.prepare(`SELECT r.reviewer_id AS id, r.added_at,
@@ -488,13 +430,11 @@ export async function roster(ctx: HwCtx): Promise<Response> {
   return json({ raters: results.map((r) => ({ ...r, added_at: new Date(r.added_at).toISOString() })) });
 }
 
-/** Removing a rater keeps their answers; they can rejoin only with an invite they have not used. */
+/** Excluding a rater stops new work and retains their answers in exports. */
 export async function removeRater(ctx: HwCtx, id: string): Promise<Response> {
   await adminOnly(ctx, true);
   if (admin(ctx.env,id)) throw new HttpError(404,"not_found");
-  if (openContributionEnabled(ctx.env,ctx.url)) {
-    await ctx.env.DB.prepare("INSERT INTO hw_rater_drops (rater_id,dropped_at) VALUES (?1,?2) ON CONFLICT DO NOTHING").bind(id,ctx.now).run();
-  } else await ctx.env.DB.prepare("DELETE FROM hw_raters WHERE reviewer_id=?1").bind(id).run();
+  await ctx.env.DB.prepare("INSERT INTO hw_rater_drops (rater_id,dropped_at) VALUES (?1,?2) ON CONFLICT DO NOTHING").bind(id,ctx.now).run();
   return roster(ctx);
 }
 
