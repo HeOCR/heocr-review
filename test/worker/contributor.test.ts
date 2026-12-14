@@ -356,9 +356,15 @@ it("serves and stores private form assignments only in the writer's registered s
       sheetSha256,referenceSha256} as const };
   };
   const left = await toTask("DEV-1"), right = await toTask("TEST-1");
+  const reserves: Manifest["writers"] = Array.from({length:6}, (_, index) => {
+    const hex = String(index + 4);
+    return {id:"cw-"+hex.repeat(32),writerAccount:"rv_"+hex.repeat(8),guardianAccount:null,ageBand:"18_plus",
+      split:index < 3 ? "dev" : "eval_open",tasks:[index < 3 ? left.task : right.task]};
+  });
   const manifest: Manifest = {...f.manifest,policy,writers:[
     {id:devId,writerAccount:await dev.signIn("forms-dev"),guardianAccount:null,ageBand:"18_plus",split:"dev",tasks:[left.task]},
     {id:testId,writerAccount:await test.signIn("forms-test"),guardianAccount:null,ageBand:"18_plus",split:"eval_open",tasks:[right.task]},
+    ...reserves,
   ]};
   const install = async (body: Manifest) => {
     const bytes = JSON.stringify(body), pin = await hash(bytes);
@@ -373,11 +379,16 @@ it("serves and stores private form assignments only in the writer's registered s
     await bucket.put(contributorRoot+"form-references/"+item.task.referenceSha256+".json",item.reference);
   };
 
-  for (const invalid of [
-    {...manifest,writers:[{...manifest.writers[0]!,split:"train"}] as Manifest["writers"]},
-    {...manifest,writers:[manifest.writers[0]!,{...manifest.writers[1]!,tasks:[left.task]}]},
-  ]) {
-    await expect(parseContributorManifest(invalid,"private_eval_only")).rejects.toThrow();
+  const devWriter = manifest.writers[0]!, testWriter = manifest.writers[1]!;
+  const invalidRosters: Manifest["writers"][] = [
+    manifest.writers.slice(1),
+    manifest.writers.map(writer => ({...writer,split:"dev",tasks:[left.task]})),
+    [{...devWriter,split:"train"},testWriter,...reserves],
+    [devWriter,{...testWriter,writerAccount:devWriter.writerAccount},...reserves],
+    [devWriter,{...testWriter,tasks:[left.task]},...reserves],
+  ];
+  for (const writers of invalidRosters) {
+    await expect(parseContributorManifest({...manifest,writers},"private_eval_only")).rejects.toThrow();
   }
   await expect(parseContributorManifest(manifest)).rejects.toThrow();
 
@@ -386,6 +397,12 @@ it("serves and stores private form assignments only in the writer's registered s
   expect(offered.enrolments)
     .toEqual([{writer:devId,ageBand:"18_plus",role:"writer"}]);
   expect((await f.req(f.writer,f.path,{env:config})).status).toBe(200);
+  const competingPlan = await install({...manifest,writers:[
+    ...manifest.writers.slice(0,-1),
+    {...manifest.writers.at(-1)!,writerAccount:f.manifest.writers[0]!.writerAccount},
+  ]});
+  expect((await f.req(dev,path(devId),{env:competingPlan})).status).toBe(404);
+  expect((await f.req(f.writer,f.path,{env:competingPlan})).status).toBe(200);
   const missingPlan = {...config,CONTRIBUTOR_HELDOUT_FORMS_CONFIG_SHA256:"0".repeat(64)};
   expect((await f.req(f.writer,f.path,{env:missingPlan})).status).toBe(200);
   expect((await f.req(dev,path(devId),{env:missingPlan})).status).toBe(404);

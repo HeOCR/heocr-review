@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { expect, it, vi } from "vitest";
 import { CONTRIBUTOR_API, handwritingSets, type ContributorProfile, type ContributorSplit, type HandwritingOffer, type HandwritingSet } from "../../src/shared/contributor";
 import { createSessionCookie } from "../../src/worker/auth/session";
-import { contributorRoot, hash, ROSTER_OPERATOR_ID } from "../../src/worker/contributor/config";
+import { contributorRoot, hash, ROSTER_OPERATOR_ID, type Manifest } from "../../src/worker/contributor/config";
 import { hmacSha256 } from "../../src/worker/crypto";
 import { paymentCodeFromMac, paymentMessage } from "../../src/shared/payment-code";
 import type { Env } from "../../src/worker/env";
@@ -91,8 +91,33 @@ async function fixture(options: FixtureOptions = {}) {
     ({version:policy.version,accept:true,lang:"en",sha256:policy[role].en.sha256});
   const rosterReq = (body?: object, overrides: Partial<Env> = {}) =>
     req(null,roster,body,overrides,origin,{authorization:"Bearer "+fixtureToken});
-  return {writer,guardian,evaluator,other,stranger,fourth,req,rosterReq,copyBody};
+  return {writer,guardian,evaluator,other,stranger,fourth,req,rosterReq,copyBody,policy:plan.policy};
 }
+
+it("keeps private form accounts out of the handwriting signup before form consent", async () => {
+  const f = await fixture();
+  const writerAccount = await f.writer.signIn("reserved-private-form-writer");
+  const manifest: Manifest = {
+    schema:"heocr.contributor.v1",approval:{evalSplitSha256:"1".repeat(64),leadGo:"fixture"},
+    policy:{...f.policy,licence:"private_eval_only"},
+    writers:Array.from({length:8}, (_, index) => {
+      const ordinal = String(index);
+      const split = index < 4 ? "dev" : "eval_open";
+      return {id:"cw-"+ordinal.repeat(32),writerAccount:index ? "rv_"+ordinal.repeat(8) : writerAccount,
+        guardianAccount:null,ageBand:"18_plus",split,tasks:[{id:"form",kind:"form",pack:"FORMS-INV",
+          variant:"worksheet",page:`FORM-${ordinal}`,sheetSha256:ordinal.repeat(64),referenceSha256:ordinal.repeat(64)}]};
+    }),
+  };
+  const bytes = JSON.stringify(manifest), pin = await hash(bytes);
+  await env.HANDWRITING_CONTROL!.put(contributorRoot+"heldout-forms/"+pin+".json",bytes);
+  const overrides = {CONTRIBUTOR_HELDOUT_FORMS_CONFIG_SHA256:pin};
+  const assigned = await (await f.req(f.writer,enrolmentRoute,undefined,overrides)).json();
+  expect(assigned).toEqual({enrolments:[{writer:manifest.writers[0]!.id,ageBand:"18_plus",role:"writer"}]});
+  const join = enrol(invitation(1),"A");
+  expect((await f.req(f.writer,optionsRoute,join,overrides)).status).toBe(404);
+  expect((await f.req(f.writer,enrolmentRoute,join,overrides)).status).toBe(404);
+  expect((await f.req(f.other,enrolmentRoute,join,overrides)).status).toBe(200);
+});
 
 it("admits the roster bearer only on the canonical roster GET and POST",async()=>{
   const f=await fixture();

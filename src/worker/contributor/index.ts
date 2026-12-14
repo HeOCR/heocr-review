@@ -85,7 +85,8 @@ async function assignedFormWriter(ctx: Ctx, forms: Manifest, actor: string) {
   const writer = forms.writers.find(w => w.writerAccount === actor);
   if (!writer) return undefined;
   const conflict = await ctx.env.DB.prepare(`SELECT 1 FROM contributor_enrolments
-    WHERE (writer_account=?1 AND writer_id<>?2) OR guardian_account=?1 LIMIT 1`).bind(actor, writer.id).first();
+    WHERE (writer_account=?1 AND (writer_id<>?2 OR split<>?3)) OR guardian_account=?1 LIMIT 1`)
+    .bind(actor, writer.id, writer.split).first();
   return conflict ? undefined : writer;
 }
 
@@ -430,12 +431,14 @@ export async function contributor(ctx: Ctx) {
       const open=signup ?? family;
       return json({enrolments:writers.filter(w=>w.guardianAccount===actor||w.writerAccount===actor)
         .map(w=>({writer:w.id,ageBand:w.ageBand,role:w.writerAccount===actor?"writer":"guardian"})),
-        ...(open && !await handwritingOptedOut(ctx,actor) ? {signup:{guardian:open.manifest.policy.guardian,
+        ...(open && !formWriter && !await handwritingOptedOut(ctx,actor) ? {signup:{guardian:open.manifest.policy.guardian,
           version:open.manifest.policy.version}} : {})},200,privateHeaders);
     }
     if (!signup && !family) throw gone();
     if (revoke && method==="POST") return revokeHandwritingInvite(ctx,signup,actor,family);
     if ((options || suffix==="/enrolments") && method==="POST") {
+      const forms = await heldoutFormManifest(ctx.env);
+      if (forms?.writers.some(writer => writer.writerAccount === actor)) throw gone();
       const body=await readInvitation(ctx,actor);
       // The family-staff code picks its own plan; every other code goes to the v3 plan as before.
       const familyCode=family && typeof body.inviteCode==="string" &&
