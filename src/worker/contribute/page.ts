@@ -96,7 +96,7 @@ export const STRINGS = {
   },
 };
 
-export function contributePage(event: ContributeEvent, o: {lang:"he"|"en"; package:string|null; preview:string|null}) {
+export function contributePage(event: ContributeEvent, o: {lang:"he"|"en"; package:string|null; manifest?:string; preview:string|null}) {
   const he = STRINGS.he;
   const {consent} = event;
   const block = (lang: "he"|"en", html: string, tag: string) =>
@@ -139,7 +139,7 @@ export function contributePage(event: ContributeEvent, o: {lang:"he"|"en"; packa
   [hidden]{display:none!important}
 </style>
 <script src="/contribute/upload.js" defer></script></head>
-<body><main id="app" data-version="${escapeHtml(consent.version)}" data-lang="${o.lang}"${o.package ? ` data-package="${escapeHtml(o.package)}"` : ""}${o.preview ? ` data-preview="${escapeHtml(o.preview)}"` : ""}>
+<body><main id="app" data-version="${escapeHtml(consent.version)}" data-lang="${o.lang}"${o.package ? ` data-package="${escapeHtml(o.package)}"` : ""}${o.manifest ? ` data-manifest="${escapeHtml(o.manifest)}"` : ""}${o.preview ? ` data-preview="${escapeHtml(o.preview)}"` : ""}>
 <header><span class="brand" dir="ltr">HeOCR</span><button type="button" id="switch" class="link">${escapeHtml(STRINGS[o.lang].language)}</button></header>
 ${both(s => `<h1>${escapeHtml(s.title)}</h1><p>${escapeHtml(s.intro)}</p>`)}
 ${o.package ? both(s => `<p>${escapeHtml(s.package)}: <span class="pkg" dir="ltr">${escapeHtml(o.package!)}</span></p>`) : ""}
@@ -261,6 +261,7 @@ send.addEventListener("click", async () => {
           "x-contrib-adult": "confirmed",
           "x-contrib-filename": encodeURIComponent(file.name || "file"),
           ...(app.dataset.package ? {"x-contrib-package": app.dataset.package} : {}),
+          ...(app.dataset.manifest ? {"x-contrib-manifest": app.dataset.manifest} : {}),
           ...(app.dataset.preview ? {"x-contrib-preview": app.dataset.preview} : {})
         }
       });
