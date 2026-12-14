@@ -5,8 +5,9 @@ import { clientKey, enforce } from "../ratelimit";
 import { UnsupportedPhoto } from "../ph1/exif";
 import { sanitizePhoto } from "../ph1/photo";
 import { contributePage, contributeScript } from "./page";
-import { admittedPack, type PackBinding } from "./packs";
-import { NEW_PACK_ID } from "../../shared/contribute-packs";
+import { openContributionEnabled } from "../open-contribution";
+import { admittedPack, publishedPacks, type PackBinding } from "./packs";
+import { NEW_PACK_ID, printPackPdfKey } from "../../shared/contribute-packs";
 
 // The public contribution event (launch, 2026-12-06): anyone who printed one of HeOCR's packages uploads its photos or
 // scans, from a phone or a computer, in one go or several. No sign-in and no D1 write: a file is admitted by one
@@ -121,7 +122,9 @@ async function previewing(ctx: Ctx, key: string | null) {
 const open = (ctx: Ctx) => ctx.env.CONTRIB_ENABLED === "1";
 
 async function resolvePack(ctx: Ctx, bucket: R2Bucket, id: string | null, manifest: string | null) {
-  if (id && NEW_PACK_ID.test(id) && manifest) return admittedPack(bucket,ctx.env.CONTRIB_PACKS_SHA256,id,manifest);
+  if (id && NEW_PACK_ID.test(id) && manifest && openContributionEnabled(ctx.env,ctx.url)) {
+    return admittedPack(bucket,ctx.env.CONTRIB_PACKS_SHA256,id,manifest);
+  }
   if (manifest !== null || (id && NEW_PACK_ID.test(id))) return fail(404,"not_found");
   return null;
 }
@@ -277,6 +280,22 @@ export async function contributeIntake(ctx: Ctx): Promise<Response> {
   const bucket = env.TRAIN_CAPTURE_MEDIA;
   const event = contributeEvent(env.CONTRIB_CONFIG);
   if (!bucket || !event || !canonicalContributorOrigin(env,url)) return fail(404,"not_found");
+  if (request.method === "GET" && url.pathname === "/contribute/packs.json" && !url.search) {
+    const packs = open(ctx) && openContributionEnabled(env,url) ? await publishedPacks(bucket,env.CONTRIB_PACKS_SHA256) : [];
+    return json({packs},200,{...headers,"access-control-allow-origin":"https://heocr.org"});
+  }
+  const download = /^\/contribute\/packs\/([A-Z0-9-]+)\.pdf$/.exec(url.pathname);
+  if (request.method === "GET" && download) {
+    if (!open(ctx) || [...url.searchParams.keys()].some(key => key !== "manifest")) return fail(404,"not_found");
+    const pack = await resolvePack(ctx,bucket,download[1]!,url.searchParams.get("manifest"));
+    if (!pack?.pdfSha256) return fail(404,"not_found");
+    const object = await bucket.get(printPackPdfKey(pack.pdfSha256));
+    if (!object || object.size > 8*1024*1024) return fail(404,"not_found");
+    const pdf = await object.arrayBuffer();
+    if (await hash(new Uint8Array(pdf)) !== pack.pdfSha256) return fail(404,"not_found");
+    return new Response(pdf,{headers:{...headers,"content-type":"application/pdf",
+      "content-disposition":`attachment; filename="${pack.id}.pdf"`}});
+  }
   // Read-only operator access does not depend on the event being open.
   if (url.pathname.startsWith("/api/contribute/operator/")) return operator(ctx,bucket,env.SEALED_HANDWRITING_MEDIA,event);
   if (request.method==="POST" && url.pathname==="/api/contribute/upload") {

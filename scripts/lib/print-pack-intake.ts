@@ -49,12 +49,13 @@ export function verifyPrintPackAdmission(manifestBytes: Uint8Array, admissionByt
   const manifest = validatePrintPack(JSON.parse(decoder.decode(manifestBytes)));
   const manifestSha256 = sha256(manifestBytes), admissionSha256 = sha256(admissionBytes);
   const admission = JSON.parse(decoder.decode(admissionBytes)) as {schema:string; package_id:string;
-    manifest_sha256:string; split:string; origin:PackOrigin} | null;
+    manifest_sha256:string; split:string; origin:PackOrigin; pdf_sha256?:string} | null;
   if (admission?.schema !== "heocr.print_pack_admission.v1" || admission.package_id !== manifest.package_id ||
-      admission.manifest_sha256 !== manifestSha256 || admission.split !== "train" || admission.origin !== manifest.origin) {
+      admission.manifest_sha256 !== manifestSha256 || admission.split !== "train" || admission.origin !== manifest.origin ||
+      (admission.pdf_sha256 !== undefined && admission.pdf_sha256 !== manifest.pdf_sha256)) {
     throw new Error("eval admission does not match the manifest");
   }
-  return {manifest,manifestSha256,admissionSha256};
+  return {manifest,manifestSha256,admissionSha256,pdfSha256:admission.pdf_sha256};
 }
 
 /** Match an operator's decoded page codes against the exact pack that admitted each TRAIN upload. */
