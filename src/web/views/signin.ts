@@ -29,8 +29,8 @@ function loadGis(): Promise<Gis> {
   });
 }
 
-/** Sign-in (design SPEC §4.6): one heading, two sentences, Google's own button (not restyled), the policy links. */
-export function signInView(config: ConfigResponse, done: (me: MeResponse) => void, invited = false): DocumentFragment {
+/** Sign-in (design SPEC §4.6) uses Google's own button and links to the policies. */
+export function signInView(config: ConfigResponse, done: (me: MeResponse) => void, mode: "review" | "contributor" | "open"): DocumentFragment {
   const msg = h("p", { class: "msg", role: "status" });
   const button = h("div", { class: "gsi" });
   const fail = (e: unknown) => {
@@ -76,7 +76,7 @@ export function signInView(config: ConfigResponse, done: (me: MeResponse) => voi
     );
   }
   const page = document.createDocumentFragment();
-  if (invited) {
+  if (mode === "contributor") {
     page.append(h("section", { class: "contributor-login" },
       h("h1", {}, t("cg_signin_h")), button, github, dev, msg));
     return page;
@@ -84,6 +84,7 @@ export function signInView(config: ConfigResponse, done: (me: MeResponse) => voi
   page.append(
     h("h1", {}, t("signin_h")),
     h("p", {}, t("signin_p")),
+    ...(mode === "open" ? [h("p", {}, OPEN_CONSENT[lang()].body)] : []),
     button,
     ...(github ? [github] : []),
     ...(dev ? [dev] : []),

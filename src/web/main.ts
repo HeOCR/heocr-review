@@ -173,7 +173,8 @@ function signedOut(): void {
   else keepTarget(currentHash());
   me = null;
   renderNav();
-  show("doc", signInView(config, signedIn, contributorRoute()));
+  const mode = contributorRoute() ? "contributor" : config.openContribution && currentHash() === "open" ? "open" : "review";
+  show("doc", signInView(config, signedIn, mode));
 }
 
 function openConsentView(): HTMLElement {
