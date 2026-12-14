@@ -2,6 +2,7 @@ import { ageBands, captureModes, requiredPrintModes, type AgeBand, type CaptureM
 import { hex } from "../crypto";
 import type { Env } from "../env";
 import { HttpError } from "../http";
+import { validRealFormsRound, validRealFormValue, type RealFormPart, type RealFormsRound } from "../../shared/real-forms";
 
 export const contributorRoot = "contributor-v1/";
 export const ROSTER_OPERATOR_ID = "eval-operator";
@@ -18,7 +19,7 @@ type Copy = Record<Language, ConsentCopy>;
 type CommonTask = { id: string; page: string };
 export type Task = CommonTask & (
   { kind: "print"; mode: CaptureMode; sheetSha256: string; sequence?: true; variant?: "kids" } |
-  { kind: "form"; pack: "TRN-FM01" | "FORMS-INV"; variant: "worksheet"; sheetSha256: string; referenceSha256: string } |
+  { kind: "form"; pack: "TRN-FM01" | "FORMS-INV"; variant: "worksheet"; sheetSha256: string; referenceSha256: string; realForm?: RealFormPart } |
   { kind: "line"; proposalId: number; proposalSha256: string; cropSha256: string } |
   { kind: "handwriting"; sentences: string[]; promptSha256: string; rights: string; sheetSha256?: string }
 );
@@ -34,6 +35,7 @@ export type Manifest = {
   approval: { evalSplitSha256: string; leadGo: string };
   policy: { version: string; licence: ContributorLicence; guardian: Copy; assent: Copy };
   writers: Writer[];
+  realForms?: RealFormsRound;
 };
 export const gone = () => new HttpError(404, "not_found");
 export const invalid = () => new HttpError(400, "invalid_contributor_input");
@@ -139,6 +141,7 @@ export async function parseContributorManifest(data: unknown, licence: Contribut
           formSplits.set(pin, w.split);
         }
       }
+      if (task.kind === "form" && task.realForm && !m.realForms) throw gone();
       if (task.kind === "handwriting") {
         const old = prompts.get(task.promptSha256);
         if (old && old !== w.split || await hash(task.sentences.join("\n")) !== task.promptSha256) throw gone();
@@ -153,6 +156,7 @@ export async function parseContributorManifest(data: unknown, licence: Contribut
   }
   if ([...writerAccounts].some(a => guardians.has(a))) throw gone();
   if (heldoutForms && (!m.writers.some(w => w.split === "dev") || !m.writers.some(w => w.split === "eval_open"))) throw gone();
+  if (m.realForms && (!heldoutForms || !validRealFormsRound(m))) throw gone();
   return m;
 }
 
@@ -197,7 +201,7 @@ type FormReference = {
   schema: "heocr.contributor.form_reference.v1";
   page: string;
   worksheetSha256: string;
-  fields: FormField[];
+  fields: (FormField & { valueKind?: string })[];
 };
 
 function fieldText(value: unknown, max: number): value is string {
@@ -206,11 +210,14 @@ function fieldText(value: unknown, max: number): value is string {
 }
 
 export async function formFields(bucket: R2Bucket, task: Extract<Task, { kind: "form" }>): Promise<FormField[]> {
-  const ref = await pinnedJSON(bucket, "form-references", task.referenceSha256, 32 * 1024) as FormReference | null;
+  const ref = await pinnedJSON(bucket,task.realForm ? "real-forms/form-references" : "form-references",
+    task.referenceSha256,32 * 1024) as FormReference | null;
   if (ref?.schema !== "heocr.contributor.form_reference.v1" || ref.page !== task.page ||
       ref.worksheetSha256 !== task.sheetSha256 || !Array.isArray(ref.fields) || !ref.fields.length || ref.fields.length > 60 ||
       !ref.fields.every(f => f && typeof f.id === "string" && opaque.test(f.id) &&
         fieldText(f.label, 160) && fieldText(f.value, 240)) ||
       new Set(ref.fields.map(f => f.id)).size !== ref.fields.length) throw gone();
+  if (task.realForm && (ref.fields.length !== task.realForm.expectedLines ||
+      !ref.fields.every(f => validRealFormValue(f.valueKind,f.value)))) throw gone();
   return ref.fields.map(({ id, label, value }) => ({ id, label, value }));
 }

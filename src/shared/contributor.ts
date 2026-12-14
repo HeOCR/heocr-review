@@ -23,7 +23,7 @@ export type ContributorNext = {
   page: string;
 } & (
   { kind: "print"; mode: CaptureMode; sheet: string; captureSteps?: PrintCaptureStep[]; variant?: "kids" } |
-  { kind: "form"; sheet: string; fields: FormField[]; referenceSha256: string } |
+  { kind: "form"; sheet: string; fields: FormField[]; referenceSha256: string; physicalPage?: number } |
   { kind: "line"; crop: string; candidate: string } |
   { kind: "handwriting"; prompt: string; rights: string; referenceSha256: string; sheet?: string }
 );
