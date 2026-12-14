@@ -64,7 +64,9 @@ export async function enrolOpenIntake(ctx: Ctx, entry: NonNullable<Awaited<Retur
   await ctx.env.DB.prepare(`INSERT INTO contributor_enrolments
     (writer_id,writer_account,age_band,split,receipt,assent_version,assent_sha256,assent_at,open_contribution)
     SELECT ?1,?2,'18_plus','train',?3,?4,?5,?6,1 WHERE NOT EXISTS (
-      SELECT 1 FROM contributor_enrolments WHERE writer_account=?2 OR guardian_account=?2)
-    ON CONFLICT DO NOTHING`).bind(writer.id,writer.writerAccount,randomId("cw-withdraw-",16),
+      SELECT 1 FROM contributor_enrolments WHERE guardian_account=?2 OR (writer_account=?2 AND writer_id<>?1))
+    ON CONFLICT(writer_id) DO UPDATE SET assent_version=excluded.assent_version,assent_sha256=excluded.assent_sha256,
+      assent_at=excluded.assent_at WHERE writer_account=?2 AND open_contribution=1 AND withdrawn_at IS NULL
+      AND (assent_version IS NOT ?4 OR assent_sha256 IS NOT ?5)`).bind(writer.id,writer.writerAccount,randomId("cw-withdraw-",16),
     `${OPEN_CONSENT_VERSION}:cc0_open`,consent.copy_sha256,new Date(consent.accepted_at).toISOString()).run();
 }
