@@ -219,7 +219,10 @@ export function contributorView(account: string, enabled: boolean, signedOut: ()
       printSequenceGuide(task, download, upload(task), skipOptional ? btn(t("cg_skip_shadow"), skipOptional) : undefined));
     return h("section",{class:"card contributor-task"},title,captureGuide(task.kind==="print"?task.mode:"flat",[
       {title:"cg_print_h",instruction:"cg_print_p",illustration:"print",content:[download]},
-      ...(task.kind==="form" ? [{title:"cg_form_h",instruction:"cg_form_p",illustration:"form",content:[fictionalPersona(task.fields)]} as const] : []),
+      ...(task.kind==="form" ? [{title:"cg_form_h",instruction:"cg_form_p",illustration:"form",content:[
+        ...(task.physicalPage ? [h("p",{},text("מלאו והעלו רק את עמוד","Fill in and upload only page")," ",bdi(String(task.physicalPage),"ltr"))] : []),
+        fictionalPersona(task.fields),
+      ]} as const] : []),
     ],upload(task)));
   }
   function render() {

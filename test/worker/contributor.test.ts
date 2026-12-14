@@ -5,6 +5,7 @@ import { parseContributorManifest, contributorRoot, hash, type Manifest, type Pr
 import type { Env } from "../../src/worker/env";
 import { handle } from "../../src/worker/index";
 import { Client } from "./helpers";
+import { realFormPageId, validRealFormValue,type RealFormFamily } from "../../src/shared/real-forms";
 
 const exec = { waitUntil() {}, passThroughOnException() {}, props: {} } as unknown as ExecutionContext;
 const origin = "http://localhost";
@@ -13,6 +14,86 @@ const sheet = new TextEncoder().encode("%PDF-1.4\n% invented worksheet\n");
 const jpg = Uint8Array.from([255,216,255,192,0,11,8,0,1,0,1,1,1,17,0,255,217]);
 const writerKey = "cw-" + "1".repeat(32);
 const secondKey = "cw-" + "2".repeat(32);
+
+it("binds the registered real form's original PDF, page and values to private intake", async () => {
+  const f = await fixture("real-form-round");
+  const writer = new Client(), testWriter = new Client();
+  const firstAccount = await writer.signIn("real-form-dev"), secondAccount = await testWriter.signIn("real-form-test");
+  const policy = {...f.manifest.policy,licence:"private_eval_only"} as const;
+  const registrationSha256 = "e".repeat(64);
+  const items = await Promise.all(Array.from({length:16},async (_,index) => {
+    const number = index+1;
+    const pdf = `%PDF-1.4\n% invented multipage fixture ${number}\n`;
+    const sheetSha256 = await hash(pdf);
+    const family: RealFormFamily = {number,id:sheetSha256.slice(0,16),sheetSha256,pages:2,split:index<8 ? "dev" : "eval_open"};
+    const fields = [{id:"id",label:"Reference ID",value:"000000001",valueKind:"id"},
+      {id:"phone",label:"Reference phone",value:"000000004",valueKind:"phone"}];
+    const tasks = await Promise.all([1,2].map(async pageNumber => {
+      const page = realFormPageId(number,pageNumber);
+      const reference = JSON.stringify({schema:"heocr.contributor.form_reference.v1",page,worksheetSha256:sheetSha256,fields});
+      const referenceSha256 = await hash(reference);
+      return {reference,task:{id:page,page,kind:"form",pack:"FORMS-INV",variant:"worksheet",sheetSha256,referenceSha256,
+        realForm:{family:number,pageNumber,expectedLines:fields.length}} as const};
+    }));
+    return {family,pdf,tasks};
+  }));
+  const manifest: Manifest = {...f.manifest,policy,realForms:{registrationSha256,statutoryCheckSha256:"f".repeat(64),
+    families:items.map(item=>item.family)},writers:Array.from({length:8},(_,index) => ({
+      id:"cw-"+(100+index).toString(16).padStart(32,"0"),
+      writerAccount:index===0 ? firstAccount : index===4 ? secondAccount : "rv_"+(100+index).toString(16).padStart(8,"0"),
+      guardianAccount:null,ageBand:"18_plus",split:index<4 ? "dev" : "eval_open",
+      tasks:[items[index*2]!.tasks[0]!.task,items[index*2+1]!.tasks[0]!.task],
+    }))};
+  manifest.writers[0]!.tasks.splice(1,0,items[0]!.tasks[1]!.task);
+  await expect(parseContributorManifest(manifest,"private_eval_only")).resolves.toBe(manifest);
+  const invalid = structuredClone(manifest);
+  invalid.writers[4]!.tasks = manifest.writers[0]!.tasks;
+  await expect(parseContributorManifest(invalid,"private_eval_only")).rejects.toThrow();
+  const singleFamily = structuredClone(manifest);
+  singleFamily.writers[0]!.tasks.pop();
+  await expect(parseContributorManifest(singleFamily,"private_eval_only")).rejects.toThrow();
+  const overBudget = structuredClone(manifest);
+  for (const member of overBudget.writers) {
+    for (const task of member.tasks) if (task.kind === "form" && task.realForm) task.realForm.expectedLines = 60;
+  }
+  await expect(parseContributorManifest(overBudget,"private_eval_only")).rejects.toThrow();
+  expect(validRealFormValue("id","000000000")).toBe(false);
+  expect(validRealFormValue("phone","012000004")).toBe(false);
+
+  const evalBucket = env.HANDWRITING_CONTROL!, devBucket = env.HANDWRITING_MEDIA!;
+  const raw = JSON.stringify(manifest), pin = await hash(raw);
+  await evalBucket.put(`${contributorRoot}heldout-forms/${pin}.json`,raw);
+  const config = {CONTRIBUTOR_HELDOUT_FORMS_CONFIG_SHA256:pin,CONTRIBUTOR_EVAL_MEDIA:evalBucket};
+  const id = manifest.writers[0]!.id, profilePath = `${CONTRIBUTOR_API}/writers/${id}`;
+  const item = items[0]!, {task,reference} = item.tasks[0]!;
+  const taskPath = `${profilePath}/tasks/${task.id}`;
+  const key = `${contributorRoot}real-forms/sheets/${task.sheetSha256}.pdf`;
+  await devBucket.put(key,item.pdf);
+  for (const part of item.tasks) {
+    await devBucket.put(`${contributorRoot}real-forms/form-references/${part.task.referenceSha256}.json`,part.reference);
+  }
+  expect((await f.req(writer,profilePath)).status).toBe(404);
+  expect((await f.req(testWriter,taskPath+"/sheet",{env:config})).status).toBe(404);
+  expect((await f.req(writer,taskPath+"/sheet",{env:config})).status).toBe(404);
+  const consent = await f.req(writer,profilePath+"/consent",{env:config,
+    body:{version:policy.version,sha256:policy.assent.en.sha256,lang:"en",accept:true}});
+  expect(consent.status).toBe(200);
+  expect(await consent.json()).toMatchObject({licence:"private_eval_only",queues:[{next:{physicalPage:1}}]});
+  const blank = await f.req(writer,taskPath+"/sheet",{env:config});
+  expect(new Uint8Array(await blank.arrayBuffer())).toEqual(new TextEncoder().encode(item.pdf));
+  await devBucket.delete(`${contributorRoot}real-forms/form-references/${task.referenceSha256}.json`);
+  expect((await f.req(writer,taskPath+"/submit",{env:config,image:pageImage,ok:true,reference:task.referenceSha256})).status).toBe(404);
+  await devBucket.put(`${contributorRoot}real-forms/form-references/${task.referenceSha256}.json`,reference);
+  const accepted = await f.req(writer,taskPath+"/submit",{env:config,image:pageImage,ok:true,reference:task.referenceSha256});
+  expect(accepted.status).toBe(200);
+  expect(await accepted.json()).toMatchObject({queues:[{done:1,next:{physicalPage:2}}]});
+  const row = await env.DB.prepare("SELECT storage_key FROM contributor_submissions WHERE writer_id=?1 AND task_id=?2")
+    .bind(id,task.id).first<{storage_key:string}>();
+  expect((await devBucket.head(row!.storage_key))?.customMetadata).toMatchObject({registrationSha256,
+    family:"1",page:"1",referenceSha256:task.referenceSha256,split:"dev"});
+  expect(await evalBucket.head(row!.storage_key)).toBeNull();
+  expect(await f.bucket.head(row!.storage_key)).toBeNull();
+});
 
 async function fixture(label: string, customize?: (manifest: Manifest) => void | Promise<void>) {
   const writer = new Client(), guardian = new Client(), stranger = new Client(), second = new Client();

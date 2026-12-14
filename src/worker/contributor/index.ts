@@ -20,6 +20,7 @@ import { hmacSha256, randomId } from "../crypto";
 import { assertSameOrigin, HttpError, json, readBytes, readJson } from "../http";
 import { enforce, LIMITS } from "../ratelimit";
 import { openContributionEnabled } from "../open-contribution";
+import { fictionalId } from "../../shared/real-forms";
 import { enrolOpenIntake, openIntakeWriter, openSheetPrefix } from "./open-intake";
 import {
   canonicalContributorOrigin, contributorManifest, contributorRoot, formFields, gone, hash, heldoutFormManifest, invalid, optionalPrintTask,
@@ -180,7 +181,8 @@ async function nextView(a: Access, task: Task, done: Set<string>): Promise<Contr
   switch(task.kind) {
     case "print": return printView(a, task, done);
     case "form": return {...base,kind:task.kind,sheet:path+"/sheet",
-      fields:await assignedFormFields(a,task),referenceSha256:task.referenceSha256};
+      fields:await assignedFormFields(a,task),referenceSha256:task.referenceSha256,
+      ...(task.realForm ? {physicalPage:task.realForm.pageNumber} : {})};
     case "line": return {...base,kind:task.kind,crop:path+"/crop",candidate:candidateOf(await line(a,task))};
     case "handwriting": return {...base,kind:task.kind,prompt:task.sentences.join("\n"),rights:task.rights,referenceSha256:task.promptSha256,
       ...(task.sheetSha256 ? {sheet:path+"/sheet"} : {})};
@@ -191,10 +193,7 @@ async function assignedFormFields(a: Access, task: Extract<Task,{kind:"form"}>) 
   const fields = await formFields(requireReady(a),task);
   if (a.openIntake) {
     const id = fields.find(f => f.id === "id")?.value ?? "";
-    if (!/^[0-9]{9}$/.test(id) || [...id].reduce((sum,digit,index) => {
-      const n = Number(digit) * (1 + index % 2);
-      return sum + (n > 9 ? n - 9 : n);
-    },0) % 10 === 0 || fields.some(f => f.id === "signature" || f.id === "stamp" ||
+    if (!fictionalId(id) || fields.some(f => f.id === "signature" || f.id === "stamp" ||
       f.id === "phone" && !/^000[0-9]{6}$/.test(f.value))) throw gone();
   }
   return fields;
@@ -322,7 +321,9 @@ async function asset(a: Access, task: Task, action: string) {
   if (crop) await line(a,task);
   const pin=task.kind==="line"?task.cropSha256:task.sheetSha256;
   if (!pin) throw gone();
-  const key=sheet?`${a.openIntake ? openSheetPrefix : `${contributorRoot}sheets/`}${pin}.pdf`:`${contributorRoot}line-crops/${pin}.jpg`;
+  const sheetPrefix = a.openIntake ? openSheetPrefix :
+    task.kind === "form" && task.realForm ? `${contributorRoot}real-forms/sheets/` : `${contributorRoot}sheets/`;
+  const key=sheet?`${sheetPrefix}${pin}.pdf`:`${contributorRoot}line-crops/${pin}.jpg`;
   const object=await bucket.get(key);
   if (!object || object.size>24*1024*1024) throw gone();
   const data=new Uint8Array(await object.arrayBuffer());
@@ -385,7 +386,12 @@ async function submit(a: Access, task: Task) {
     const digest=await hash(bytes);
     const key=quarantinePrefix(a.writer.id)+randomId("",16);
     await bucket.put(key,bytes,{httpMetadata:{contentType:mime,cacheControl:"private, no-store"},
-      ...(task.kind === "print" ? { customMetadata: { captureVariant: task.mode } } : {})});
+      ...(task.kind === "print" ? { customMetadata: { captureVariant: task.mode } } : {}),
+      ...(task.kind === "form" && task.realForm && a.manifest.realForms ? {customMetadata:{
+        registrationSha256:a.manifest.realForms.registrationSha256,family:String(task.realForm.family),
+        page:String(task.realForm.pageNumber),referenceSha256:task.referenceSha256,split:a.writer.split,
+      }} : {}),
+    });
     try {
       if (!await save(a,task,digest,key,null)) await bucket.delete(key);
     } catch (error) {
