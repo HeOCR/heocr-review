@@ -26,7 +26,7 @@ it("requires an exact, complete release admission and limits comparable repeats"
 
 it("compares logical choices on repeated pairs and preserves a dropped rater",() => {
   const result: QualityAnswer = {rater_id:"rv_11111111",item_a:"a",item_b:"b",prompt:null,reference_text:null,
-    value:0,reference_wrong:0,skipped:0,dropped_at:10};
+    value:0,reference_wrong:0,skipped:0,dropped_at:10,answered_at:1};
   expect(raterQuality([result,{...result,item_a:"b",item_b:"a",value:1}])).toEqual([
     {rater:"rv_11111111",dropped:true,repeat_pairs:1,agreements:1,consistency:1},
   ]);

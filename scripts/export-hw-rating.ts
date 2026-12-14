@@ -33,10 +33,10 @@ function main() {
     `SELECT item_id, unit, sha256, meta_json FROM hw_rating_items WHERE session_id=${lit(session)} ORDER BY item_id`);
   const exportedAt = new Date().toISOString();
   const [qualityRows] = d1Query<QualityAnswer>(t, `SELECT a.rater_id,t.item_a,t.item_b,t.prompt,t.reference_text,
-    a.value,a.reference_wrong,a.skipped,d.dropped_at FROM hw_rating_answers a
+    a.value,a.reference_wrong,a.skipped,a.answered_at,d.dropped_at FROM hw_rating_answers a
     JOIN hw_rating_trials t ON t.session_id=a.session_id AND t.position=a.position
     LEFT JOIN hw_rater_drops d ON d.rater_id=a.rater_id
-    WHERE a.session_id=${lit(session)} AND a.answered_at IS NOT NULL ORDER BY a.rater_id,a.position`);
+    WHERE a.session_id=${lit(session)} AND (a.answered_at IS NOT NULL OR a.note IS NOT NULL) ORDER BY a.rater_id,a.position`);
   const rater_quality = raterQuality(qualityRows ?? []);
   const dropped = new Set(rater_quality.filter(row => row.dropped).map(row => row.rater));
   if (meta.mode === "rating") {
@@ -44,14 +44,16 @@ function main() {
     const [rows] = d1Query<HwExportRow>(t, inline(includeNotes ? HW_EXPORT_WITH_NOTES_SQL : HW_EXPORT_SQL, session));
     const [batches] = d1Query<HwBatchRow>(t, inline(HW_BATCHES_SQL, session));
     const ratings = hwExport(meta, rows ?? [], items ?? [], exportedAt, batches ?? [], includeNotes);
-    writePrivate(out,{...ratings,rater_quality,answers:ratings.answers.map(a => ({...a,rater_dropped:dropped.has(a.rater)}))});
+    writePrivate(out,{...ratings,rater_quality,answers:ratings.answers.map(a => ({...a,rater_dropped:dropped.has(a.rater)})),
+      ...(ratings.notes ? {notes:ratings.notes.map(n => ({...n,rater_dropped:dropped.has(n.rater)}))} : {})});
     console.log(`${out}: ${ratings.answers.length} answers by ${ratings.raters.length} rater(s) on ${meta.trials} trials`);
     return;
   }
   const [rows] = d1Query<OcrExportRow>(t, inline(OCR_EXPORT_SQL, session));
   const data = ocrReviewExport(meta.mode, meta, rows ?? [], items ?? [], exportedAt);
   if (correctionsOut) writePrivate(correctionsOut, devReferenceCorrections(meta, rows ?? [], items ?? [], exportedAt));
-  writePrivate(out,{...data,rater_quality,judgments:data.judgments.map(a => ({...a,rater_dropped:dropped.has(a.reviewer)}))});
+  writePrivate(out,{...data,rater_quality,judgments:data.judgments.map(a => ({...a,rater_dropped:dropped.has(a.reviewer)})),
+    notes:data.notes.map(n => ({...n,rater_dropped:dropped.has(n.reviewer)}))});
   console.log(`${out}: ${data.judgments.length} judgments, ${data.skipped} skips and ${data.notes.length} notes on ${meta.trials} trials`);
 }
 

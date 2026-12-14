@@ -72,7 +72,8 @@ async function rater(ctx: HwCtx, write: boolean) {
   if (await isDropped(ctx.env,reviewer.id) || (!open && !await isRater(ctx.env,reviewer.id))) throw new HttpError(404, "not_found");
   if (!open && reviewer.terms_version !== TERMS_VERSION) throw new HttpError(403, "terms_required");
   if (write) assertSameOrigin(ctx.request);
-  enforce(write ? open ? LIMITS.writeMinute : LIMITS.hwWriteMinute : LIMITS.hwReadMinute, reviewer.id, ctx.now);
+  const limit = open ? (write ? LIMITS.writeMinute : LIMITS.readMinute) : (write ? LIMITS.hwWriteMinute : LIMITS.hwReadMinute);
+  enforce(limit, reviewer.id, ctx.now);
   return {id:reviewer.id,open};
 }
 
