@@ -1,4 +1,4 @@
-import { ageBands, captureModes, requiredPrintModes, type AgeBand, type CaptureMode, type ConsentCopy, type ContributorSplit, type FormField, type Language } from "../../shared/contributor";
+import { ageBands, captureModes, requiredPrintModes, type AgeBand, type CaptureMode, type ConsentCopy, type ContributorLicence, type ContributorSplit, type FormField, type Language } from "../../shared/contributor";
 import { hex } from "../crypto";
 import type { Env } from "../env";
 import { HttpError } from "../http";
@@ -17,7 +17,7 @@ type Copy = Record<Language, ConsentCopy>;
 type CommonTask = { id: string; page: string };
 export type Task = CommonTask & (
   { kind: "print"; mode: CaptureMode; sheetSha256: string; sequence?: true; variant?: "kids" } |
-  { kind: "form"; pack: "TRN-FM01"; variant: "worksheet"; sheetSha256: string; referenceSha256: string } |
+  { kind: "form"; pack: "TRN-FM01" | "FORMS-INV"; variant: "worksheet"; sheetSha256: string; referenceSha256: string } |
   { kind: "line"; proposalId: number; proposalSha256: string; cropSha256: string } |
   { kind: "handwriting"; sentences: string[]; promptSha256: string; rights: string; sheetSha256?: string }
 );
@@ -31,7 +31,7 @@ export type Writer = {
 export type Manifest = {
   schema: "heocr.contributor.v1";
   approval: { evalSplitSha256: string; leadGo: string };
-  policy: { version: string; licence: "cc0_open"; guardian: Copy; assent: Copy };
+  policy: { version: string; licence: ContributorLicence; guardian: Copy; assent: Copy };
   writers: Writer[];
 };
 export const gone = () => new HttpError(404, "not_found");
@@ -55,8 +55,14 @@ function isCopy(copy: Copy | undefined): copy is Copy {
     return typeof v?.text === "string" && v.text.trim().length > 0 && v.text.length <= 12000 && digest.test(v.sha256);
   });
 }
-function validTask(task: Task, split: ContributorSplit) {
+function validTask(task: Task, split: ContributorSplit, heldoutForms: boolean) {
   if (!task || typeof task.id !== "string" || !opaque.test(task.id) || typeof task.page !== "string" || !opaque.test(task.page)) return false;
+  if (task.kind === "form") {
+    return (heldoutForms ? split !== "train" && task.pack === "FORMS-INV" :
+      split === "train" && task.pack === "TRN-FM01") && task.variant === "worksheet" &&
+      digest.test(task.sheetSha256) && digest.test(task.referenceSha256);
+  }
+  if (heldoutForms) return false;
   if (task.kind === "handwriting") {
     const v3 = v3Page.test(task.page);
     const length = task.sentences?.length;
@@ -72,8 +78,6 @@ function validTask(task: Task, split: ContributorSplit) {
   if (task.kind === "print") return captureModes.includes(task.mode) && digest.test(task.sheetSha256) &&
     (task.sequence === undefined || task.sequence === true) &&
     (task.variant === undefined || (task.variant === "kids" && task.sequence === true));
-  if (task.kind === "form") return task.pack === "TRN-FM01" && task.variant === "worksheet" &&
-    digest.test(task.sheetSha256) && digest.test(task.referenceSha256);
   return task.kind === "line" && Number.isSafeInteger(task.proposalId) && task.proposalId > 0 &&
     digest.test(task.proposalSha256) && digest.test(task.cropSha256);
 }
@@ -92,12 +96,13 @@ function validPrintSequences(tasks: Task[]) {
   }
   return true;
 }
-export async function parseContributorManifest(data: unknown): Promise<Manifest> {
+export async function parseContributorManifest(data: unknown, licence: ContributorLicence = "cc0_open"): Promise<Manifest> {
   const m = data as Manifest | null;
   const policy = m?.policy;
+  const heldoutForms = licence === "private_eval_only";
   if (m?.schema !== "heocr.contributor.v1" || !digest.test(m.approval?.evalSplitSha256 ?? "") ||
     !opaque.test(m.approval?.leadGo ?? "") || !policy || typeof policy.version !== "string" || !opaque.test(policy.version) ||
-    policy.licence !== "cc0_open" ||
+    policy.licence !== licence ||
     !isCopy(policy.guardian) || !isCopy(policy.assent) || !Array.isArray(m.writers) ||
     !m.writers.length || m.writers.length > 64) throw gone();
   for (const copy of [policy.guardian, policy.assent]) {
@@ -105,13 +110,14 @@ export async function parseContributorManifest(data: unknown): Promise<Manifest>
   }
   const writers = new Set<string>(), writerAccounts = new Set<string>(), guardians = new Set<string>(), prompts = new Map<string, ContributorSplit>();
   const v3Pages = new Set<string>(), v3Texts = new Set<string>();
+  const formSplits = new Map<string, ContributorSplit>();
   for (const w of m.writers) {
     if (!w || !writerKey.test(w.id) || writers.has(w.id) || !account.test(w.writerAccount) || writerAccounts.has(w.writerAccount) ||
       (w.ageBand === "18_plus" ? w.guardianAccount !== null :
         typeof w.guardianAccount !== "string" || !account.test(w.guardianAccount) || w.guardianAccount === w.writerAccount) ||
-      !ageBands.includes(w.ageBand) || !["train", "dev", "eval_open"].includes(w.split) ||
+      !ageBands.includes(w.ageBand) || (heldoutForms && w.ageBand !== "18_plus") || !["train", "dev", "eval_open"].includes(w.split) ||
       !Array.isArray(w.tasks) || !w.tasks.length || w.tasks.length > 100 ||
-      !w.tasks.every(t => validTask(t, w.split)) || new Set(w.tasks.map(t => t.id)).size !== w.tasks.length ||
+      !w.tasks.every(t => validTask(t, w.split, heldoutForms)) || new Set(w.tasks.map(t => t.id)).size !== w.tasks.length ||
       !validPrintSequences(w.tasks)) throw gone();
     writers.add(w.id);
     writerAccounts.add(w.writerAccount);
@@ -125,6 +131,13 @@ export async function parseContributorManifest(data: unknown): Promise<Manifest>
         task.kind === "line" ? `line/${task.proposalId}` : `${task.kind}/${task.page}`;
       if (slots.has(slot)) throw gone();
       slots.add(slot);
+      if (heldoutForms && task.kind === "form") {
+        for (const pin of [task.sheetSha256, task.referenceSha256]) {
+          const previous = formSplits.get(pin);
+          if (previous && previous !== w.split) throw gone();
+          formSplits.set(pin, w.split);
+        }
+      }
       if (task.kind === "handwriting") {
         const old = prompts.get(task.promptSha256);
         if (old && old !== w.split || await hash(task.sentences.join("\n")) !== task.promptSha256) throw gone();
@@ -159,6 +172,19 @@ export async function contributorManifest(env: Env): Promise<Manifest> {
   return parseContributorManifest(await pinnedJSON(env.TRAIN_CAPTURE_MEDIA, "config", pin, 256 * 1024));
 }
 
+export async function heldoutFormManifest(env: Env): Promise<Manifest | null> {
+  const pin = env.CONTRIBUTOR_HELDOUT_FORMS_CONFIG_SHA256;
+  if (!pin || !digest.test(pin) || !env.CONTRIBUTOR_EVAL_MEDIA || !env.CONTRIBUTOR_DEV_MEDIA) return null;
+  try {
+    const data = await pinnedJSON(env.CONTRIBUTOR_EVAL_MEDIA, "heldout-forms", pin, 256 * 1024);
+    return await parseContributorManifest(data, "private_eval_only");
+  } catch (error) {
+    // A missing or invalid optional plan closes this cohort without taking down existing contributor routes.
+    if (error instanceof HttpError && error.status === 404) return null;
+    throw error;
+  }
+}
+
 type FormReference = {
   schema: "heocr.contributor.form_reference.v1";
   page: string;
@@ -171,9 +197,8 @@ function fieldText(value: unknown, max: number): value is string {
     value === value.trim() && !/[\p{Cc}\p{Cf}]/u.test(value);
 }
 
-export async function formFields(env: Env, task: Extract<Task, { kind: "form" }>): Promise<FormField[]> {
-  if (!env.TRAIN_CAPTURE_MEDIA) throw gone();
-  const ref = await pinnedJSON(env.TRAIN_CAPTURE_MEDIA, "form-references", task.referenceSha256, 32 * 1024) as FormReference | null;
+export async function formFields(bucket: R2Bucket, task: Extract<Task, { kind: "form" }>): Promise<FormField[]> {
+  const ref = await pinnedJSON(bucket, "form-references", task.referenceSha256, 32 * 1024) as FormReference | null;
   if (ref?.schema !== "heocr.contributor.form_reference.v1" || ref.page !== task.page ||
       ref.worksheetSha256 !== task.sheetSha256 || !Array.isArray(ref.fields) || !ref.fields.length || ref.fields.length > 60 ||
       !ref.fields.every(f => f && typeof f.id === "string" && opaque.test(f.id) &&

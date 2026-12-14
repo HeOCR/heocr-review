@@ -20,7 +20,8 @@ import { hmacSha256, randomId } from "../crypto";
 import { assertSameOrigin, HttpError, json, readBytes, readJson } from "../http";
 import { enforce, LIMITS } from "../ratelimit";
 import {
-  canonicalContributorOrigin, contributorManifest, contributorRoot, formFields, gone, hash, invalid, optionalPrintTask, quarantinePrefix, submissionBucket,
+  canonicalContributorOrigin, contributorManifest, contributorRoot, formFields, gone, hash, heldoutFormManifest, invalid, optionalPrintTask,
+  quarantinePrefix, submissionBucket,
   type Manifest, type PrintTask, type Task, type Writer,
 } from "./config";
 
@@ -59,6 +60,8 @@ export async function isContributorWriter(ctx: Ctx, actor: string) {
   const restricted = await ctx.env.DB.prepare(`SELECT 1 FROM contributor_enrolments WHERE writer_account=?1
     UNION ALL SELECT 1 FROM reviewers WHERE id=?1 AND handwriting_opted_out=1 LIMIT 1`).bind(actor).first();
   if (restricted) return true;
+  const forms = await heldoutFormManifest(ctx.env);
+  if (forms?.writers.some(w => w.writerAccount === actor)) return true;
   if (!ctx.env.CONTRIBUTOR_CONFIG_SHA256) return false;
   return (await contributorManifest(ctx.env)).writers.some(w => w.writerAccount === actor);
 }
@@ -77,10 +80,33 @@ async function session(ctx: Ctx) {
   if (!reviewer || reviewer.blocked) throw gone();
   return actor;
 }
+
+async function assignedFormWriter(ctx: Ctx, forms: Manifest, actor: string) {
+  const writer = forms.writers.find(w => w.writerAccount === actor);
+  if (!writer) return undefined;
+  const conflict = await ctx.env.DB.prepare(`SELECT 1 FROM contributor_enrolments
+    WHERE (writer_account=?1 AND writer_id<>?2) OR guardian_account=?1 LIMIT 1`).bind(actor, writer.id).first();
+  return conflict ? undefined : writer;
+}
+
+async function writerAccess(ctx: Ctx, actor: string, writer: Writer, manifest: Manifest,
+    selfPin: string | null, familyStaff: boolean): Promise<Access> {
+  const row = await ctx.env.DB.prepare(`SELECT ${enrollmentFields} FROM contributor_enrolments WHERE writer_id=?`)
+    .bind(writer.id).first<Enrolment>();
+  if (row ? !owner(row, writer) : selfPin) throw gone();
+  return {ctx, manifest, actor, writer, role: writer.writerAccount === actor ? "writer" : "guardian", row,
+    selfPin, familyStaff};
+}
+
 async function access(ctx: Ctx, requested: string | null): Promise<Access> {
   if (ctx.env.CONTRIBUTOR_APP_ENABLED !== "1" || !canonicalContributorOrigin(ctx.env, ctx.url)) throw gone();
   const actor = await session(ctx);
   enforce(ctx.request.method === "GET" ? LIMITS.readMinute : LIMITS.writeMinute, actor, ctx.now);
+  const forms = await heldoutFormManifest(ctx.env);
+  if (forms) {
+    const writer = await assignedFormWriter(ctx, forms, actor);
+    if (writer && (!requested || writer.id === requested)) return writerAccess(ctx, actor, writer, forms, null, false);
+  }
   const signup = await handwritingPlan(ctx);
   const family = await familyStaffPlan(ctx);
   const familyOwn = family ? await familyStaffWriters(ctx, family, actor) : [];
@@ -92,11 +118,7 @@ async function access(ctx: Ctx, requested: string | null): Promise<Access> {
   const familyStaff = familyOwn.includes(writer);
   const manifest = (familyStaff ? family!.manifest : signup?.manifest) ?? await contributorManifest(ctx.env);
   const selfPin = familyStaff ? family!.pin : signup?.pin ?? null;
-  const row = await ctx.env.DB.prepare(`SELECT ${enrollmentFields} FROM contributor_enrolments WHERE writer_id=?`)
-    .bind(writer.id).first<Enrolment>();
-  if (row ? !owner(row, writer) : selfPin) throw gone();
-  return {ctx, manifest, actor, writer, role: writer.writerAccount === actor ? "writer" : "guardian", row,
-    selfPin, familyStaff};
+  return writerAccess(ctx, actor, writer, manifest, selfPin, familyStaff);
 }
 function state(a: Access): ContributorProfile["state"] {
   if (a.row?.withdrawn_at) return "withdrawn";
@@ -144,7 +166,7 @@ async function nextView(a: Access, task: Task, done: Set<string>): Promise<Contr
   switch(task.kind) {
     case "print": return printView(a, task, done);
     case "form": return {...base,kind:task.kind,sheet:path+"/sheet",
-      fields:await formFields(a.ctx.env,task),referenceSha256:task.referenceSha256};
+      fields:await formFields(requireReady(a),task),referenceSha256:task.referenceSha256};
     case "line": return {...base,kind:task.kind,crop:path+"/crop",candidate:candidateOf(await line(a,task))};
     case "handwriting": return {...base,kind:task.kind,prompt:task.sentences.join("\n"),rights:task.rights,referenceSha256:task.promptSha256,
       ...(task.sheetSha256 ? {sheet:path+"/sheet"} : {})};
@@ -266,9 +288,7 @@ async function taskFor(a: Access, id: string) {
   return {task,done:done.has(id)};
 }
 async function asset(a: Access, task: Task, action: string) {
-  const bucket = task.kind === "handwriting"
-    ? submissionBucket(a.ctx.env, a.writer.split) : a.ctx.env.TRAIN_CAPTURE_MEDIA;
-  if (!bucket) throw gone();
+  const bucket = requireReady(a);
   const sheet=action==="sheet" && (task.kind==="print"||task.kind==="form"||(task.kind==="handwriting" && !!task.sheetSha256));
   const crop=action==="crop" && task.kind==="line";
   if (!sheet && !crop) throw gone();
@@ -331,7 +351,7 @@ async function submit(a: Access, task: Task) {
     if (request.headers.get("x-contributor-privacy")!=="confirmed") throw invalid();
     const ref=referencePin(task);
     if (ref && request.headers.get("x-contributor-reference")!==ref) throw new HttpError(409,"contributor_reference_changed");
-    if (task.kind==="form") await formFields(a.ctx.env,task);
+    if (task.kind==="form") await formFields(bucket,task);
     const bytes=await readBytes(request,maxPhoto,"invalid_contributor_image");
     const mime=contributorPhotoType(bytes);
     if (!mime) throw new HttpError(400,"contributor_photo_format");
@@ -401,8 +421,12 @@ export async function contributor(ctx: Ctx) {
     const signup=await handwritingPlan(ctx);
     const family=await familyStaffPlan(ctx);
     if (suffix==="/enrolments" && method==="GET") {
-      const writers=[...(family ? await familyStaffWriters(ctx,family,actor) : []),
-        ...(signup ? await selfWriters(ctx,signup,actor) : family ? [] : (await contributorManifest(ctx.env)).writers)];
+      const forms = await heldoutFormManifest(ctx.env);
+      const formWriter = forms ? await assignedFormWriter(ctx, forms, actor) : undefined;
+      const formsOnly = forms && !ctx.env.CONTRIBUTOR_CONFIG_SHA256;
+      const writers=[...(formWriter ? [formWriter] : []), ...(family ? await familyStaffWriters(ctx,family,actor) : []),
+        ...(signup ? await selfWriters(ctx,signup,actor) : family || formsOnly ? [] :
+          (await contributorManifest(ctx.env)).writers)];
       const open=signup ?? family;
       return json({enrolments:writers.filter(w=>w.guardianAccount===actor||w.writerAccount===actor)
         .map(w=>({writer:w.id,ageBand:w.ageBand,role:w.writerAccount===actor?"writer":"guardian"})),

@@ -339,6 +339,90 @@ it("binds the exact fictional field JSON to the form receipt and refuses stale o
   expect((await f.req(f.writer,route,{...photo,reference:pin,env:{CONTRIBUTOR_CONFIG_SHA256:digest}})).status).toBe(404);
 });
 
+it("serves and stores private form assignments only in the writer's registered split", async () => {
+  const f = await fixture("private-forms");
+  const dev = new Client(), test = new Client();
+  const policy = { ...f.manifest.policy, licence: "private_eval_only" } as const;
+  const devBucket = env.HANDWRITING_MEDIA!;
+  const testBucket = env.HANDWRITING_CONTROL!;
+  const devId = "cw-" + "d".repeat(32), testId = "cw-" + "e".repeat(32);
+  const toTask = async (page: string) => {
+    const pdf = `%PDF-1.4\n% invented ${page} fixture\n`;
+    const sheetSha256 = await hash(pdf);
+    const reference = JSON.stringify({schema:"heocr.contributor.form_reference.v1",page,
+      worksheetSha256:sheetSha256,fields:f.fields});
+    const referenceSha256 = await hash(reference);
+    return { pdf, reference, task:{id:"form",page,kind:"form",pack:"FORMS-INV",variant:"worksheet",
+      sheetSha256,referenceSha256} as const };
+  };
+  const left = await toTask("DEV-1"), right = await toTask("TEST-1");
+  const manifest: Manifest = {...f.manifest,policy,writers:[
+    {id:devId,writerAccount:await dev.signIn("forms-dev"),guardianAccount:null,ageBand:"18_plus",split:"dev",tasks:[left.task]},
+    {id:testId,writerAccount:await test.signIn("forms-test"),guardianAccount:null,ageBand:"18_plus",split:"eval_open",tasks:[right.task]},
+  ]};
+  const install = async (body: Manifest) => {
+    const bytes = JSON.stringify(body), pin = await hash(bytes);
+    await testBucket.put(contributorRoot+"heldout-forms/"+pin+".json",bytes);
+    return {CONTRIBUTOR_HELDOUT_FORMS_CONFIG_SHA256:pin,CONTRIBUTOR_EVAL_MEDIA:testBucket};
+  };
+  const config = await install(manifest);
+  const path = (id: string) => CONTRIBUTOR_API+"/writers/"+id;
+  const consent = {version:policy.version,sha256:policy.assent.en.sha256,lang:"en",accept:true};
+  const stage = async (item: typeof left, bucket: R2Bucket) => {
+    await bucket.put(contributorRoot+"sheets/"+item.task.sheetSha256+".pdf",item.pdf);
+    await bucket.put(contributorRoot+"form-references/"+item.task.referenceSha256+".json",item.reference);
+  };
+
+  for (const invalid of [
+    {...manifest,writers:[{...manifest.writers[0]!,split:"train"}] as Manifest["writers"]},
+    {...manifest,writers:[manifest.writers[0]!,{...manifest.writers[1]!,tasks:[left.task]}]},
+  ]) {
+    await expect(parseContributorManifest(invalid,"private_eval_only")).rejects.toThrow();
+  }
+  await expect(parseContributorManifest(manifest)).rejects.toThrow();
+
+  const noLegacy = {...config,CONTRIBUTOR_CONFIG_SHA256:undefined};
+  const offered = await (await f.req(dev,CONTRIBUTOR_API+"/enrolments",{env:noLegacy})).json<{enrolments:unknown}>();
+  expect(offered.enrolments)
+    .toEqual([{writer:devId,ageBand:"18_plus",role:"writer"}]);
+  expect((await f.req(f.writer,f.path,{env:config})).status).toBe(200);
+  const missingPlan = {...config,CONTRIBUTOR_HELDOUT_FORMS_CONFIG_SHA256:"0".repeat(64)};
+  expect((await f.req(f.writer,f.path,{env:missingPlan})).status).toBe(200);
+  expect((await f.req(dev,path(devId),{env:missingPlan})).status).toBe(404);
+  expect((await f.req(dev,path(testId),{env:config})).status).toBe(404);
+  expect((await f.req(dev,path(devId)+"/tasks/form/sheet",{env:config})).status).toBe(404);
+  await stage(left,devBucket);
+  await stage(right,testBucket);
+  for (const [client, id, item, image, bucket] of [
+    [dev,devId,left,pageImage,devBucket],[test,testId,right,jpg,testBucket],
+  ] as const) {
+    const endpoint = path(id);
+    const accepted = await f.req(client,endpoint+"/consent",{body:consent,env:config});
+    expect(accepted.status).toBe(200);
+    expect(await accepted.json()).toMatchObject({licence:"private_eval_only",queues:[{
+      kind:"form",total:1,next:{fields:f.fields,referenceSha256:item.task.referenceSha256},
+    }]});
+    const pdf = await f.req(client,endpoint+"/tasks/form/sheet",{env:config});
+    expect(new Uint8Array(await pdf.arrayBuffer())).toEqual(new TextEncoder().encode(item.pdf));
+    const otherBucket = bucket === devBucket ? testBucket : devBucket;
+    await stage(item,f.bucket);
+    const splitKey = contributorRoot+"sheets/"+item.task.sheetSha256+".pdf";
+    await bucket.delete(splitKey);
+    expect((await f.req(client,endpoint+"/tasks/form/sheet",{env:config})).status).toBe(404);
+    await bucket.put(splitKey,item.pdf);
+    const uploaded = await f.req(client,endpoint+"/tasks/form/submit",{
+      image,reference:item.task.referenceSha256,ok:true,env:config,
+    });
+    expect(uploaded.status).toBe(200);
+    const {storage_key} = (await env.DB.prepare(`SELECT storage_key FROM contributor_submissions
+      WHERE writer_id=? AND policy_licence='private_eval_only' AND reference_sha256=?`).bind(id,item.task.referenceSha256)
+      .first<{storage_key:string}>())!;
+    expect(await bucket.head(storage_key)).not.toBeNull();
+    expect(await f.bucket.head(storage_key)).toBeNull();
+    expect(await otherBucket.head(storage_key)).toBeNull();
+  }
+});
+
 it("gates v3 worksheet downloads, accepts adult CC0 consent and routes scans into quarantine", async () => {
   const adultKey = "cw-"+"a".repeat(32);
   const exactSheet = new TextEncoder().encode("%PDF-1.4\n% invented v3 sheet\n");
