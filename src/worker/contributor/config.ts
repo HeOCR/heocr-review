@@ -12,6 +12,7 @@ const account = /^rv_[a-f0-9]{8}$/;
 const v3Page = /^HW-V3-([A-G])0[1-4]$/;
 const familyPage = /^HW-FS-[TD](0[1-9]|10)$/;
 const writerKey = /^cw-[a-f0-9]{32}$/;
+const minHeldoutFormWriters = 8;
 type Copy = Record<Language, ConsentCopy>;
 
 type CommonTask = { id: string; page: string };
@@ -104,7 +105,7 @@ export async function parseContributorManifest(data: unknown, licence: Contribut
     !opaque.test(m.approval?.leadGo ?? "") || !policy || typeof policy.version !== "string" || !opaque.test(policy.version) ||
     policy.licence !== licence ||
     !isCopy(policy.guardian) || !isCopy(policy.assent) || !Array.isArray(m.writers) ||
-    !m.writers.length || m.writers.length > 64) throw gone();
+    m.writers.length < (heldoutForms ? minHeldoutFormWriters : 1) || m.writers.length > 64) throw gone();
   for (const copy of [policy.guardian, policy.assent]) {
     for (const lang of ["he", "en"] as const) if (await hash(copy[lang].text) !== copy[lang].sha256) throw gone();
   }
@@ -151,6 +152,7 @@ export async function parseContributorManifest(data: unknown, licence: Contribut
     }
   }
   if ([...writerAccounts].some(a => guardians.has(a))) throw gone();
+  if (heldoutForms && (!m.writers.some(w => w.split === "dev") || !m.writers.some(w => w.split === "eval_open"))) throw gone();
   return m;
 }
 
@@ -177,7 +179,13 @@ export async function heldoutFormManifest(env: Env): Promise<Manifest | null> {
   if (!pin || !digest.test(pin) || !env.CONTRIBUTOR_EVAL_MEDIA || !env.CONTRIBUTOR_DEV_MEDIA) return null;
   try {
     const data = await pinnedJSON(env.CONTRIBUTOR_EVAL_MEDIA, "heldout-forms", pin, 256 * 1024);
-    return await parseContributorManifest(data, "private_eval_only");
+    const forms = await parseContributorManifest(data, "private_eval_only");
+    if (env.CONTRIBUTOR_CONFIG_SHA256) {
+      const contributor = await contributorManifest(env);
+      const train = contributor.writers.filter(w => w.split === "train");
+      if (train.some(w => forms.writers.some(f => f.writerAccount === w.writerAccount || f.id === w.id))) return null;
+    }
+    return forms;
   } catch (error) {
     // A missing or invalid optional plan closes this cohort without taking down existing contributor routes.
     if (error instanceof HttpError && error.status === 404) return null;
