@@ -15,6 +15,7 @@ export type HandwritingSet = typeof handwritingSets[number];
 export type Language = "he" | "en";
 export type ConsentCopy = { text: string; sha256: string };
 export type FormField = { id: string; label: string; value: string };
+export type ContributorLicence = "cc0_open" | "private_eval_only";
 
 export type ContributorNext = {
   id: string;
@@ -38,7 +39,7 @@ export type ContributorProfile = {
   guardianPairingCode?: string;
   /** Handwriting v3 writer only: the 6-symbol gift-card payment code (amendment 3b). */
   paymentCode?: string;
-  licence: "cc0_open";
+  licence: ContributorLicence;
   version: string;
   copy: Record<Language, ConsentCopy>;
   queues: ContributorQueue[];
