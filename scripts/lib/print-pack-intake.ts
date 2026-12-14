@@ -44,8 +44,7 @@ type Receipt = {key:string; package:string; train_record:string; pack_manifest_s
 type Export = {schema:string; bucket:string; files:Receipt[]};
 type ReadPage = {key:string; file_page:number; code:string};
 
-/** Match an operator's decoded page codes against the exact pack that admitted each TRAIN upload. */
-export function bindPrintPack(manifestBytes: Uint8Array, admissionBytes: Uint8Array, intake: Export, pageReads: ReadPage[]) {
+export function verifyPrintPackAdmission(manifestBytes: Uint8Array, admissionBytes: Uint8Array) {
   const decoder = new TextDecoder("utf-8",{fatal:true});
   const manifest = validatePrintPack(JSON.parse(decoder.decode(manifestBytes)));
   const manifestSha256 = sha256(manifestBytes), admissionSha256 = sha256(admissionBytes);
@@ -55,6 +54,12 @@ export function bindPrintPack(manifestBytes: Uint8Array, admissionBytes: Uint8Ar
       admission.manifest_sha256 !== manifestSha256 || admission.split !== "train" || admission.origin !== manifest.origin) {
     throw new Error("eval admission does not match the manifest");
   }
+  return {manifest,manifestSha256,admissionSha256};
+}
+
+/** Match an operator's decoded page codes against the exact pack that admitted each TRAIN upload. */
+export function bindPrintPack(manifestBytes: Uint8Array, admissionBytes: Uint8Array, intake: Export, pageReads: ReadPage[]) {
+  const {manifest,manifestSha256,admissionSha256} = verifyPrintPackAdmission(manifestBytes,admissionBytes);
   if (intake?.schema !== "heocr.contribute_intake.v1" || intake.bucket !== "train" ||
       !Array.isArray(intake.files) || !Array.isArray(pageReads)) throw new Error("expected TRAIN intake and page-code reads");
   const record = packRecord(manifest.package_id)!;
