@@ -377,7 +377,6 @@ main#app.task .state { padding-inline: 16px; }
 .hw-session-title { flex: 1 1 12rem; font-weight: 650; }
 .hw-admin-tools { display: flex; gap: 6px; flex-wrap: wrap; }
 .hw-admin { margin-block-start: 24px; padding-block-start: 12px; border-block-start: 1px solid var(--line); }
-.hw-invite-url { width: 100%; padding: 8px; font: inherit; border: 1px solid var(--control-line); border-radius: 5px; background: var(--bg); color: var(--text); }
 .hw-raters { padding-inline-start: 1.2em; }
 @media (max-width: 520px) {
   .hw-keys { display: none; }

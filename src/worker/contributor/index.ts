@@ -19,6 +19,8 @@ import { captureImageType } from "../capture-image";
 import { hmacSha256, randomId } from "../crypto";
 import { assertSameOrigin, HttpError, json, readBytes, readJson } from "../http";
 import { enforce, LIMITS } from "../ratelimit";
+import { openContributionEnabled } from "../open-contribution";
+import { enrolOpenIntake, openIntakeWriter, openSheetPrefix } from "./open-intake";
 import {
   canonicalContributorOrigin, contributorManifest, contributorRoot, formFields, gone, hash, heldoutFormManifest, invalid, optionalPrintTask,
   quarantinePrefix, submissionBucket,
@@ -31,7 +33,7 @@ type Enrolment = {
   receipt: string; withdrawn_at: string | null; purged_at: string | null;
   writer_id: string; writer_account: string; guardian_account: string | null; age_band: AgeBand; split: ContributorSplit;
 };
-type Access = { ctx: Ctx; manifest: Manifest; actor: string; writer: Writer; role: "guardian" | "writer"; row: Enrolment | null; selfPin: string | null; familyStaff: boolean };
+type Access = { ctx: Ctx; manifest: Manifest; actor: string; writer: Writer; role: "guardian" | "writer"; row: Enrolment | null; selfPin: string | null; familyStaff: boolean; openIntake?: true };
 const enrollmentFields = `writer_id, writer_account, guardian_account, age_band, split, receipt,
   guardian_version, guardian_sha256, assent_version, assent_sha256, withdrawn_at, purged_at`;
 const current = (a: Access) => a.manifest.policy;
@@ -57,7 +59,7 @@ export function isContributorAPI(path: string) {
 
 /** A contributor can sign in and sign out using the shared account shell. Minor accounts cannot use legacy queues or public credit names. */
 export async function isContributorWriter(ctx: Ctx, actor: string) {
-  const restricted = await ctx.env.DB.prepare(`SELECT 1 FROM contributor_enrolments WHERE writer_account=?1
+  const restricted = await ctx.env.DB.prepare(`SELECT 1 FROM contributor_enrolments WHERE writer_account=?1 AND open_contribution=0
     UNION ALL SELECT 1 FROM reviewers WHERE id=?1 AND handwriting_opted_out=1 LIMIT 1`).bind(actor).first();
   if (restricted) return true;
   const forms = await heldoutFormManifest(ctx.env);
@@ -99,10 +101,21 @@ async function writerAccess(ctx: Ctx, actor: string, writer: Writer, manifest: M
     selfPin, familyStaff};
 }
 
+async function openAccess(ctx: Ctx, actor: string, requested?: string | null): Promise<Access | undefined> {
+  const row = await ctx.env.DB.prepare(`SELECT ${enrollmentFields} FROM contributor_enrolments
+    WHERE writer_account=?1 AND open_contribution=1`).bind(actor).first<Enrolment>();
+  if (!row || (requested && row.writer_id !== requested)) return undefined;
+  const entry = await openIntakeWriter(ctx,actor);
+  if (!entry || row.writer_id !== entry.writer.id || !owner(row,entry.writer)) throw gone();
+  return {ctx,actor,writer:entry.writer,manifest:entry.manifest,role:"writer",row,selfPin:null,familyStaff:false,openIntake:true};
+}
+
 async function access(ctx: Ctx, requested: string | null): Promise<Access> {
   if (ctx.env.CONTRIBUTOR_APP_ENABLED !== "1" || !canonicalContributorOrigin(ctx.env, ctx.url)) throw gone();
   const actor = await session(ctx);
   enforce(ctx.request.method === "GET" ? LIMITS.readMinute : LIMITS.writeMinute, actor, ctx.now);
+  const publicWriter = await openAccess(ctx,actor,requested);
+  if (publicWriter) return publicWriter;
   const forms = await heldoutFormManifest(ctx.env);
   if (forms) {
     const writer = await assignedFormWriter(ctx, forms, actor);
@@ -167,11 +180,24 @@ async function nextView(a: Access, task: Task, done: Set<string>): Promise<Contr
   switch(task.kind) {
     case "print": return printView(a, task, done);
     case "form": return {...base,kind:task.kind,sheet:path+"/sheet",
-      fields:await formFields(requireReady(a),task),referenceSha256:task.referenceSha256};
+      fields:await assignedFormFields(a,task),referenceSha256:task.referenceSha256};
     case "line": return {...base,kind:task.kind,crop:path+"/crop",candidate:candidateOf(await line(a,task))};
     case "handwriting": return {...base,kind:task.kind,prompt:task.sentences.join("\n"),rights:task.rights,referenceSha256:task.promptSha256,
       ...(task.sheetSha256 ? {sheet:path+"/sheet"} : {})};
   }
+}
+
+async function assignedFormFields(a: Access, task: Extract<Task,{kind:"form"}>) {
+  const fields = await formFields(requireReady(a),task);
+  if (a.openIntake) {
+    const id = fields.find(f => f.id === "id")?.value ?? "";
+    if (!/^[0-9]{9}$/.test(id) || [...id].reduce((sum,digit,index) => {
+      const n = Number(digit) * (1 + index % 2);
+      return sum + (n > 9 ? n - 9 : n);
+    },0) % 10 === 0 || fields.some(f => f.id === "signature" || f.id === "stamp" ||
+      f.id === "phone" && !/^000[0-9]{6}$/.test(f.value))) throw gone();
+  }
+  return fields;
 }
 /**
  * The writer's payment code, derived over the whole roster of their plan so a collision is caught: then no code is
@@ -296,7 +322,7 @@ async function asset(a: Access, task: Task, action: string) {
   if (crop) await line(a,task);
   const pin=task.kind==="line"?task.cropSha256:task.sheetSha256;
   if (!pin) throw gone();
-  const key=sheet?`${contributorRoot}sheets/${pin}.pdf`:`${contributorRoot}line-crops/${pin}.jpg`;
+  const key=sheet?`${a.openIntake ? openSheetPrefix : `${contributorRoot}sheets/`}${pin}.pdf`:`${contributorRoot}line-crops/${pin}.jpg`;
   const object=await bucket.get(key);
   if (!object || object.size>24*1024*1024) throw gone();
   const data=new Uint8Array(await object.arrayBuffer());
@@ -352,7 +378,7 @@ async function submit(a: Access, task: Task) {
     if (request.headers.get("x-contributor-privacy")!=="confirmed") throw invalid();
     const ref=referencePin(task);
     if (ref && request.headers.get("x-contributor-reference")!==ref) throw new HttpError(409,"contributor_reference_changed");
-    if (task.kind==="form") await formFields(bucket,task);
+    if (task.kind==="form") await assignedFormFields(a,task);
     const bytes=await readBytes(request,maxPhoto,"invalid_contributor_image");
     const mime=contributorPhotoType(bytes);
     if (!mime) throw new HttpError(400,"contributor_photo_format");
@@ -412,6 +438,17 @@ export async function contributor(ctx: Ctx) {
     await requireOperator(ctx);
     return recordHandwritingPublication(ctx);
   }
+  if (method==="POST" && suffix==="/open-intake") {
+    const actor = await session(ctx);
+    enforce(LIMITS.writeMinute,actor,ctx.now);
+    if (await isContributorWriter(ctx,actor)) throw gone();
+    const entry = await openIntakeWriter(ctx,actor);
+    if (!entry) throw gone();
+    await enrolOpenIntake(ctx,entry);
+    const enrolled = await openAccess(ctx,actor,entry.writer.id);
+    if (!enrolled) throw gone();
+    return json(await profile(enrolled),200,privateHeaders);
+  }
 
   const revoke=suffix==="/operator/handwriting-invites/revoke";
   const options=suffix==="/enrolments/options";
@@ -419,6 +456,12 @@ export async function contributor(ctx: Ctx) {
     if (ctx.env.CONTRIBUTOR_APP_ENABLED!=="1" || !canonicalContributorOrigin(ctx.env,ctx.url)) throw gone();
     const actor=await session(ctx);
     enforce(method==="GET" ? LIMITS.readMinute : LIMITS.writeMinute,actor,ctx.now);
+    const publicSignup = openContributionEnabled(ctx.env,ctx.url);
+    if (publicSignup && method==="POST" && (options || suffix==="/enrolments")) throw gone();
+    if (suffix==="/enrolments" && method==="GET") {
+      const publicWriter = await openAccess(ctx,actor);
+      if (publicWriter) return json({enrolments:[{writer:publicWriter.writer.id,ageBand:"18_plus",role:"writer"}]},200,privateHeaders);
+    }
     const signup=await handwritingPlan(ctx);
     const family=await familyStaffPlan(ctx);
     if (suffix==="/enrolments" && method==="GET") {
@@ -428,11 +471,12 @@ export async function contributor(ctx: Ctx) {
       const writers=[...(formWriter ? [formWriter] : []), ...(family ? await familyStaffWriters(ctx,family,actor) : []),
         ...(signup ? await selfWriters(ctx,signup,actor) : family || formsOnly ? [] :
           (await contributorManifest(ctx.env)).writers)];
-      const open=signup ?? family;
+      // Existing private v3 writers can still pair a guardian. Public enrolment uses its own consent and route.
+      const open=signup ?? (publicSignup ? null : family);
       return json({enrolments:writers.filter(w=>w.guardianAccount===actor||w.writerAccount===actor)
         .map(w=>({writer:w.id,ageBand:w.ageBand,role:w.writerAccount===actor?"writer":"guardian"})),
         ...(open && !formWriter && !await handwritingOptedOut(ctx,actor) ? {signup:{guardian:open.manifest.policy.guardian,
-          version:open.manifest.policy.version}} : {})},200,privateHeaders);
+          version:open.manifest.policy.version,...(publicSignup ? {guardianOnly:true} : {})}} : {})},200,privateHeaders);
     }
     if (!signup && !family) throw gone();
     if (revoke && method==="POST") return revokeHandwritingInvite(ctx,signup,actor,family);
@@ -464,7 +508,7 @@ export async function contributor(ctx: Ctx) {
   if (!route) throw gone();
   const a=await access(ctx,route[1]!);
   if (method==="GET" && !route[2] && !route[3]) return json(await profile(a));
-  if (method==="POST" && route[2]==="consent") return consent(a);
+  if (method==="POST" && route[2]==="consent" && !a.openIntake) return consent(a);
   if (method==="POST" && route[2]==="withdraw") return withdraw(a);
   if (!route[3]) throw gone();
   const {task,done}=await taskFor(a,route[3]);

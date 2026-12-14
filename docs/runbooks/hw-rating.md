@@ -21,32 +21,25 @@ shown first.
 
 ## Who can rate
 
-The app is hidden (404 on every route) unless `HW_RATING_ENABLED` is `"1"`. Admins (`ADMIN_REVIEWER_IDS`) can always
-rate. Everyone else needs an invite link:
+Enable `HW_RATING_ENABLED=1` for rating. Admins (`ADMIN_REVIEWER_IDS`) can rate whole rounds.
+Other contributors sign in with Google or GitHub and accept the adult CC0 consent at `/app/#open`.
+They can return to the same account whenever they want and receive batches from eval-admitted public rounds.
+Existing account-level assignments to private rounds retain their original scope.
 
-1. An admin opens `#hw` and clicks **Create invite link**. The link admits up to 30 different raters (`max_uses`, 1–100 through
-   the API), for 7 days. Only its SHA-256 is stored, with one claim row per rater (`hw_rating_invite_claims`).
-2. The admin sends the link privately to the raters. Each signs in with their own Google account.
-3. The rater signs in with Google, accepts the terms, and opens the link. The app adds the rater's pseudonym
-   (`rv_…`) to `hw_raters`.
-
-No email is stored. Under **Raters**, an admin sees each rater's pseudonym, join date, and answer count. **Remove**
-stops a rater, and their answers stay in the export. A removed rater cannot rejoin with a link they already used. A signed-in user without access gets `{"rater":false}` and no
-rounds.
+Under **Raters**, an admin sees each rater's pseudonym, join date, and answer count. **Remove** excludes the rater
+from future work. Their previous answers stay in the export with the exclusion flag.
 
 A round's own link is `https://review.heocr.org/app/#hw/s/<session_id>`. A link from the root
-(`https://review.heocr.org/#hw/s/<session_id>`) forwards to it, and the target survives the Google sign-in.
+(`https://review.heocr.org/#hw/s/<session_id>`) forwards to it, and the target survives sign-in.
 
 With `RATERS_HW_ONLY=1` (wrangler.jsonc, on since 2026-12-09) everyone but the admins gets only the handwriting rating:
 the other review batches are hidden and their API answers 404. Set it to `"0"` and deploy to give them back.
 
 ## Batches
 
-Admins rate whole rounds and see the list of rounds. An invited rater never sees the rounds: `#hw` takes them straight to
-their current batch of 40 consecutive trials (`HW_BATCH_SIZE`). When they finish it, **Next batch** opens another.
+Admins rate whole rounds and see the list of rounds. `#hw` opens a contributor's current batch of 40 consecutive trials (`HW_BATCH_SIZE`). When they finish it, **Next batch** opens another.
 
-A new batch is the one the fewest raters have had, across all open rounds, so every trial gets one rating from an
-invited rater before any gets a second. Ties go to the newest round, then the earliest batch. A rater never gets the
+A new batch is the one the fewest raters have had, across all open rounds, so every trial gets one contributor rating before any gets a second. Ties go to the newest round, then the earliest batch. A rater never gets the
 same batch twice. A batch in a closed round does not block the next one.
 
 A batch goes back to the pool 24 hours after it was handed out (`HW_BATCH_STALE_MS`) unless it is finished, or at
@@ -140,8 +133,7 @@ The file is `hw_ratings_export.v1`, mode 0600. Keep it private, in the consumer'
 
 ## Storage
 
-- D1 tables (migrations 0033–0036): `hw_raters`, `hw_rating_invites`, `hw_rating_invite_claims`, `hw_rating_sessions`,
-  `hw_rating_items`, `hw_rating_trials`, `hw_rating_answers`, `hw_rating_batches`.
+- D1 stores round manifests, trials, answers, batches, public consent and rater exclusions. Historical claims remain available to verify existing private assignments.
 - Images go to R2 under `hw-rating/`.
 
 To retire a round, close it in the app. Deleting its R2 objects and rows is a manual, admin-approved step.
@@ -153,9 +145,7 @@ to each completed answer. A note alone does not count toward coverage.
 
 ## Admin OCR review
 
-The same phone queue also supports `mode: "pointed"` and `mode: "error_triage"`. Only signed-in admins who
-accepted the current terms can open these rounds, including their images. General handwriting invites never assign
-them. Use an independently licensed and cleared source and keep its pins with the operator's bundle.
+The same phone queue supports private `pointed` and `error_triage` rounds for admins with current terms and raters with an existing assignment to that exact round. Public OCR review uses independently admitted TRAIN material under the [open contribution runbook](open-contribution.md).
 
 - Pointed rounds take TRAIN lines. Set `prompt` to the pointed label or reader output that should be judged.
   The two answers are **Correct** and **Wrong**. In the label-cleaning export, join `judgments[].item_id` to
@@ -175,9 +165,6 @@ them. Use an independently licensed and cleared source and keep its pins with th
   Tapping the image opens it full screen with zoom (+ and −, up to 4×); Esc or Close returns, and the answer keys do
   nothing while it is open. An image without an outline is fitted to the width as before. Round images keep their
   context as built: the outline with about one line above and below.
-- A round can have its own volunteer cohort: an admin invite with `session` naming an OCR-review round
-  (`POST /api/hw-rating/invites {"session": "<round>"}`). Who joins with it gets 40-line batches of that round only,
-  never general handwriting batches. A handwriting rater who also uses the round invite gets both.
 - An optional note can be saved without advancing, or saved together with an answer. Reloading or undoing an
   answer restores its saved note. A note without an answer does not count as a judgment.
 

@@ -1,5 +1,7 @@
 # Handwriting v3 self-enrolment
 
+This runbook describes the previous private cohort. The [open contribution flow](open-contribution.md) uses sign-in and adult consent. Once open contribution is enabled, existing private writer assignments and guardian pairing continue, and new public enrolments use the open flow.
+
 At `/app/#contributor`, a signed-in writer enters an invitation code and
 chooses an age band of 10 or older. The Worker selects the least-filled
 split with room remaining before offering any sets. Within that split it

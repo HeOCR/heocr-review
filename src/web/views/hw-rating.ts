@@ -1,11 +1,11 @@
 /**
- * Handwriting realism rating (docs/runbooks/hw-rating.md): the rounds list, the invite redemption, and the rating
+ * Handwriting realism rating (docs/runbooks/hw-rating.md): the rounds list and the rating
  * screen. Keyboard first: a pair is answered with the arrows (or 1/2, = for a tie), a score with 1–5; S skips,
  * X marks a broken sample, Backspace undoes the last answer. On a phone every answer is a large button.
  */
 import { diffText, sides } from "../../shared/diff";
 import type { PaintOutcome } from "../../shared/hw-paint";
-import { HW_FIX_MAX_LENGTH, HW_FLAG_REASONS, HW_NOTE_MAX_LENGTH, HW_TIE, OCR_REVIEW_CHOICES, type HwBatch, type HwHome, type HwInvite, type HwQueue, type HwRosterEntry, type HwTrial } from "../../shared/hw_rating";
+import { HW_FIX_MAX_LENGTH, HW_FLAG_REASONS, HW_NOTE_MAX_LENGTH, HW_TIE, OCR_REVIEW_CHOICES, type HwBatch, type HwHome, type HwQueue, type HwRosterEntry, type HwTrial } from "../../shared/hw_rating";
 import { ApiFailure, del, get, post } from "../api";
 import { bdi, h, mount } from "../dom";
 import { t, type StringKey } from "../i18n";
@@ -29,7 +29,7 @@ function loadPointedFont(): Promise<void> {
 
 function failure(root: HTMLElement, hooks: ReviewHooks, error: unknown, retry: () => void) {
   if (error instanceof ApiFailure && error.status === 401) return hooks.signedOut();
-  const text = error instanceof ApiFailure && error.status === 404 ? t("hw_not_rater")
+  const text = error instanceof ApiFailure && error.status === 404 ? t("hw_no_sessions")
     : t(error instanceof ApiFailure && error.status === 429 ? "sr_slow" : "sr_retry");
   mount(root, h("p", { role: "status" }, text), h("button", { type: "button", class: "act", onclick: retry }, t("retry")));
 }
@@ -44,7 +44,7 @@ async function withTerms<T>(hooks: ReviewHooks, call: () => Promise<T>): Promise
 }
 
 /**
- * #hw: for an admin, the rounds, invites, the roster and open/close; an invited rater goes straight to their current batch
+ * #hw: for an admin, the rounds, the roster and open/close; a contributor goes straight to their current batch
  * and never sees the list. Exports go only through scripts/export-hw-rating.ts.
  */
 export function hwHomeView(hooks: ReviewHooks): ReviewScreen {
@@ -72,7 +72,7 @@ export function hwHomeView(hooks: ReviewHooks): ReviewScreen {
 
   function draw(home: HwHome) {
     const heading = h("h1", { id: "hw-heading" }, t("hw_title"));
-    if (!home.rater) return mount(root, heading, h("p", {}, t("hw_not_rater")));
+    if (!home.rater) return mount(root, heading, h("p", {}, t("hw_no_sessions")));
     const list = home.sessions.length ? h("ul", { class: "hw-sessions" }, ...home.sessions.map((s) => h("li", {},
       h("span", { class: "hw-session-title", dir: "auto" }, s.title),
       h("span", { class: "realism-counter" }, bdi(t("hw_progress", { completed: s.completed, total: s.total }))),
@@ -93,7 +93,6 @@ export function hwHomeView(hooks: ReviewHooks): ReviewScreen {
   }
 
   function adminPanel() {
-    const out = h("div", { class: "hw-invite-out", role: "status" });
     const raters = h("ul", { class: "hw-raters" });
     async function loadRoster() {
       const { raters: list } = await get<{ raters: HwRosterEntry[] }>(`${API}/raters`);
@@ -106,36 +105,11 @@ export function hwHomeView(hooks: ReviewHooks): ReviewScreen {
     void loadRoster().catch(() => undefined);
     return h("section", { class: "hw-admin" },
       h("h2", {}, t("hw_admin_h")),
-      h("button", { type: "button", class: "act", onclick: async () => {
-        const invite = await post<HwInvite>(`${API}/invites`);
-        const field = h("input", { type: "text", readonly: true, value: invite.url, dir: "ltr", class: "hw-invite-url" });
-        const copy = h("button", { type: "button", class: "act quiet", onclick: async () => {
-          await navigator.clipboard?.writeText(invite.url);
-          copy.textContent = t("hw_copied");
-        } }, t("hw_copy"));
-        mount(out, h("p", {}, t("hw_invite_made", { uses: String(invite.max_uses), date: new Date(invite.expires_at).toLocaleDateString() })), field, copy);
-        field.select();
-      } }, t("hw_invite")),
-      out,
       h("h3", {}, t("hw_raters")),
       raters);
   }
 
   void load();
-  return { el: root, dispose: () => { disposed = true; } };
-}
-
-/** #hw/join/<code>: redeem an invite, then go to the rounds. */
-export function hwJoinView(code: string, hooks: ReviewHooks): ReviewScreen {
-  const root = h("section", { class: "realism hw" }, h("p", { role: "status" }, t("hw_joining")));
-  let disposed = false;
-  void post(`${API}/join`, { code }).then(() => {
-    if (!disposed) location.replace("#hw");
-  }, (error: unknown) => {
-    if (disposed) return;
-    if (error instanceof ApiFailure && error.status === 401) return hooks.signedOut();
-    mount(root, h("h1", {}, t("hw_title")), h("p", {}, t(error instanceof ApiFailure && error.status === 400 ? "hw_invite_bad" : "sr_retry")));
-  });
   return { el: root, dispose: () => { disposed = true; } };
 }
 
@@ -198,7 +172,7 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
       if (![current?.position, next?.position].includes(position)) drop(position);
     }
     const status = h("p", { class: "realism-status", role: "status" });
-    // An invited rater has no list to go back to: #hw would send them to this same batch.
+    // A contributor has no list to go back to: #hw would send them to this same batch.
     const back = batch === null ? h("a", { href: "#hw", class: "act quiet" }, t("hw_back")) : null;
     const undoButton = previous ? h("button", { type: "button", class: "act quiet ranking-undo", "aria-keyshortcuts": "Backspace",
       onclick: () => void save(`${base}/t/${previous.position}/undo`, { revision: previous.revision }) }, t("hw_undo")) : null;

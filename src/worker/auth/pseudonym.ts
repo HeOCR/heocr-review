@@ -7,6 +7,10 @@ import type { Env } from "../env";
  * account. 32 bits: two people share an id with probability about n^2 / 2^33 (about 1e-4 for 1,000 reviewers).
  */
 export async function reviewerIdFor(env: Env, provider: string, subject: string): Promise<string> {
+  return "rv_" + (await reviewerIdentityTag(env, provider, subject)).slice(0, 8);
+}
+
+export async function reviewerIdentityTag(env: Env, provider: string, subject: string): Promise<string> {
   const secret = requireSecret(env.REVIEWER_ID_SECRET, "REVIEWER_ID_SECRET");
-  return "rv_" + hex(await hmacSha256(secret, `${provider}:${subject}`)).slice(0, 8);
+  return hex(await hmacSha256(secret, `${provider}:${subject}`));
 }

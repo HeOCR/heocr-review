@@ -94,6 +94,22 @@ async function fixture(options: FixtureOptions = {}) {
   return {writer,guardian,evaluator,other,stranger,fourth,req,rosterReq,copyBody,policy:plan.policy};
 }
 
+it("retires legacy code registration in the open app and preserves existing guardian pairing", async () => {
+  const f = await fixture({kids:true});
+  const existing = await f.req(f.writer,enrolmentRoute,enrol(invitation(1),"A","13_17"));
+  expect(existing.status).toBe(200);
+  const {writer,guardianPairingCode} = await existing.json<ContributorProfile>();
+  const flags = {OPEN_CONTRIBUTION_ENABLED:"1",RATERS_HW_ONLY:"1"};
+  const fresh = enrol(invitation(2),"A");
+  expect((await f.req(f.other,optionsRoute,fresh,flags)).status).toBe(404);
+  expect((await f.req(f.other,enrolmentRoute,fresh,flags)).status).toBe(404);
+  const account = await f.req(f.guardian,enrolmentRoute,undefined,flags);
+  expect(await account.json()).toMatchObject({enrolments:[],signup:{guardianOnly:true}});
+  const paired = await f.req(f.guardian,path+"/guardian",{...f.copyBody("guardian"),code:guardianPairingCode},flags);
+  expect(paired.status).toBe(200);
+  expect(await paired.json()).toMatchObject({writer,role:"guardian"});
+});
+
 it("keeps private form accounts out of the handwriting signup before form consent", async () => {
   const f = await fixture();
   const writerAccount = await f.writer.signIn("reserved-private-form-writer");

@@ -22,7 +22,11 @@ import { taskType } from "../tasks/registry";
 import { devAuthEnabled, devProvider } from "./auth/dev";
 import { googleProvider } from "./auth/google";
 import type { IdentityProvider } from "./auth/provider";
-import { reviewerIdFor } from "./auth/pseudonym";
+import { reviewerIdentityTag } from "./auth/pseudonym";
+import { finishGithub, githubEnabled, githubSubject } from "./auth/github";
+import { OPEN_CONSENT_VERSION, openConsentHash } from "../shared/open-contribution";
+import { hasOpenConsent, openContributionEnabled } from "./open-contribution";
+import { openIntakeConfigured } from "./contributor/open-intake";
 import { clearSessionCookie, createSessionCookie, readSession } from "./auth/session";
 import { randomId } from "./crypto";
 import { exportRows, getBatch, getProposal, getReviewer, listBatches, type ReviewerRow } from "./db";
@@ -97,6 +101,9 @@ export async function config(ctx: Ctx): Promise<Response> {
     devAuth: devAuthEnabled(ctx.env, ctx.request),
     termsVersion: TERMS_VERSION,
     termsStatus: TERMS_STATUS,
+    ...(githubEnabled(ctx.env,ctx.url) ? {githubAuth:true} : {}),
+    ...(openContributionEnabled(ctx.env,ctx.url) ? {openContribution:true} : {}),
+    ...(openIntakeConfigured(ctx) ? {openIntake:true} : {}),
     ...(ctx.env.CONTRIBUTOR_APP_ENABLED === "1" && canonicalContributorOrigin(ctx.env, ctx.url) ? { contributorEnabled: true } : {}),
   };
   return json(body);
@@ -109,17 +116,27 @@ export async function signIn(ctx: Ctx, providerId: string): Promise<Response> {
   enforce(LIMITS.signInMinute, await clientKey(ctx.env, ctx.request), ctx.now);
   const body = await readJson(ctx.request);
   const { subject } = await provider.authenticate(body, ctx.env, ctx.request);
-  const id = await reviewerIdFor(ctx.env, provider.id, subject);
+  const {reviewer,cookie} = await accountSession(ctx,provider.id,subject);
+  return json(await meFor(ctx, reviewer), 200, { "set-cookie": cookie });
+}
+
+async function accountSession(ctx: Ctx, provider: string, subject: string) {
+  const tag = await reviewerIdentityTag(ctx.env,provider,subject);
+  const id = `rv_${tag.slice(0,8)}`;
   const now = iso(ctx.now);
-  await ctx.env.DB.prepare(
-    `INSERT INTO reviewers (id, created_at, last_seen_at) VALUES (?1, ?2, ?2)
-     ON CONFLICT (id) DO UPDATE SET last_seen_at = excluded.last_seen_at`,
-  )
-    .bind(id, now)
-    .run();
-  const reviewer = (await getReviewer(ctx.env.DB, id))!;
+  // A new provider can never inherit a pre-existing eight-hex pseudonym on a collision.
+  const reviewer = await ctx.env.DB.prepare(`INSERT INTO reviewers (id,created_at,last_seen_at,identity_tag) VALUES (?1,?2,?2,?3)
+    ON CONFLICT(id) DO UPDATE SET last_seen_at=excluded.last_seen_at, identity_tag=excluded.identity_tag
+    WHERE reviewers.identity_tag=?3 OR (reviewers.identity_tag IS NULL AND ?4<>'github') RETURNING *`)
+    .bind(id,now,tag,provider).first<ReviewerRow>();
+  if (!reviewer) throw new HttpError(409,"sign_in_unavailable");
   if (reviewer.blocked) throw new HttpError(403, "blocked");
-  return json(await meFor(ctx, reviewer), 200, { "set-cookie": await createSessionCookie(ctx.env, id, ctx.now) });
+  return {reviewer,cookie:await createSessionCookie(ctx.env,id,ctx.now)};
+}
+
+export async function githubCallback(ctx: Ctx): Promise<Response> {
+  const {cookie} = await accountSession(ctx,"github",await githubSubject(ctx));
+  return finishGithub(cookie);
 }
 
 export async function signOut(ctx: Ctx): Promise<Response> {
@@ -129,11 +146,31 @@ export async function signOut(ctx: Ctx): Promise<Response> {
 
 async function meFor(ctx: Ctx, reviewer: ReviewerRow): Promise<MeResponse> {
   const result = me(ctx.env, reviewer);
-  return await isContributorWriter(ctx, reviewer.id) ? {...result, contributorWriter: true, displayName: null, isAdmin: false} : result;
+  if (await isContributorWriter(ctx, reviewer.id)) return {...result,contributorWriter:true,displayName:null,isAdmin:false};
+  if (!result.isAdmin && openContributionEnabled(ctx.env,ctx.url)) {
+    const openConsentCurrent = await hasOpenConsent(ctx.env.DB,reviewer.id);
+    return {...result,openConsentCurrent,displayName:null,termsCurrent:result.termsCurrent || openConsentCurrent};
+  }
+  return result;
 }
 
 export async function getMe(ctx: Ctx): Promise<Response> {
   return json(await meFor(ctx, await requireReviewer(ctx)));
+}
+
+export async function acceptOpenConsent(ctx: Ctx): Promise<Response> {
+  if (!openContributionEnabled(ctx.env,ctx.url)) throw new HttpError(404,"not_found");
+  assertSameOrigin(ctx.request);
+  const reviewer = await requireReviewer(ctx);
+  if (isAdmin(ctx.env,reviewer.id) || await isContributorWriter(ctx,reviewer.id)) throw new HttpError(404,"not_found");
+  enforce(LIMITS.writeMinute,reviewer.id,ctx.now);
+  const {version,language,copySha256,accept} = await readJson(ctx.request);
+  if (accept !== true || (language !== "he" && language !== "en")) throw new HttpError(400,"consent_required");
+  if (version !== OPEN_CONSENT_VERSION || copySha256 !== openConsentHash(language)) throw new HttpError(409,"terms_changed");
+  await ctx.env.DB.prepare(`INSERT INTO open_contribution_consents (reviewer_id,version,language,copy_sha256,accepted_at)
+    VALUES (?1,?2,?3,?4,?5) ON CONFLICT(reviewer_id,version) DO NOTHING`)
+    .bind(reviewer.id,version,language,copySha256,ctx.now).run();
+  return json(await meFor(ctx,reviewer));
 }
 
 /** Accept the contribution terms (and optionally opt in to a credit name). */
@@ -176,6 +213,7 @@ function displayNameStatements(db: D1Database, reviewerId: string, name: string 
 export async function setDisplayName(ctx: Ctx): Promise<Response> {
   assertSameOrigin(ctx.request);
   const reviewer = await requireReviewer(ctx);
+  if (openContributionEnabled(ctx.env,ctx.url) && await hasOpenConsent(ctx.env.DB,reviewer.id)) throw new HttpError(404,"not_found");
   await enforceProfileHour(ctx.env.DB, reviewer.id, ctx.now);
   const body = await readJson(ctx.request);
   let name: string | null = null;

@@ -1,4 +1,5 @@
 import { restrictedStaticDirectory } from "../src/tasks/restricted_reference";
+import { OPEN_CONSENT_DIGEST } from "../src/shared/open-contribution";
 /**
  * Deploy HeOCR Review with the credentials in ~/.config/heocr/cloudflare.env.
  *
@@ -12,8 +13,8 @@ import { restrictedStaticDirectory } from "../src/tasks/restricted_reference";
  */
 import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "./lib/args";
 import { d1Query, loadCredentials, wrangler } from "./lib/wrangler";
@@ -67,6 +68,22 @@ function setDatabaseId(configText: string, dbName: string, id: string): string {
   return configText.replace(pattern, `$1${id}$3`);
 }
 
+function githubCredentials(path: string): Record<string, string> {
+  if (!existsSync(path)) return {};
+  if ((statSync(path).mode & 0o777) !== 0o600) throw new Error("GitHub OAuth credential file must have mode 600");
+  let value: Record<string,unknown> | null;
+  try {
+    value = JSON.parse(readFileSync(path,"utf8")) as Record<string,unknown> | null;
+  } catch {
+    throw new Error("could not read the GitHub OAuth credential file as JSON");
+  }
+  const keys = ["GITHUB_CLIENT_ID","GITHUB_CLIENT_SECRET"];
+  if (!value || !keys.every(key => typeof value![key] === "string" && /^[A-Za-z0-9_-]+$/.test(value![key]))) {
+    throw new Error("GitHub OAuth credential file needs both credentials");
+  }
+  return Object.fromEntries(keys.map(key => [key,value![key] as string]));
+}
+
 function main(): void {
   const { flags, positional } = parseArgs(process.argv.slice(2));
   // Production is the only remote environment (the preview environment was removed on 2026-11-19, the maintainer's
@@ -97,6 +114,11 @@ function main(): void {
   const secretsPath = join(homedir(), ".config", "heocr", `${workerName}.secrets.json`);
   const secrets: Record<string, string> = existsSync(secretsPath) ? (JSON.parse(readFileSync(secretsPath, "utf8")) as Record<string, string>) : {};
   assertPublicHwLaunch(configText, secrets, readFileSync(join(ROOT, "src", "shared", "public-handwriting.he.json")));
+  const github = githubCredentials(join(homedir(),".config","heocr","heocr-review-github.json"));
+  if (secrets.OPEN_CONTRIBUTION_ENABLED === "1" && (secrets.OPEN_CONTRIBUTION_APPROVED_COPY_SHA256 !== OPEN_CONSENT_DIGEST ||
+      !github.GITHUB_CLIENT_ID || !/"RATERS_HW_ONLY"\s*:\s*"1"/.test(configText))) {
+    throw new Error("open contribution requires approved copy, GitHub credentials and RATERS_HW_ONLY");
+  }
 
   // D1 database
   const list = JSON.parse(wrangler(["d1", "list", "--json"], { remote: true, quiet: true })) as { name: string; uuid: string }[];
@@ -138,9 +160,16 @@ function main(): void {
   const build = spawnSync("node", ["scripts/build-web.mjs"], { cwd: ROOT, stdio: "inherit" });
   if (build.status !== 0) throw new Error("frontend build failed");
 
-  wrangler(["deploy", ...envFlags, ...(clientId ? ["--var", `GOOGLE_CLIENT_ID:${clientId}`] : []), "--secrets-file", secretsPath], {
-    remote: true,
-  });
+  const staging = github.GITHUB_CLIENT_ID ? mkdtempSync(join(tmpdir(),"review-deploy-")) : null;
+  try {
+    const deploySecrets = staging ? join(staging,"secrets.json") : secretsPath;
+    if (staging) writeFileSync(deploySecrets,JSON.stringify({...secrets,...github}),{mode:0o600});
+    wrangler(["deploy", ...envFlags, ...(clientId ? ["--var", `GOOGLE_CLIENT_ID:${clientId}`] : []), "--secrets-file", deploySecrets], {
+      remote: true,
+    });
+  } finally {
+    if (staging) rmSync(staging,{recursive:true});
+  }
   const sub = creds.CLOUDFLARE_WORKERS_SUBDOMAIN;
   console.log(sub ? `deployed: https://${workerName}.${sub}.workers.dev` : `deployed ${workerName}`);
 }

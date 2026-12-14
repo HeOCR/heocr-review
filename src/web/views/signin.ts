@@ -1,4 +1,5 @@
 import type { ConfigResponse, MeResponse } from "../../shared/api";
+import { OPEN_CONSENT } from "../../shared/open-contribution";
 import { post } from "../api";
 import { h } from "../dom";
 import { lang, t } from "../i18n";
@@ -53,9 +54,10 @@ export function signInView(config: ConfigResponse, done: (me: MeResponse) => voi
         google.accounts.id.renderButton(button, { theme: "outline", size: "large", text: "signin_with", shape: "pill", locale: lang() });
       })
       .catch(fail);
-  } else if (!config.devAuth) {
+  } else if (!config.devAuth && !config.githubAuth) {
     msg.textContent = t("signin_off");
   }
+  const github = config.githubAuth ? h("a", {class:"act",href:"/api/auth/github/start"}, OPEN_CONSENT[lang()].github) : null;
   let dev: HTMLElement | null = null;
   if (config.devAuth) {
     const input = h("input", { type: "text", value: "dev-1", dir: "ltr", "aria-label": "dev subject", autocomplete: "off" });
@@ -76,16 +78,17 @@ export function signInView(config: ConfigResponse, done: (me: MeResponse) => voi
   const page = document.createDocumentFragment();
   if (invited) {
     page.append(h("section", { class: "contributor-login" },
-      h("h1", {}, t("cg_signin_h")), button, dev, msg));
+      h("h1", {}, t("cg_signin_h")), button, github, dev, msg));
     return page;
   }
   page.append(
     h("h1", {}, t("signin_h")),
     h("p", {}, t("signin_p")),
     button,
+    ...(github ? [github] : []),
     ...(dev ? [dev] : []),
     msg,
-    h("p", { class: "small muted" }, t("signin_why")),
+    ...(config.githubAuth ? [] : [h("p", { class: "small muted" }, t("signin_why"))]),
     h("p", { class: "small" }, h("a", { href: "/privacy" }, t("privacy")), " · ", h("a", { href: "/terms" }, t("terms"))),
   );
   return page;
