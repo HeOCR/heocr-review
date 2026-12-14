@@ -62,6 +62,23 @@ export function assertPublicHwLaunch(configText: string, secrets: Record<string,
   }
 }
 
+/** A Google-only launch keeps the same approval and audience checks. */
+export function configureOpenContribution(configText: string, secrets: Record<string, string>, approvedCopy?: string | true): boolean {
+  if (approvedCopy !== undefined && approvedCopy !== OPEN_CONSENT_DIGEST) {
+    throw new Error("open contribution needs the maintainer's exact approved consent SHA-256");
+  }
+  if (approvedCopy === undefined && secrets.OPEN_CONTRIBUTION_ENABLED !== "1") return false;
+  if ((approvedCopy ?? secrets.OPEN_CONTRIBUTION_APPROVED_COPY_SHA256) !== OPEN_CONSENT_DIGEST ||
+      !/"RATERS_HW_ONLY"\s*:\s*"1"/.test(configText)) {
+    throw new Error("open contribution requires approved copy and RATERS_HW_ONLY");
+  }
+  if (approvedCopy === undefined || (secrets.OPEN_CONTRIBUTION_ENABLED === "1" &&
+      secrets.OPEN_CONTRIBUTION_APPROVED_COPY_SHA256 === approvedCopy)) return false;
+  secrets.OPEN_CONTRIBUTION_ENABLED = "1";
+  secrets.OPEN_CONTRIBUTION_APPROVED_COPY_SHA256 = approvedCopy;
+  return true;
+}
+
 function setDatabaseId(configText: string, dbName: string, id: string): string {
   const pattern = new RegExp(`("database_name":\\s*"${dbName}",\\s*"database_id":\\s*")([0-9a-f-]{36})(")`);
   if (!pattern.test(configText)) throw new Error(`cannot find database ${dbName} in wrangler.jsonc`);
@@ -115,10 +132,7 @@ function main(): void {
   const secrets: Record<string, string> = existsSync(secretsPath) ? (JSON.parse(readFileSync(secretsPath, "utf8")) as Record<string, string>) : {};
   assertPublicHwLaunch(configText, secrets, readFileSync(join(ROOT, "src", "shared", "public-handwriting.he.json")));
   const github = githubCredentials(join(homedir(),".config","heocr","heocr-review-github.json"));
-  if (secrets.OPEN_CONTRIBUTION_ENABLED === "1" && (secrets.OPEN_CONTRIBUTION_APPROVED_COPY_SHA256 !== OPEN_CONSENT_DIGEST ||
-      !github.GITHUB_CLIENT_ID || !/"RATERS_HW_ONLY"\s*:\s*"1"/.test(configText))) {
-    throw new Error("open contribution requires approved copy, GitHub credentials and RATERS_HW_ONLY");
-  }
+  let changed = configureOpenContribution(configText,secrets,flags["open-contribution-approved-copy-sha256"]);
 
   // D1 database
   const list = JSON.parse(wrangler(["d1", "list", "--json"], { remote: true, quiet: true })) as { name: string; uuid: string }[];
@@ -140,7 +154,6 @@ function main(): void {
   const privateBatches = d1Query<{ id: string }>("production", "SELECT id FROM batches WHERE restricted_reference=1")[0] ?? [];
   assertNoRestrictedStaticMedia(join(ROOT, "public"), privateBatches.map((row) => row.id));
 
-  let changed = false;
   for (const key of ["SESSION_SECRET", "REVIEWER_ID_SECRET", "CONTRIBUTOR_PAYMENT_CODE_SECRET"]) {
     if (!secrets[key]) {
       secrets[key] = randomBytes(32).toString("hex");

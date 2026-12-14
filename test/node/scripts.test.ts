@@ -3,13 +3,29 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { unstable_readConfig } from "wrangler";
-import { assertNoDevAuth, assertNoRestrictedStaticMedia } from "../../scripts/deploy";
+import { assertNoDevAuth, assertNoRestrictedStaticMedia, configureOpenContribution } from "../../scripts/deploy";
+import { OPEN_CONSENT_DIGEST } from "../../src/shared/open-contribution";
 import { assertOpenSource } from "../../scripts/lib/guard";
 import { buildImportSql } from "../../scripts/lib/importsql";
 import { cropRect } from "../../scripts/lib/media";
 import { inline, lit } from "../../scripts/lib/sql";
 import { referenceAuditImporter } from "../../src/tasks/reference_audit/importer";
 import { RESTRICTED_ASSET_PREFIXES } from "../../src/tasks/restricted_reference";
+
+it("allows an approved Google-only open contribution deploy", () => {
+  const config = '{"vars":{"RATERS_HW_ONLY":"1"}}';
+  const secrets: Record<string,string> = {};
+  expect(configureOpenContribution(config,secrets)).toBe(false);
+  expect(() => configureOpenContribution(config,secrets,"wrong-copy")).toThrow(/approval|approved/);
+  expect(() => configureOpenContribution("{}",secrets,OPEN_CONSENT_DIGEST)).toThrow(/RATERS_HW_ONLY/);
+  expect(secrets).toEqual({});
+  expect(configureOpenContribution(config,secrets,OPEN_CONSENT_DIGEST)).toBe(true);
+  expect(secrets).toEqual({
+    OPEN_CONTRIBUTION_ENABLED:"1",OPEN_CONTRIBUTION_APPROVED_COPY_SHA256:OPEN_CONSENT_DIGEST,
+  });
+  expect(configureOpenContribution(config,secrets)).toBe(false);
+  expect(() => configureOpenContribution(config,{OPEN_CONTRIBUTION_ENABLED:"1"})).toThrow(/approved copy/);
+});
 
 describe("wrangler.jsonc", () => {
   it("never enables the dev sign-in", () => {
