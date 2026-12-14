@@ -39,7 +39,7 @@ function document(title: string, body: string, name: string, lang = "he") {
     ${body}<p id="status" role="status" aria-live="polite"></p></main></body></html>`;
 }
 
-export function volunteerPage(upload: boolean) {
+export function volunteerPage(upload: boolean, notebook = false) {
   const adults = `<p>${escape(copy.adult)}</p><p>${escape(copy.noAccount)}</p>`;
   if (upload) return document(copy.uploadTitle, `<p>${escape(copy.uploadIntro)}</p>${adults}${common}
     <p>${escape(copy.uploadPolicy)} ${escape(copy.noLine)}</p>
@@ -50,7 +50,8 @@ export function volunteerPage(upload: boolean) {
     <div id="more-sheets"></div>
     <p>${escape(copy.fileRules)}</p>
     <button>${escape(copy.send)}</button></form>${privacy}`, "public-hw");
-  return document(copy.title, `<p>${escape(copy.intro)}</p>${adults}${common}<p>${escape(copy.steps)}</p>
+  const notebookLink = notebook ? '<p><a href="/write/notebook">כתיבה במחברת</a> · <a href="/write/notebook?lang=en" lang="en" dir="ltr">Notebook mode</a></p>' : "";
+  return document(copy.title, `${notebookLink}<p>${escape(copy.intro)}</p>${adults}${common}<p>${escape(copy.steps)}</p>
     <button id="issue" type="button">${escape(copy.issue)}</button>
     <section id="pack" hidden><p>${escape(copy.writerCode)} <bdi id="issued-code" dir="ltr"></bdi></p>
     <p>${escape(copy.keepCode)}</p><button id="pdf" type="button">${escape(copy.download)}</button></section>

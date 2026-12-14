@@ -31,13 +31,21 @@ export function openIntakeConfigured(ctx: Ctx) {
       digest.test(ctx.env.OPEN_INTAKE_ADMISSION_SHA256 ?? ""));
 }
 
-export async function openIntakeWriter(ctx: Ctx, actor: string) {
-  if (!openIntakeConfigured(ctx)) return null;
+export async function openTrainConsent(ctx: Ctx, actor: string) {
   const consent = await ctx.env.DB.prepare(`SELECT language,copy_sha256,accepted_at FROM open_contribution_consents
     WHERE reviewer_id=?1 AND version=?2`).bind(actor,OPEN_CONSENT_VERSION)
     .first<{language:"he"|"en";copy_sha256:string;accepted_at:number}>();
   if (!consent || copy[consent.language]?.sha256 !== consent.copy_sha256) return null;
   if (await ctx.env.DB.prepare("SELECT 1 FROM hw_rater_drops WHERE rater_id=?1").bind(actor).first()) return null;
+  return consent;
+}
+
+export const openTrainWriterId = async (actor: string) => "cw-"+(await hash(`open-contribution:${actor}`)).slice(0,32);
+
+export async function openIntakeWriter(ctx: Ctx, actor: string) {
+  if (!openIntakeConfigured(ctx)) return null;
+  const consent = await openTrainConsent(ctx, actor);
+  if (!consent) return null;
   const bucket = ctx.env.TRAIN_CAPTURE_MEDIA!;
   const pin = ctx.env.OPEN_INTAKE_CONFIG_SHA256!, admissionPin = ctx.env.OPEN_INTAKE_ADMISSION_SHA256!;
   const [rawPlan,rawAdmission] = await Promise.all([
@@ -52,14 +60,17 @@ export async function openIntakeWriter(ctx: Ctx, actor: string) {
   const pins = new Set(plan.tasks.flatMap(t => t.kind === "form" ? [t.sheetSha256,t.referenceSha256] : [t.sheetSha256]));
   if (Object.keys(admission.assets).length !== pins.size ||
       ![...pins].every(sha => ["synthetic","train_cc0","train_pd"].includes(admission.assets![sha]!))) throw gone();
-  const writer: Writer = {id:"cw-"+(await hash(`open-contribution:${actor}`)).slice(0,32),writerAccount:actor,
+  const writer: Writer = {id:await openTrainWriterId(actor),writerAccount:actor,
     guardianAccount:null,ageBand:"18_plus",split:"train",tasks:plan.tasks};
   const manifest: Manifest = {schema:"heocr.contributor.v1",approval:{evalSplitSha256:admissionPin,leadGo:"open-intake"},
     policy:{licence:"cc0_open",version:OPEN_CONSENT_VERSION,guardian:copy,assent:copy},writers:[writer]};
   return {writer,manifest,consent};
 }
 
-export async function enrolOpenIntake(ctx: Ctx, entry: NonNullable<Awaited<ReturnType<typeof openIntakeWriter>>>) {
+export async function enrolOpenIntake(ctx: Ctx, entry: {
+  writer: Pick<Writer, "id" | "writerAccount">;
+  consent: NonNullable<Awaited<ReturnType<typeof openTrainConsent>>>;
+}) {
   const {writer,consent} = entry;
   await ctx.env.DB.prepare(`INSERT INTO contributor_enrolments
     (writer_id,writer_account,age_band,split,receipt,assent_version,assent_sha256,assent_at,open_contribution)

@@ -5,6 +5,7 @@ import { availability, download, issue, sheetCount, upload } from "./contributio
 import { operatorPage, operatorScript, volunteerPage, volunteerScript } from "./page";
 import { operator, sweep } from "./operator";
 import { fail, role, textResponse } from "./policy";
+import { notebookConfigured } from "../open-contribution";
 
 export { hasPublicHwOperator } from "./policy";
 
@@ -33,7 +34,8 @@ export async function publicHw(ctx: Ctx) {
   const key = env.PUBLIC_HW_KEY;
   if (env.PUBLIC_HW_ENABLED !== "1" || !key || key.length < 32 || url.search) return fail(404, "not_found");
   if (request.method === "GET") {
-    if (path === "/write" || path === "/write/upload") return textResponse(volunteerPage(path.endsWith("/upload")), "text/html; charset=utf-8");
+    if (path === "/write" || path === "/write/upload") return textResponse(
+      volunteerPage(path.endsWith("/upload"), notebookConfigured(env, url)), "text/html; charset=utf-8");
     if (path === "/write/public-hw.js") return textResponse(volunteerScript, "application/javascript; charset=utf-8");
     if (path === "/api/write/pdf") return download(ctx, key, storage);
     if (path === "/api/write/availability") return availability(ctx);
