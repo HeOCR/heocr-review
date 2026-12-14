@@ -71,12 +71,17 @@ function setDatabaseId(configText: string, dbName: string, id: string): string {
 function githubCredentials(path: string): Record<string, string> {
   if (!existsSync(path)) return {};
   if ((statSync(path).mode & 0o777) !== 0o600) throw new Error("GitHub OAuth credential file must have mode 600");
-  const value = JSON.parse(readFileSync(path,"utf8")) as Record<string,unknown>;
+  let value: Record<string,unknown> | null;
+  try {
+    value = JSON.parse(readFileSync(path,"utf8")) as Record<string,unknown> | null;
+  } catch {
+    throw new Error("could not read the GitHub OAuth credential file as JSON");
+  }
   const keys = ["GITHUB_CLIENT_ID","GITHUB_CLIENT_SECRET"];
-  if (!value || !keys.every(key => typeof value[key] === "string" && /^[A-Za-z0-9_]+$/.test(value[key]))) {
+  if (!value || !keys.every(key => typeof value![key] === "string" && /^[A-Za-z0-9_-]+$/.test(value![key]))) {
     throw new Error("GitHub OAuth credential file needs both credentials");
   }
-  return Object.fromEntries(keys.map(key => [key,value[key] as string]));
+  return Object.fromEntries(keys.map(key => [key,value![key] as string]));
 }
 
 function main(): void {
