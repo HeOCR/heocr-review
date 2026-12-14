@@ -14,6 +14,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { contentTypeOf, HW_MAX_IMAGE_BYTES, parseManifest, type HwManifest } from "../src/tasks/hw_rating/schema";
+import { publicRatingKey } from "../src/shared/public-round";
 import { parseArgs, str, target, type Target } from "./lib/args";
 import { lit } from "./lib/sql";
 import { budget, openPath } from "./lib/synth-realism-import";
@@ -49,6 +50,21 @@ export function prepare(bundle: string, manifest: HwManifest): PreparedItem[] {
   });
 }
 
+/** Eval's exact-byte admission binds the entire round and every image's allowed origin. */
+export function readPublicAdmission(bytes: Buffer, admissionPin: string, manifest: HwManifest, pin: string): void {
+  if (!/^[0-9a-f]{64}$/.test(admissionPin) || sha256(bytes) !== admissionPin) throw new Error("public admission SHA-256 mismatch");
+  if (manifest.mode === "paint") throw new Error("paint rounds are private");
+  const admission = JSON.parse(bytes.toString("utf8")) as {
+    schema?: string; session_id?: string; manifest_sha256?: string; items?: Record<string,{sha256:string;origin:string}>;
+  } | null;
+  if (admission?.schema !== "heocr.public_round_admission.v1" || admission.session_id !== manifest.session_id ||
+      admission.manifest_sha256 !== pin || !admission.items || Object.keys(admission.items).length !== manifest.items.length ||
+      !manifest.items.every(item => {
+        const proof = admission.items![item.item_id];
+        return proof?.sha256 === item.sha256 && ["synthetic", "train_cc0", "train_pd"].includes(proof.origin);
+      })) throw new Error("eval must admit every image in this exact round before it can be public");
+}
+
 export function importSql(manifest: HwManifest, pin: string, items: PreparedItem[], status: "staged" | "open", now: string, painter?: string): string[] {
   const s = manifest.session_id;
   if (manifest.mode === "paint" ? !painter || !/^rv_[0-9a-f]{8}$/.test(painter) : painter !== undefined) {
@@ -65,7 +81,7 @@ export function importSql(manifest: HwManifest, pin: string, items: PreparedItem
 }
 
 /** One `wrangler r2 object put` per image, a few at a time. The token stays in the children's environment. */
-async function upload(t: Target, items: PreparedItem[], concurrency = t === "local" ? 1 : 6) {
+async function upload(t: Target, items: PreparedItem[], bucket: string, concurrency = t === "local" ? 1 : 6) {
   const creds = t === "local" ? {} : loadCredentials();
   const env: NodeJS.ProcessEnv = { ...process.env, WRANGLER_SEND_METRICS: "false" };
   if (t !== "local") {
@@ -74,7 +90,7 @@ async function upload(t: Target, items: PreparedItem[], concurrency = t === "loc
   }
   let next = 0, done = 0;
   const one = (item: PreparedItem) => new Promise<void>((resolve, reject) => {
-    const child = spawn("npx", ["wrangler", "r2", "object", "put", `${BUCKET}/${item.key}`, "--file", item.file,
+    const child = spawn("npx", ["wrangler", "r2", "object", "put", `${bucket}/${item.key}`, "--file", item.file,
       "--content-type", item.contentType, ...targetFlags(t)], { env, stdio: ["ignore", "ignore", "pipe"] });
     let err = "";
     child.stderr.on("data", (d: Buffer) => { err += d.toString(); });
@@ -99,10 +115,21 @@ async function main() {
   if (statSync(manifestFile).size > 8 * 1024 * 1024) throw new Error("manifest.json is larger than 8 MiB");
   const bytes = readFileSync(manifestFile);
   if (sha256(bytes) !== pin) throw new Error("manifest.json does not match --manifest-sha256");
-  const manifest = parseManifest(JSON.parse(bytes.toString("utf8")));
+  const publicAdmission = flags["public-admission"] === undefined ? null : str(flags,"public-admission-sha256");
+  if (!publicAdmission && flags["public-admission-sha256"]) throw new Error("public admission needs both file and SHA-256");
+  const manifest = parseManifest(JSON.parse(bytes.toString("utf8")),publicAdmission !== null);
   const items = prepare(bundle, manifest);
+  if (publicAdmission !== null) {
+    readPublicAdmission(readFileSync(str(flags,"public-admission")),publicAdmission,manifest,pin);
+    for (const item of items) item.key = publicRatingKey(manifest.session_id,item.sha256,item.contentType)!;
+  }
   const painter = flags["paint-reviewer"] === undefined ? undefined : str(flags, "paint-reviewer");
-  const sql = importSql(manifest, pin, items, flags.open === true ? "open" : "staged", new Date().toISOString(), painter);
+  const launch = flags.open === true;
+  const sql = importSql(manifest, pin, items, launch && !publicAdmission ? "open" : "staged", new Date().toISOString(), painter);
+  if (publicAdmission) sql.push(`UPDATE hw_rating_sessions SET public=1, public_admission_sha256=${lit(publicAdmission)},
+    status=${lit(launch ? "open" : "staged")} WHERE id=${lit(manifest.session_id)} AND manifest_sha256=${lit(pin)}
+    AND (SELECT COUNT(*) FROM hw_rating_items WHERE session_id=${lit(manifest.session_id)})=${items.length}
+    AND (SELECT COUNT(*) FROM hw_rating_trials WHERE session_id=${lit(manifest.session_id)})=${manifest.trials.length};`);
   const writes = 2 * sql.length + 10;
   const kinds = { pair: manifest.trials.filter((x) => x.kind === "pair").length, score: manifest.trials.filter((x) => x.kind === "score").length };
   console.log(JSON.stringify({ session: manifest.session_id, items: items.length, trials: manifest.trials.length, ...kinds, estimated_writes: writes, target: t, dry_run: dry }));
@@ -114,7 +141,7 @@ async function main() {
   if (painter && !d1Query(t, `SELECT 1 FROM reviewers WHERE id=${lit(painter)} AND blocked=0`)[0]?.length) {
     throw new Error("paint reviewer does not have an active reviewer record");
   }
-  if (manifest.mode !== undefined && manifest.mode !== "paint") {
+  if (publicAdmission || manifest.mode !== undefined && manifest.mode !== "paint") {
     const [prior] = d1Query<{ sha256: string; source_id: string | null }>(t,
       "SELECT sha256, json_extract(meta_json, '$.source_id') AS source_id FROM hw_rating_items");
     const priorHashes = new Set(prior?.map((item) => item.sha256));
@@ -124,7 +151,7 @@ async function main() {
     }
   }
   await budget(t, writes);
-  await upload(t, items);
+  await upload(t, items,publicAdmission ? "heocr-review-train-captures" : BUCKET);
   const dir = mkdtempSync(join(tmpdir(), "hw-rating-"));
   try {
     const file = join(dir, "import.sql");
@@ -133,11 +160,14 @@ async function main() {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-  const [[check]] = d1Query<{ trials: number; items: number; status: string }>(t, `SELECT
+  const [[check]] = d1Query<{ trials: number; items: number; status: string; public: number }>(t, `SELECT
     (SELECT COUNT(*) FROM hw_rating_trials WHERE session_id=${lit(manifest.session_id)}) AS trials,
     (SELECT COUNT(*) FROM hw_rating_items WHERE session_id=${lit(manifest.session_id)}) AS items,
-    (SELECT status FROM hw_rating_sessions WHERE id=${lit(manifest.session_id)}) AS status`) as [[{ trials: number; items: number; status: string }]];
-  if (check?.trials !== manifest.trials.length || check.items !== items.length) throw new Error(`readback mismatch: ${JSON.stringify(check)}`);
+    (SELECT status FROM hw_rating_sessions WHERE id=${lit(manifest.session_id)}) AS status,
+    (SELECT public FROM hw_rating_sessions WHERE id=${lit(manifest.session_id)}) AS public`) as [[{ trials: number; items: number; status: string; public: number }]];
+  if (check?.trials !== manifest.trials.length || check.items !== items.length || check.public !== Number(publicAdmission !== null)) {
+    throw new Error(`readback mismatch: ${JSON.stringify(check)}`);
+  }
   console.log(`imported ${manifest.session_id}: ${check.items} items, ${check.trials} trials, ${check.status}`);
 }
 

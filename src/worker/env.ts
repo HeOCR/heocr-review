@@ -9,6 +9,11 @@ export interface Env {
   REF_CORRECT_ENABLED?: string;
   /** "1" turns on the private handwriting rating (docs/runbooks/hw-rating.md). Images live in RESTRICTED_REFERENCE_MEDIA. */
   HW_RATING_ENABLED?: string;
+  OPEN_CONTRIBUTION_ENABLED?: string;
+  OPEN_INTAKE_CONFIG_SHA256?: string;
+  OPEN_INTAKE_ADMISSION_SHA256?: string;
+  GITHUB_CLIENT_ID?: string;
+  GITHUB_CLIENT_SECRET?: string;
   /** "1": non-admins get only the handwriting rating; every other task is hidden and refused (admins.ts hwOnly). */
   RATERS_HW_ONLY?: string;
   /** Set only after lead approval and private eval registration. */

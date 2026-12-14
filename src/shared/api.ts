@@ -9,6 +9,9 @@ export interface ConfigResponse {
   termsVersion: string;
   termsStatus: string;
   contributorEnabled?: boolean;
+  githubAuth?: boolean;
+  openContribution?: boolean;
+  openIntake?: boolean;
 }
 
 export interface MeResponse {
@@ -18,6 +21,7 @@ export interface MeResponse {
   displayName: string | null;
   isAdmin: boolean;
   contributorWriter?: boolean;
+  openConsentCurrent?: boolean;
   /** Only the handwriting rating is open to this reviewer (RATERS_HW_ONLY, not an admin). */
   hwOnly?: boolean;
   /** Reference correction is open to this reviewer (the restricted reference reviewer, REF_CORRECT_ENABLED). */

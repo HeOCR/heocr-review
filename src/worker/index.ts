@@ -10,6 +10,7 @@ import { handwriting, isHandwritingPath } from "./handwriting";
 import { isCapturePath, registeredCaptures } from "./registered-captures";
 import { blockedAssetPath, RESTRICTED_MEDIA_PATH } from "./restricted_reference";
 import * as api from "./api";
+import { startGithub } from "./auth/github";
 import * as hw from "./hw-rating";
 import * as rc from "./ref-correct";
 import { board } from "./private-board";
@@ -26,9 +27,12 @@ const OLD_CONTRIBUTION_PATH = /^\/(?:app\/contribut|(?:app\/)?uploads?(?:\.html)
 const ROUTES: [string, RegExp, Handler][] = [
   ["GET", /^\/api\/config$/, (c) => api.config(c)],
   ["POST", /^\/api\/auth\/logout$/, (c) => api.signOut(c)],
+  ["GET", /^\/api\/auth\/github\/start$/, (c) => startGithub(c)],
+  ["GET", /^\/api\/auth\/github\/callback$/, (c) => api.githubCallback(c)],
   ["POST", /^\/api\/auth\/([a-z]+)$/, (c, p) => api.signIn(c, p!)],
   ["GET", /^\/api\/me$/, (c) => api.getMe(c)],
   ["POST", /^\/api\/me\/terms$/, (c) => api.acceptTerms(c)],
+  ["POST", /^\/api\/me\/open-consent$/, (c) => api.acceptOpenConsent(c)],
   ["POST", /^\/api\/me\/display-name$/, (c) => api.setDisplayName(c)],
   ["GET", /^\/api\/batches$/, (c) => api.batches(c)],
   ["GET", /^\/api\/page-sweep\/([A-Za-z0-9._-]{1,100})\/next$/, (c, b) => sweepRead(c, b!)],

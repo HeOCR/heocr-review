@@ -50,7 +50,8 @@ export function settingsView(me: MeResponse, prefs: Prefs, hooks: SettingsHooks,
       choice("set_theme", [["system", "th_sys"], ["light", "th_light"], ["dark", "th_night"]], p.theme, (theme) => set({ theme })),
       choice("set_lang", [["he", "lang_he"], ["en", "lang_en"]], p.lang, (lang) => set({ lang })),
       // "start" is the right in Hebrew and the left in English: the labels name the physical side.
-      ...(contributor ? [] : [choice("set_side", p.lang === "he" ? [["start", "side_r"], ["end", "side_l"]] : [["end", "side_r"], ["start", "side_l"]], p.exactSide, (exactSide) => set({ exactSide })), credit()]),
+      ...(contributor ? [] : [choice("set_side", p.lang === "he" ? [["start", "side_r"], ["end", "side_l"]] : [["end", "side_r"], ["start", "side_l"]], p.exactSide, (exactSide) => set({ exactSide })),
+        ...(me.openConsentCurrent ? [] : [credit()])]),
       h("div", { class: "row" }, h("button", { type: "button", class: "act", onclick: () => void post("/api/auth/logout").then(hooks.signedOut, hooks.signedOut) }, icon("sign-out"), t("signout"))),
     );
   };

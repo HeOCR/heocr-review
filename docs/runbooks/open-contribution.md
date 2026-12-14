@@ -1,0 +1,38 @@
+# Open contribution
+
+The public entry is `https://review.heocr.org/app/#open`. Google and GitHub sign-in derive a pseudonym from the provider and its stable account identifier. GitHub uses OAuth authorization code with state and PKCE, requests no scopes, and uses only the numeric account ID. The Worker discards the OAuth token after reading that ID. The contribution receipt retains the pseudonym, language, exact copy hash, version and acceptance time. Public contributors use the single CC0 and age-18 consent screen. A private invitation and admin access retain their own scope.
+
+## Enable the app
+
+Register the organization OAuth app with the callback `https://review.heocr.org/api/auth/github/callback`, and keep the Client ID and Secret in `~/.config/heocr/heocr-review-github.json` mode `600`. Use the keys `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`. The deployment script combines the credentials with the Worker secrets for the deploy and removes the temporary file. Apply the D1 migration through `scripts/deploy.ts`.
+
+After the lead gives the production go, set `OPEN_CONTRIBUTION_ENABLED=1` and `OPEN_CONTRIBUTION_APPROVED_COPY_SHA256` to the maintainer-approved `OPEN_CONSENT_DIGEST` in the production Worker secrets file. Keep `RATERS_HW_ONLY=1` so the older review queues retain their restricted audience. Deploy only via `npx tsx scripts/deploy.ts production --yes-production`. Read back `/api/config` for production, Google, GitHub and open contribution, then confirm both sign-in methods with authorised test accounts. Publish the heocr.org entry after verifying the live app and its first admitted tasks.
+
+## Admit a rating or OCR-review round
+
+The default is private. Obtain eval's approval for the exact manifest and every input before adding a public round. Only synthetic, CC0 TRAIN and public-domain TRAIN inputs qualify. Keep protected storage, private-source data, DEV and test out of the public import. Check prompts, labels and any context on the same manifest for release as well.
+
+Give eval the existing manifest and exact digest. Ask for a UTF-8 admission record of this shape and record its separate SHA-256:
+
+```json
+{
+  "schema": "heocr.public_round_admission.v1",
+  "session_id": "example-train",
+  "manifest_sha256": "<exact manifest SHA-256>",
+  "items": {"line-01": {"sha256": "<exact image SHA-256>", "origin": "train_pd"}}
+}
+```
+
+The permitted origins are `synthetic`, `train_cc0` and `train_pd`. `items` must cover the whole imported manifest. After receiving eval's receipt from the lead, pass `--public-admission <file> --public-admission-sha256 <sha>` to `scripts/import-hw-rating.ts` with the ordinary bundle, manifest pin and target options. Dry-run first. Public ingest uses only the dedicated `public-contribution/rating/` namespace in TRAIN storage. It enables the per-round flag after the complete import. A round stays staged until opened by an admin or imported with `--open`. The app rechecks the bytes against their pinned image hashes and has no protected-storage fallback for admitted rounds.
+
+Start with an admitted rating, TRAIN `draft_check` for doubtful lines, or TRAIN `error_triage` round. Keep the comparable repeats within a batch where possible and count no more than 5% repeats per round. The export includes per-rater agreement on completed, unskipped repeats and the number of pairs behind each score. A rater's answers remain in the export with the rater's pseudonym and exclusion flag after an admin drops them. Assignment and answer endpoints use the existing per-user limits; consent and drop writes are idempotent, and there are no D1 counter writes per request. Check the available D1 budget before importing or launching a large cohort.
+
+## Admit writing and form assignments
+
+Stage only releasable TRAIN worksheets under `public-contribution/intake/sheets/<sha256>.pdf` in `TRAIN_CAPTURE_MEDIA`. Use the contributor v1 `handwriting` and `FORMS-INV` worksheet task shapes. Form references stay in TRAIN at `contributor-v1/form-references/<sha256>.json`. Prepare and verify the exact values first. Require eval admission of the entire plan, including every PDF and form reference, before setting its public flag and pins.
+
+- The plan uses `schema: "heocr.open_intake.v1"`, `split: "TRAIN"`, `public: true` and `tasks: [...]`. Store it at `contributor-v1/open-intake/<sha256>.json` and set `OPEN_INTAKE_CONFIG_SHA256` to the exact hash.
+- The eval receipt uses `schema: "heocr.public_intake_admission.v1"`, `manifest_sha256` for the exact plan, and `assets` mapping every worksheet and form reference hash to `synthetic`, `train_cc0` or `train_pd`. Store it at `contributor-v1/open-intake-admissions/<sha256>.json` and set `OPEN_INTAKE_ADMISSION_SHA256` to that receipt's hash.
+- With `CONTRIBUTOR_APP_ENABLED=1`, the signed-in public contributor can start these assignments after the shared adult consent. Existing private contributor assignments remain separate. Uploads use the existing JPEG/PNG checks, privacy confirmation, TRAIN quarantine, and withdrawal flow. Screen and clear each captured page before any downstream or public release.
+
+Omit the enable flags and pins when a round has no reviewed release manifest. Close an open rating round with its normal status control and close open writing intake by removing the plan pin through the deployment script.

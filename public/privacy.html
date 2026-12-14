@@ -15,19 +15,19 @@
       <nav id="nav"><a href="/app/">לסקירה / Start reviewing</a></nav>
     </header>
     <main class="doc">
-      <p class="version small muted">גרסה / Version <bdi dir="ltr" class="mono">2026-12-11-v10</bdi> · 2026-12-11</p>
+      <p class="version small muted">גרסה / Version <bdi dir="ltr" class="mono">2026-12-14-v11</bdi> · 2026-12-14</p>
       <section class="card" lang="he" dir="rtl">
         <h1>מדיניות פרטיות</h1>
         <ul>
-          <li><b>כניסה עם Google</b> משמשת רק לאימות זהות. מתוך האסימון של Google אנו משתמשים רק במזהה הקבוע של החשבון (<span dir="ltr">sub</span>).</li>
-          <li><b>איננו שומרים</b> כתובת דוא״ל, שם או תמונה מחשבון Google.</li>
-          <li><b>המזהה שלכם באתר</b> הוא כינוי: <span dir="ltr">HMAC-SHA256</span> של מזהה Google עם מפתח סודי של השרת, מקוצר (למשל <span dir="ltr" class="mono">rv_1a2b3c4d</span>). אי אפשר לשחזר ממנו את חשבון Google.</li>
+          <li><b>כניסה עם Google או GitHub</b> משמשת לאימות זהות. אנו משתמשים במזהה הקבוע של החשבון. כתובת דוא״ל, שם, תמונה ושם המשתמש ב־GitHub אינם נשמרים.</li>
+          <li><b>המזהה שלכם באתר</b> הוא כינוי המופק מהמזהה הקבוע ומספק הכניסה באמצעות <span dir="ltr">HMAC-SHA256</span> ומפתח סודי של השרת (למשל <span dir="ltr" class="mono">rv_1a2b3c4d</span>). גיבוב מלא משמש לזיהוי התנגשויות בין כינויים.</li>
           <li><b>שם לקרדיט</b> נשמר רק אם בחרתם בו, עם ההסכמה ותאריכה. אפשר להסיר אותו בכל עת בהגדרות.</li>
-          <li><b>עוגייה אחת</b>: עוגיית התחברות חתומה (<span dir="ltr" class="mono">__Host-hr_session</span>, ל-14 יום). אין אנליטיקה, אין פרסום, ואין סקריפטים של צד שלישי מלבד סקריפט הכניסה של Google. על הכניסה עצמה חלה מדיניות הפרטיות של Google.</li>
+          <li><b>עוגיות התחברות</b>: עוגיית התחברות חתומה (<span dir="ltr" class="mono">__Host-hr_session</span>, ל-14 יום) ועוגייה זמנית לאימות הכניסה עם GitHub (עד 10 דקות). אין אנליטיקה, אין פרסום, ואין סקריפטים של צד שלישי מלבד סקריפט הכניסה של Google. על הכניסה חלה מדיניות הפרטיות של ספק הכניסה.</li>
           <li><b>מה נשמר</b> (במסד הנתונים <span dir="ltr">Cloudflare D1</span>):
             <ul>
               <li>הכינוי, מועד ההצטרפות והביקור האחרון, גרסת התנאים שאישרתם ומועד האישור, ושם קרדיט אם בחרתם;</li>
               <li>יומן הסכמות (אישור תנאים, בחירה או הסרה של שם);</li>
+              <li>להשתתפות הפתוחה מגיל 18 אנו שומרים את שפת ההסכמה, גרסת הנוסח, הטביעה הדיגיטלית ומועד האישור. ייצוא הדירוגים כולל את הכינוי, מדד העקביות וסימון פסילה של מדרגים. הצילומים והסריקות נשמרים באופן פרטי לבדיקה לפני שימוש או פרסום;</li>
               <li>ההחלטות שלכם: ההצעה, ההחלטה, הטקסט שערכתם, התאריך וגרסת התנאים;</li>
               <li>תיקונים שעוד לא אישרתם או פסלתם בעמוד שאתם בודקים (טקסט השורות וסימוניהן), כדי שלא יאבדו בטעינה מחדש או במכשיר אחר. הם נמחקים כשאתם מאשרים או פוסלים את העמוד, ואינם מתפרסמים.</li>
               <li>דילוגים, וההצעה האחרונה שהוצגה לכם (כדי לחלק עבודה בין מתנדבים);</li>
@@ -50,15 +50,15 @@
       <section class="card" lang="en" dir="ltr">
         <h1>Privacy policy</h1>
         <ul>
-          <li><b>Sign in with Google</b> is used only to verify your identity. From Google's token we use only the account's stable identifier (<code>sub</code>).</li>
-          <li><b>We do not store</b> your email address, name or picture from your Google account.</li>
-          <li><b>Your reviewer id</b> is a pseudonym: an HMAC-SHA256 of your Google identifier under a server secret key, truncated (for example <span class="mono">rv_1a2b3c4d</span>). Your Google account cannot be recovered from it.</li>
+          <li><b>Sign in with Google or GitHub</b> verifies your identity. We use the account's stable identifier. We do not store your email address, name, profile picture or GitHub username.</li>
+          <li><b>Your reviewer ID</b> is a pseudonym derived from your stable identifier and sign-in provider with HMAC-SHA256 and a server secret (for example <span class="mono">rv_1a2b3c4d</span>). We use the full keyed hash to detect pseudonym collisions.</li>
           <li><b>A credit name</b> is stored only if you choose one, with your consent and its date. You can remove it at any time in Settings.</li>
-          <li><b>One cookie</b>: a signed sign-in session cookie (<span class="mono">__Host-hr_session</span>, 14 days). No analytics, no advertising, and no third-party scripts except Google's sign-in script. Google's privacy policy applies to the sign-in itself.</li>
+          <li><b>Sign-in cookies:</b> a signed session cookie (<span class="mono">__Host-hr_session</span>, 14 days) and a temporary GitHub sign-in verification cookie (up to 10 minutes). No analytics, no advertising, and no third-party scripts except Google's sign-in script. The sign-in provider's privacy policy applies to sign-in.</li>
           <li><b>What we store</b> (in a Cloudflare D1 database):
             <ul>
               <li>your pseudonym, when you joined and last visited, which terms version you accepted and when, and your credit name if you chose one;</li>
               <li>a log of consents (terms accepted, credit name set or removed);</li>
+              <li>open adult participation consent language, wording version, fingerprint and acceptance time. Rating exports include pseudonyms, repeat consistency and rater exclusions. Photos and scans are held privately for screening before use or publication;</li>
               <li>your decisions: the proposal, your decision, any text you edited, the date and the terms version;</li>
               <li>corrections you have not yet confirmed or rejected on a page you are reviewing (the lines' text and marks), so they survive a reload or another device. They are deleted when you confirm or reject the page, and are never published.</li>
               <li>proposals you skipped, and the proposal last shown to you (to spread work between volunteers);</li>

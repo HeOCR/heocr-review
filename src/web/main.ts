@@ -4,7 +4,8 @@ import { pageSweepView } from "./views/page-sweep";
 import { PAGE_PASTE_TRAIN } from "../shared/page_paste_train";
 import { SYNTH_REALISM } from "../shared/synth_realism";
 import type { BatchSummary, ConfigResponse, MeResponse, ProposalView } from "../shared/api";
-import { ApiFailure, get } from "./api";
+import { ApiFailure, get, post } from "./api";
+import { OPEN_CONSENT, OPEN_CONSENT_VERSION, openConsentHash } from "../shared/open-contribution";
 import { h, mount } from "./dom";
 import { lang, t } from "./i18n";
 import { icon, mark, type IconName } from "./icons";
@@ -109,7 +110,9 @@ function renderNav(): void {
       h("button", { type: "button", class: "act quiet", lang: other, onclick: () => setPrefs({ ...prefs, lang: other }) }, other === "en" ? "English" : "עברית"));
     return;
   }
-  if (me.hwOnly) return nav.replaceChildren(link("hw", "tasks", t("hw_title")), link("settings", "settings", t("settings")));
+  if (me.hwOnly) return nav.replaceChildren(
+    ...(config?.openContribution ? [link("open", "tasks", t("tasks"))] : []),
+    link("hw", "tasks", t("hw_title")), link("settings", "settings", t("settings")));
   const links = [link("tasks", "tasks", t("tasks")), link("conventions", "conventions", t("conv"))];
   if (config?.contributorEnabled) links.push(link("contributor", "tasks", contributorTitle()));
   if (me.refCorrect) links.push(link("rc", "tasks", t("rc_title")));
@@ -173,6 +176,41 @@ function signedOut(): void {
   show("doc", signInView(config, signedIn, contributorRoute()));
 }
 
+function openConsentView(): HTMLElement {
+  const language = lang(), copy = OPEN_CONSENT[language];
+  const notice = h("p", {role:"status"});
+  const button = h("button", {type:"submit",class:"act primary"},copy.accept);
+  return h("form", {class:"card",onsubmit:async (event:Event) => {
+    event.preventDefault();
+    button.disabled = true;
+    try {
+      signedIn(await post<MeResponse>("/api/me/open-consent", {version:OPEN_CONSENT_VERSION, language,
+        copySha256:openConsentHash(language),accept:true}));
+    } catch (error) {
+      if (error instanceof ApiFailure && error.status === 401) return signedOut();
+      notice.textContent = t("sr_retry");
+      button.disabled = false;
+    }
+  }},h("h1",{},copy.title),h("p",{},copy.body),button,notice);
+}
+
+function openTaskPicker(): Node[] {
+  const tasks = [h("a",{href:"#hw",class:"card pick"},t("hw_title"))];
+  const notice = h("p",{role:"status"});
+  const enroll = h("button",{class:"act",type:"button",onclick:async () => {
+    enroll.disabled = true;
+    try {
+      await post("/api/contributor/v1/open-intake");
+      location.hash = "contributor";
+    } catch (error) {
+      if (error instanceof ApiFailure && error.status === 401) return signedOut();
+      notice.textContent = t("sr_retry");
+      enroll.disabled = false;
+    }
+  }},contributorTitle());
+  return [h("h1",{},t("tasks")),...tasks,...(config.openIntake ? [enroll,notice] : [])];
+}
+
 /** The terms changed mid-session: show them over the review, then put the review back as it was. */
 function needTerms(): Promise<void> {
   return new Promise((resolve) => {
@@ -206,6 +244,10 @@ async function route(): Promise<void> {
   }, contributor));
   if (contributor) return show("doc", contributorView(me.reviewerId, config.contributorEnabled === true, signedOut));
   if (hash === "admin" && me.isAdmin) return show("legacy", adminView());
+  if (config.openContribution && me.hwOnly && (hash === "open" || !hash || !me.termsCurrent)) {
+    if (!me.openConsentCurrent) return show("doc", openConsentView());
+    return show("doc", ...openTaskPicker());
+  }
   if (!me.termsCurrent) {
     return show("doc", termsView(me, (next) => signedIn(next)));
   }
@@ -384,6 +426,11 @@ function picker(batches: BatchSummary[], reviewerId: string): HTMLElement {
 }
 
 async function start(): Promise<void> {
+  const requestedLanguage = new URLSearchParams(location.search).get("lang");
+  if (requestedLanguage === "he" || requestedLanguage === "en") {
+    prefs = {...prefs,lang:requestedLanguage};
+    savePrefs(prefs);
+  }
   applyPrefs(viewPrefs());
   document.querySelector(".top .home")?.append(mark());
   renderFoot();
@@ -394,6 +441,7 @@ async function start(): Promise<void> {
   }
   try {
     me = await get<MeResponse>("/api/me");
+    restoreTarget();
   } catch {
     me = null;
   }

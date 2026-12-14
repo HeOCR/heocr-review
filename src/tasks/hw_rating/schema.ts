@@ -54,7 +54,7 @@ export function contentTypeOf(path: string): string | null {
 }
 
 /** Every problem with a manifest; an empty list means it can be imported. */
-export function manifestProblems(raw: unknown): string[] {
+export function manifestProblems(raw: unknown, publicRound = false): string[] {
   if (!isObject(raw)) return ["the manifest is not a JSON object"];
   const problems: string[] = [];
   if (raw.schema !== HW_MANIFEST_SCHEMA) problems.push(`schema must be ${HW_MANIFEST_SCHEMA}`);
@@ -67,6 +67,7 @@ export function manifestProblems(raw: unknown): string[] {
 
   const mode = raw.mode as HwManifest["mode"];
   if (mode !== undefined && mode !== "paint" && !OCR_REVIEW_MODES.includes(mode)) return ["invalid review mode"];
+  if (publicRound && (mode === "paint" || raw.split === "dev")) problems.push("DEV and paint rounds cannot be public");
   if (mode === "draft_check" ? raw.split !== "dev" && raw.split !== "train" : raw.split !== undefined) {
     problems.push(mode === "draft_check" ? "draft_check needs split dev or train" : "split is for draft_check rounds only");
   }
@@ -91,7 +92,7 @@ export function manifestProblems(raw: unknown): string[] {
     if (item.meta !== undefined && !isObject(item.meta)) problems.push(`${at}.meta must be an object`);
     if (item.meta !== undefined && JSON.stringify(item.meta).length > 4000) problems.push(`${at}.meta is over 4,000 characters`);
     if (mode !== undefined) {
-      const split = mode === "error_triage" ? "dev" : mode === "draft_check" ? String(raw.split) : "train";
+      const split = mode === "error_triage" && !publicRound ? "dev" : mode === "draft_check" ? String(raw.split) : "train";
       const meta = isObject(item.meta) ? item.meta : {};
       if (item.unit !== "line" || meta.split !== split || typeof meta.source_id !== "string" || !meta.source_id.trim()) {
         problems.push(`${at} needs a ${split.toUpperCase()} line and a source_id`);
@@ -102,6 +103,9 @@ export function manifestProblems(raw: unknown): string[] {
           (meta.generation !== "gen6" && meta.generation !== "gen7") || !paintDimensions(meta.width, meta.height))) {
         problems.push(`${at} needs a native-size synthetic gen6/gen7 PNG`);
       }
+    }
+    if (publicRound && isObject(item.meta) && item.meta.split !== undefined && item.meta.split !== "train") {
+      problems.push(`${at} is outside TRAIN`);
     }
     units.set(item.item_id, isUnit(item.unit) ? item.unit : "glyph");
   });
@@ -168,7 +172,22 @@ export function manifestProblems(raw: unknown): string[] {
       }
     } else if (trial.reference !== undefined) problems.push(`${at} cannot have a reference in this mode`);
   });
-  if (mode !== undefined) {
+  if (publicRound) {
+    const stimuli = new Map<string,number[]>();
+    (raw.trials as unknown[]).forEach((trial,position) => {
+      if (!isObject(trial) || typeof trial.item_a !== "string") return;
+      const key = ratingStimulus(trial.item_a,typeof trial.item_b === "string" ? trial.item_b : null,
+        typeof trial.prompt === "string" ? trial.prompt : null,typeof trial.reference === "string" ? trial.reference : null);
+      const positions = stimuli.get(key) ?? [];
+      positions.push(position);
+      stimuli.set(key,positions);
+    });
+    const repeats = [...stimuli.values()].filter(positions => positions.length > 1);
+    if (repeats.some(p => p.length > 2) || repeats.length * 20 > trialIds.size) problems.push("at most 5% of trials may repeat the same stimulus once");
+    if (repeats.some(([a,b]) => Math.floor(a! / HW_BATCH_SIZE) !== Math.floor(b! / HW_BATCH_SIZE))) {
+      problems.push("put each repeat in its original trial's batch");
+    }
+  } else if (mode !== undefined) {
     const repeats = [...usage.values()].filter((n) => n > 1);
     if (mode === "paint" && repeats.length) problems.push("each paint item appears once");
     else if (repeats.some((n) => n > 2) || repeats.length * 20 > trialIds.size) {
@@ -180,8 +199,12 @@ export function manifestProblems(raw: unknown): string[] {
   return problems;
 }
 
-export function parseManifest(raw: unknown): HwManifest {
-  const problems = manifestProblems(raw);
+export function ratingStimulus(a: string, b: string | null, prompt: string | null, reference: string | null) {
+  return JSON.stringify([b === null ? [a] : [a,b].sort(),prompt,reference]);
+}
+
+export function parseManifest(raw: unknown, publicRound = false): HwManifest {
+  const problems = manifestProblems(raw,publicRound);
   if (problems.length) throw new Error(`invalid ${HW_MANIFEST_SCHEMA}:\n- ${problems.slice(0, 20).join("\n- ")}`);
   return raw as HwManifest;
 }
