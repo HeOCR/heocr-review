@@ -169,3 +169,13 @@ number of explicitly skipped responses. `notes` includes saved notes from answer
 For error triage, add `--reference-corrections-out <private-json>` to the export command. Give only that DEV-only
 list to the data team. It includes the source line ID, crop hash, reading, current reference, and note, with reviewer
 pseudonyms omitted.
+
+### Blind letters
+
+Rating manifests may use `kind: "letter"` throughout, one TRAIN glyph per trial, with no prompts, references or notes. Public letter rounds require synthetic TRAIN glyphs and matching synthetic admission for every item. Real controls remain private. Each item's private metadata must include `task: "blind_letter"`, `split: "train"`, a unique `source_id`, boolean `synthetic` and a single Hebrew form or decimal digit as `target`. Use opaque IDs, strip image metadata, and give real and generated stimuli the same canvas and processing. Use fresh source crops. Keep each repeat in the original batch, at most once and at most 5% of trials.
+
+Apply migration 0053 using the deployment script before importing. It adds an explicit marker to single-image score trials and stores the bounded picker response and optional flags with the score in the same revision-checked write. The app receives the trial kind and position-based image URLs. It never receives item metadata or the correct answer.
+
+The existing private rating export includes `letter_report` for this task. Its confusion matrices have intended forms as rows and responses as columns. Unreadable is a response. Skips and dropped raters do not count. The first presentation per rater and item determines the main result. Paired repeats measure consistency only. Means are unweighted over responses. Per-character differences subtract the matching real mean, or are null if absent. The separate pooled-control difference includes all real characters. Treat small counts and historical handwriting as descriptive context.
+
+Public synthetic TRAIN letters and unprompted single-line scores enter the [volunteer stream](public-tasks.md) on import. Their task types are `letter` and `handwriting`. Use the signed-out catalogue to check discovery and the private export to inspect votes. The export marks stream votes with batch zero. The original admin and assigned-rater paths remain available for private sessions.

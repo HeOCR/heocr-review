@@ -32,6 +32,6 @@ test("a rater with only the handwriting rating is sent to it from any other addr
   await page.route("**/api/hw-rating", route => route.fulfill({ json: { rater: false, admin: false, sessions: [] } }));
   await page.goto("/app/#tasks");
   await expect(page).toHaveURL(/\/app\/#hw$/);
-  await expect(page.locator("#nav a")).toHaveCount(2);
+  await expect(page.locator("#nav a")).toHaveCount(1);
   await expect(page.locator('#nav a[href="#tasks"]')).toHaveCount(0);
 });

@@ -1,5 +1,5 @@
-import { publicTaskList, publicTaskView } from "./views/public-tasks";
-import { taskKind } from "../shared/public-tasks";
+import { assignedCards, duration, hubCard, publicTaskList, publicTaskView } from "./views/public-tasks";
+import { TASK_SET, taskKind } from "../shared/public-tasks";
 import { contributorTitle, contributorView } from "./views/contributor";
 import { PAGE_SWEEP_BATCHES } from "../shared/page-sweep";
 import { pageSweepView } from "./views/page-sweep";
@@ -7,7 +7,7 @@ import { PAGE_PASTE_TRAIN } from "../shared/page_paste_train";
 import { SYNTH_REALISM } from "../shared/synth_realism";
 import type { BatchSummary, ConfigResponse, MeResponse, ProposalView } from "../shared/api";
 import { ApiFailure, get, post } from "./api";
-import { OPEN_CONSENT, OPEN_CONSENT_VERSION, openConsentHash } from "../shared/open-contribution";
+import { TASK_DEDICATION, OPEN_CONSENT, OPEN_CONSENT_VERSION, openConsentHash } from "../shared/open-contribution";
 import { h, mount } from "./dom";
 import { lang, t } from "./i18n";
 import { icon, mark, type IconName } from "./icons";
@@ -30,6 +30,18 @@ import { rcHomeView, rcPageView, rcRoundView } from "./views/ref-correct";
 import { termsView } from "./views/terms";
 
 const app = document.getElementById("app")!;
+const dedication = h("div", {class:"task-dedication"});
+const help = h("a",{href:"#conventions",class:"task-help",onclick:(event:Event)=>{
+  event.preventDefault();
+  const dialog=h("dialog",{class:"task-rules","aria-label":t("conv")},conventionsView(),
+    currentHash().startsWith("task/niqqud")?h("strong",{},t("hub_rules_marks")):null,
+    h("button",{class:"act",onclick:()=>dialog.close()},t("hub_close")));
+  dialog.addEventListener("close",()=>dialog.remove(),{once:true});
+  document.body.append(dialog);
+  dialog.showModal();
+}},"?");
+const tools=h("div",{class:"task-tools",hidden:true},dedication,help);
+app.before(tools);
 const nav = document.getElementById("nav")!;
 const top = document.querySelector<HTMLElement>(".top")!;
 const foot = document.getElementById("foot")!;
@@ -59,7 +71,7 @@ function restoreTarget(): void {
   }
 }
 const printRoute = (hash: string) => /^print-handwriting(?:\/(?:2|5|10|15|20|30))?$/.test(hash);
-const publicRoute = (hash:string) => hash==="open" || hash==="tasks" || hash.startsWith("task/");
+const publicRoute = (hash:string) => hash==="open" || hash==="tasks" || hash==="uploads" || hash.startsWith("task/");
 const hwRoute = (hash: string) => hash === "hw" || hash.startsWith("hw/");
 const contributorRoute = (hash = currentHash()) =>
   hash === "contributor" || hash === "contributor/settings" || me?.contributorWriter === true;
@@ -85,6 +97,12 @@ function show(look: Look, ...nodes: Node[]): void {
     app.removeAttribute("dir");
     setWhere(null);
   }
+  tools.hidden = !me || !(me.termsCurrent || me.openConsentCurrent);
+  help.hidden = look!=="task" && !currentHash().startsWith("task/") &&
+    currentHash()!=="notebook" && !printRoute(currentHash()) && !contributorRoute();
+  help.title = t("conv");
+  help.setAttribute("aria-label",t("conv"));
+  dedication.textContent = TASK_DEDICATION[lang()];
   mount(app, ...nodes);
   window.scrollTo(0, 0);
 }
@@ -104,32 +122,48 @@ function renderNav(): void {
   const locked = contributor && !me;
   top.hidden = foot.hidden = locked;
   document.body.classList.toggle("contributor-signin", locked);
-  for (const home of top.querySelectorAll<HTMLAnchorElement>(".home, .brand")) home.href = contributor ? "#contributor" : "#";
-  const link = (href: string, ic: IconName | null, label: string) =>
-    h("a", { href: `#${href}`, "aria-label": label, ...(current === href ? { "aria-current": "page" } : {}) }, ic ? icon(ic, { sm: true }) : null, h("span", {}, label));
-  if (locked) return nav.replaceChildren();
-  if (!me) return nav.replaceChildren(link("conventions", "conventions", t("conv")));
-  if (contributor) {
-    const other = lang() === "he" ? "en" : "he";
-    nav.replaceChildren(link("contributor", "tasks", contributorTitle()), link("contributor/settings", "settings", t("settings")),
-      h("button", { type: "button", class: "act quiet", lang: other, onclick: () => setPrefs({ ...prefs, lang: other }) }, other === "en" ? "English" : "עברית"));
-    return;
-  }
-  if (me.hwOnly) return nav.replaceChildren(
-    ...(config?.openContribution ? [link("open", "tasks", t("tasks"))] : []),
-    link("hw", "tasks", t("hw_title")), link("settings", "settings", t("settings")));
-  const links = [link("tasks", "tasks", t("tasks")), link("conventions", "conventions", t("conv"))];
-  if (config?.contributorEnabled) links.push(link("contributor", "tasks", contributorTitle()));
-  if (me.refCorrect) links.push(link("rc", "tasks", t("rc_title")));
-  if (me.isAdmin) links.push(link("admin", null, t("admin")));
-  links.push(link("settings", "settings", t("settings")));
-  nav.replaceChildren(...links);
+  const assigned = me?.contributorWriter || (contributor && !config?.openContribution);
+  const homeHash = assigned ? "contributor" : me?.hwOnly && !config?.openContribution ? "hw" : "tasks";
+  for (const home of top.querySelectorAll<HTMLAnchorElement>(".home, .brand")) home.href = "#"+homeHash;
+  if (!me) return nav.replaceChildren();
+  const link = (href: string, ic: IconName | null, label: string, active=current===href) =>
+    h("a", { href: "#"+href, "aria-label": label, ...(active ? { "aria-current": "page" } : {}) },
+      ic ? icon(ic, { sm: true }) : null, h("span", {}, label));
+  const other = lang() === "he" ? "en" : "he";
+  const account = h("details",{class:"account"},
+    h("summary",{"aria-label":t("hub_account"),title:t("hub_account")},h("span",{class:"avatar","aria-hidden":true})),
+    h("div",{class:"account-options"},
+      ...(me.isAdmin ? [link("admin",null,t("admin")),link("settings",null,t("settings"))] : []),
+      h("button",{type:"button",lang:other,onclick:()=>setPrefs({...prefs,lang:other})},other==="en"?"English":"עברית"),
+      h("button",{type:"button",onclick:()=>setPrefs({...viewPrefs(),theme:prefs.theme==="dark"?"light":"dark"},false)},t("hub_theme")),
+      h("button",{type:"button",onclick:()=>void post("/api/auth/logout").then(signedOut,signedOut)},t("signout"))));
+  const links = [link(homeHash,"tasks",assigned ? contributorTitle() : t("tasks"),
+    current===homeHash || !current || current==="open" || current.startsWith("task/"))];
+  if (!assigned && config?.openContribution) links.push(link("uploads","page",t("hub_upload"),
+    current==="uploads" || current==="notebook" || printRoute(current) || contributor));
+  else if (!assigned && config?.contributorEnabled && !me.hwOnly) links.push(link("contributor","page",t("hub_upload")));
+  nav.replaceChildren(...links,account);
 }
+
+document.addEventListener("click",event=>{
+  const account=nav.querySelector<HTMLDetailsElement>("details[open]");
+  if (account && !account.contains(event.target as Node)) account.open=false;
+});
+document.addEventListener("keydown",event=>{
+  const account=nav.querySelector<HTMLDetailsElement>("details[open]");
+  if (!account && !document.querySelector("dialog.task-rules[open]")) return;
+  event.stopPropagation();
+  if (account && event.key==="Escape") {
+    account.open=false;
+    account.querySelector("summary")?.focus();
+  }
+},true);
 
 /** The footer in the interface language (the static page carries both until the app starts). */
 function renderFoot(): void {
   const sep = () => " · ";
   foot.replaceChildren(
+    h("a", { href: "#conventions" }, t("conv")), sep(),
     h("a", { href: "/" }, t("about")),
     sep(),
     h("a", { href: "/privacy" }, t("privacy")),
@@ -152,7 +186,7 @@ function setPrefs(next: Prefs, redraw = true): void {
   prefs = contributor ? { ...next, lang: prefs.lang } : next;
   savePrefs(prefs);
   renderNav();
-  if (redraw && contributor) void route();
+  if (redraw) void route();
 }
 
 /** The typing conventions (eval's registered Hebrew sheet: what to type for marks that have no key). */
@@ -204,12 +238,29 @@ function openConsentView(notebook = false): HTMLElement {
 }
 
 function openTaskPicker(): Node[] {
-  const tasks:Node[] = [publicTaskList()];
-  if (me?.isAdmin) tasks.push(h("a",{href:"#hw",class:"card pick"},t("hw_title")));
-  if (config.notebook && !me?.isAdmin) tasks.push(h("a",{href:"#notebook",class:"card pick"},NOTEBOOK_COPY[lang()].title),
-    h("a",{href:"#print-handwriting",class:"card pick"},NOTEBOOK_COPY[lang()].printTitle));
+  return [h("h1",{class:"hub-title"},t("tasks")),
+    h("p",{class:"muted"},t("hub_intro",{n:TASK_SET})),publicTaskList(me),
+    ...(me && (me.refCorrect || me.isAdmin) ? [assignedCards(me)] : []),
+    h("div",{class:"stream-list hub-contribute"},
+      hubCard("#uploads",t("hub_pages"),"page",null,10),...contributionCard())];
+
+}
+
+function uploads(): Node[] {
+  const tasks = [hubCard("/contribute?lang="+lang(),t("hub_photo"),"page",null,3)];
+  if (config.notebook && !me?.isAdmin) tasks.push(
+    hubCard("#notebook",t("hub_notebook"),"edit",null,20),
+    hubCard("#print-handwriting",t("hub_print"),"copy",null,20));
+  return [h("h1",{},t("hub_upload")),h("div",{class:"stream-list"},...tasks,...contributionCard())];
+}
+
+/** Enrolment is an explicit action. Simply listing the choices must not create a writer. */
+function contributionCard(): HTMLElement[] {
+  if (!config.openIntake || me?.isAdmin) {
+    return config.contributorEnabled && !me?.hwOnly ? [hubCard("#contributor",contributorTitle(),"tasks",null,5)] : [];
+  }
   const notice = h("p",{role:"status"});
-  const enroll = h("button",{class:"act",type:"button",onclick:async () => {
+  const enroll = h("button",{class:"hub-card",type:"button",onclick:async () => {
     enroll.disabled = true;
     try {
       await post("/api/contributor/v1/open-intake");
@@ -219,8 +270,8 @@ function openTaskPicker(): Node[] {
       notice.textContent = t("sr_retry");
       enroll.disabled = false;
     }
-  }},contributorTitle());
-  return [h("h1",{},t("tasks")),...tasks,...(config.openIntake && !me?.isAdmin ? [enroll,notice] : [])];
+  }},h("span",{class:"hub-symbol"},icon("tasks")),h("strong",{},contributorTitle()),duration(5));
+  return [enroll,notice];
 }
 
 /** The terms changed mid-session: show them over the review, then put the review back as it was. */
@@ -252,13 +303,20 @@ async function route(): Promise<void> {
   renderNav();
   const hash = currentHash();
   const contributor = contributorRoute(hash);
-  if (hash === "conventions" && !contributor) return show("doc", conventionsView());
+  if (hash === "conventions") return show("doc", conventionsView());
   if (!me) return signedOut();
+  if (!me.isAdmin && (hash === "settings" || hash === "contributor/settings")) {
+    history.replaceState(null,"",contributor ? "#contributor" : "#tasks");
+    return route();
+  }
   if (hash === "settings" || hash === "contributor/settings") return show("doc", settingsView(me, viewPrefs(), {
     changed: (next) => ((me = next), renderNav()), prefsChanged: (next) => setPrefs(next, false), signedOut,
   }, contributor));
+  if (contributor && config.openContribution && !me.contributorWriter && !me.openConsentCurrent)
+    return show("doc", openConsentView());
   if (contributor) return show("doc", contributorView(me.reviewerId, config.contributorEnabled === true, signedOut));
   if (config.openContribution && publicRoute(hash)) {
+    if (hash==="uploads") return show("doc",...(me.openConsentCurrent ? uploads() : [openConsentView()]));
     const [kind="",round]=hash.slice(5).split("/");
     if (hash.startsWith("task/") && taskKind(kind)) {
       if (!me.openConsentCurrent) return show("doc",openConsentView());
@@ -268,7 +326,7 @@ async function route(): Promise<void> {
       return;
     }
     if (me.hwOnly && !me.openConsentCurrent) return show("doc",openConsentView(),publicTaskList());
-    if (hash==="open" || me.hwOnly) return show("doc",...openTaskPicker());
+    if (me.hwOnly) return show("doc",...openTaskPicker());
   }
   if (hash === "notebook" || printRoute(hash)) {
     if (!config.notebook || me.isAdmin) return show("doc", h("p", { role: "status" }, NOTEBOOK_COPY[lang()].unavailable));
@@ -284,6 +342,7 @@ async function route(): Promise<void> {
     if (!me.openConsentCurrent) return show("doc", openConsentView());
     return show("doc", ...openTaskPicker());
   }
+  if (config.openContribution && !me.openConsentCurrent) return show("doc", openConsentView());
   if (!me.termsCurrent) {
     return show("doc", termsView(me, (next) => signedIn(next)));
   }
@@ -331,10 +390,10 @@ async function route(): Promise<void> {
         throw err;
       }
     } else if (chosen) batch = batches.find((b) => b.id === chosen[1]);
-    else if (batches.length === 1 && hash !== "tasks") batch = batches[0];
+    else if (!config.openContribution && batches.length === 1 && hash !== "tasks") batch = batches[0];
     if (!batch) {
       if (config.openContribution) {
-        return show("doc",...openTaskPicker(),...(batches.length?[picker(batches,me.reviewerId)]:[]));
+        return show("doc",...openTaskPicker(),...(batches.length?[picker(batches,me.reviewerId,true)]:[]));
       }
       if (!batches.length) return show("doc", stateScreen("tasks", t("empty_h"), t("empty_p")));
       return show("doc", picker(batches, me.reviewerId));
@@ -413,7 +472,7 @@ function queueNav(batch: BatchSummary, current: "triage" | "fix" | undefined): H
 }
 
 /** Every open batch, the ones with work left for this reviewer first. */
-function picker(batches: BatchSummary[], reviewerId: string): HTMLElement {
+function picker(batches: BatchSummary[], reviewerId: string, embedded=false): HTMLElement {
   const remaining = (b: BatchSummary) =>
     Math.max(b.progress.remainingForMe, b.triage ? b.triage.triage + b.triage.fix : 0);
   const hasWork = (b: BatchSummary) =>
@@ -446,7 +505,7 @@ function picker(batches: BatchSummary[], reviewerId: string): HTMLElement {
         h(
           "span",
           { class: "meta" },
-          h("bdi", {}, b.title),
+          h("bdi", {}, b.title), embedded ? duration(b.taskType==="page_review"?5:2) : null,
           b.taskType === "page_review" ? h("span", { class: "tag" }, icon("desktop", { sm: true }), t("on_desktop")) : null,
         ),
         own ? null : h("span", { class: "bar", role: "progressbar", "aria-label": t("progress"), "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": pct }, h("i", { style: `width:${pct}%` })),
@@ -459,7 +518,7 @@ function picker(batches: BatchSummary[], reviewerId: string): HTMLElement {
     renderList();
   });
   renderList();
-  return h("div", { class: "picker" }, h("h1", {}, t("pick_h")),
+  return h("div", { class: "picker" }, embedded ? h("h2",{},t("hub_batches")) : h("h1", {}, t("pick_h")),
     h("label", { class: "check" }, checkbox, t("hide_completed_tasks")), list);
 }
 

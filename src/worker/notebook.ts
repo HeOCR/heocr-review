@@ -106,7 +106,7 @@ export async function notebookUpload(ctx: Ctx, code: string): Promise<Response> 
   const flag = notebookLineFlag(page.lines.length, detected);
   const [sha256, manifestSha256] = await Promise.all([hash(bytes), hash(row)]);
   const key = `${quarantinePrefix(writerId)}notebook/${code}.jpg`;
-  const metadata = { page_id: page.page_id, mode: page.mode, genre: page.genre, sha256, manifestSha256, expectedLines: String(page.lines.length), detectedLines: rawCount ?? "unknown",
+  const metadata = { consentVersion: OPEN_CONSENT_VERSION, page_id: page.page_id, mode: page.mode, genre: page.genre, sha256, manifestSha256, expectedLines: String(page.lines.length), detectedLines: rawCount ?? "unknown",
     flag: flag ?? "none", receivedAt: new Date(ctx.now).toISOString(), screening: "pending" };
   if (!await bucket.put(key, bytes, { onlyIf: { etagDoesNotMatch: "*" }, customMetadata: metadata,
     httpMetadata: { contentType: "image/jpeg", cacheControl: "private, no-store" } })) {

@@ -153,3 +153,52 @@ it("a pointed comparison takes TRAIN lines where our pointing and Dicta's differ
     { trial_id: "t4", kind: "score", item_a: "b", prompt: "דָּבָר", reference: "דָּבָר" });
   expect(manifestProblems(sample).join("\n")).toMatch(/TRAIN line[\s\S]*Dicta pointing of 1–300[\s\S]*different from Dicta's/);
 });
+
+describe("blind letters", () => {
+  const letters = () => {
+    const m = manifest();
+    m.items = m.items.slice(0, 2).map((item, i) => ({ ...item, meta: { task: "blind_letter",
+      synthetic: i === 1, target: "ל", split: "train", source_id: "example-" + i } }));
+    m.trials = m.items.map(i => ({ trial_id: i.item_id, kind: "letter", item_a: i.item_id }));
+    return m;
+  };
+  it("allows private controls and only synthetic public TRAIN glyphs with a hidden target and a single blind trial kind", () => {
+    const valid = letters();
+    expect(manifestProblems(valid)).toEqual([]);
+    expect(manifestProblems(valid, true)).not.toEqual([]);
+    const synthetic = { ...valid, items: valid.items.map(i => ({ ...i, meta: { ...i.meta, synthetic: true } })) };
+    expect(manifestProblems(synthetic, true)).toEqual([]);
+    expect(manifestProblems({ ...synthetic, split: "dev" }, true)).not.toEqual([]);
+    for (const bad of [{ notes: true }, { mode: "paint" },
+      { trials: [...valid.trials, valid.trials[0]] },
+      { trials: valid.trials.map(trial => ({ ...trial, prompt: "ל" })) },
+      { trials: valid.trials.map((t, i) => i ? t : { ...t, kind: "score" }) },
+      ...[{ target: "אא" }, { split: "dev" }, { synthetic: null }, { source_id: "duplicate" }].map(change =>
+        ({ items: valid.items.map(i => ({ ...i, meta: { ...i.meta, ...change } })) }))]) {
+      expect(manifestProblems({ ...valid, ...bad })).not.toEqual([]);
+    }
+  });
+  it("keeps unreadables in the denominator and separates controls, repeats, skips and dropped raters", async () => {
+    const { letterReport } = await import("../../src/tasks/hw_rating/letters");
+    const round = letters();
+    const inputs = [
+      ["gen-1", "r1", "unreadable", 2], ["real-1", "r1", "ל", 4], ["gen-1", "r1", "ל", 5],
+      ["gen-1", "r2", "ע", 3], ["gen-1", "r3", null, null], ["gen-1", "r4", "ל", 5],
+    ] as const;
+    const rows = inputs.map(([item_a, rater_id, identification, value], i) => ({
+      trial_id: "t" + i, position: i + 1, kind: "letter" as const, unit: "glyph" as const, item_a, item_b: null,
+      prompt: null, rater_id, value, skipped: value === null ? 1 : 0, flagged: 0, flag_reason: null, swapped: 0,
+      latency_ms: 1000, answered_at: i, batch: null, letter_json: value ? JSON.stringify({ identification, flags: ["extra_stroke"] }) : null,
+    }));
+    const data = hwExport({ id: "abc", manifest_sha256: sha(1), trials: 3, title: "" }, rows,
+      round.items.map(i => ({ ...i, meta_json: JSON.stringify(i.meta) })), "");
+    const result = letterReport(data, new Set(["r4"]));
+    expect(result).toMatchObject({ skipped: 1, repeat_pairs: 1, repeat_identification_matches: 0,
+      synthetic: { n: 2, mean_score: 2.5, identification_rate: 0, flags: [{ flag: "extra_stroke", count: 2 }] },
+      controls: { n: 1, mean_score: 4, identification_rate: 1 } });
+    expect(result.letters.find(l => l.target === "ל")?.mean_difference).toBe(-1.5);
+    expect(result.confusion.synthetic["ל"]).toMatchObject({ unreadable: 1, ע: 1 });
+    expect(result.letters).toHaveLength(37);
+    expect(result.letters.find(l => l.target === "0")?.mean_difference).toBeNull();
+  });
+});

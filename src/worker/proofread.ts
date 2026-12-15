@@ -1,3 +1,4 @@
+import { TERMS_VERSION } from "../shared/terms";
 import type { Box } from "../shared/media";
 import type { ProofreadAddition, ProofreadRegion } from "../tasks/reference_proofread";
 import { allowedReferencePage } from "../tasks/restricted_reference";
@@ -24,8 +25,8 @@ export async function proofreadAdditions(db: D1Database, batchId: string, review
 export async function addProofreadLine(db: D1Database, batchId: string, itemId: number, reviewerId: string, box: Box, text: string, at: string) {
   const id = randomId("pl-");
   const encoded = JSON.stringify(box);
-  const result = await db.prepare(`INSERT INTO page_added_lines(id,batch_id,item_id,reviewer_id,box_json,text,value,created_at,decided_on)
-    SELECT ?1,b.id,i.id,?4,?5,?6,'typed',?7,?8 FROM batches b JOIN items i ON i.batch_id=b.id
+  const result = await db.prepare(`INSERT INTO page_added_lines(id,batch_id,item_id,reviewer_id,box_json,text,value,created_at,decided_on,consent_version)
+    SELECT ?1,b.id,i.id,?4,?5,?6,'typed',?7,?8,'${TERMS_VERSION}' FROM batches b JOIN items i ON i.batch_id=b.id
     WHERE b.id=?2 AND i.id=?3 AND b.status='open' AND b.restricted_reference=1
       AND ${allowedReferencePage("i.batch_id", "i.id")}
       AND NOT EXISTS (SELECT 1 FROM page_added_lines a WHERE a.batch_id=b.id AND a.item_id=i.id AND a.reviewer_id=?4

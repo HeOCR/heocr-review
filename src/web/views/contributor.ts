@@ -1,3 +1,4 @@
+import { TASK_DEDICATION } from "../../shared/open-contribution";
 import { CONTRIBUTOR_API, handwritingAgeBands, type HandwritingOffer, type HandwritingSet, type HandwritingSignup, type ContributorKind, type ContributorNext, type ContributorProfile, type FormField } from "../../shared/contributor";
 import { ApiFailure, get, post } from "../api";
 import { bdi, h } from "../dom";
@@ -193,7 +194,7 @@ export function contributorView(account: string, enabled: boolean, signedOut: ()
         ()=>post(submitUrl(task),{value:"edited",text:editor.value}),t("saved")));
       return h("section",{class:"card contributor-task"},title,
         h("p",{},text("השוו את השורה המודפסת לטקסט. תקנו רק אם יש הבדל.","Compare the printed line with the text. Edit it if they differ.")),
-        crop,editor,h("div",{class:"contributor-actions"},exact,corrected));
+        h("small",{},TASK_DEDICATION[lang()]),crop,editor,h("div",{class:"contributor-actions"},exact,corrected));
     }
     if (task.kind==="handwriting") {
       const sheet=h("section",{class:"contributor-prompt"},

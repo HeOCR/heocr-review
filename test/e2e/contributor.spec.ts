@@ -96,8 +96,8 @@ test("contributor invitation shows only sign-in then the Hebrew assigned walkthr
   await signIn.click();
   const queues = page.locator(".contributor-queue");
   await expect(queues.locator("h2")).toHaveText(["צילום דפים מודפסים", "מילוי טפסים לדוגמה", "כתיבה ביד"]);
-  await expect(page.locator("#nav a")).toHaveCount(2);
-  await expect(page.locator("a[href='#tasks'], a[href='#conventions']")).toHaveCount(0);
+  await expect(page.locator("#nav a")).toHaveCount(1);
+  await expect(page.locator("#nav a[href='#tasks'], #nav a[href='#conventions']")).toHaveCount(0);
   await queues.filter({ hasText: "צילום דפים מודפסים" }).getByRole("button").click();
   await expect(page.locator(".contributor-guide > li")).toHaveCount(7);
   await expect(page.getByRole("link", { name: "הורדה והדפסה" })).toHaveAttribute("href", `${writerPath}/tasks/flat/sheet`);
@@ -147,13 +147,16 @@ test("contributor invitation shows only sign-in then the Hebrew assigned walkthr
   await page.emulateMedia({ media: "screen" });
   await page.setViewportSize({ width: 320, height: 740 });
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.locator("#nav summary").click();
   await page.getByRole("button", { name: "English" }).click();
   await expect(page.locator("html")).toHaveAttribute("dir", "ltr");
   await expect(queues.locator("h2")).toHaveText(["Photograph printed pages", "Fill in sample forms", "Write by hand"]);
+  await page.locator("#nav summary").click();
   await page.getByRole("button", { name: "עברית" }).click();
   await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
 
-  await page.getByRole("link", { name: "הגדרות" }).click();
+  await expect(page.getByRole("link", { name: "הגדרות" })).toHaveCount(0);
+  await page.locator("#nav summary").click();
   await page.getByRole("button", { name: "התנתקות" }).click();
   await expect(signIn).toBeVisible();
   await expect(page.locator("header.top")).toBeHidden();

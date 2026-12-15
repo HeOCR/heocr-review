@@ -1,5 +1,8 @@
+import { OPEN_CONSENT_VERSION } from "../shared/open-contribution";
+import { isLetterAnswer } from "../shared/hw-letter";
 import { TASK_WINDOW, taskKind, taskObject, type MediaSlice, type TaskCard, type TaskKind } from "../shared/public-tasks";
 import { normalize } from "../shared/ref-correct";
+import { readSession } from "./auth/session";
 import { requireReviewer, type Ctx } from "./api";
 import { hex, hmacSha256, requireSecret } from "./crypto";
 import { assertSameOrigin, HttpError, json, readJson } from "./http";
@@ -24,17 +27,27 @@ async function volunteer(ctx: Ctx, write: boolean) {
 /** Signed-out discovery contains counts only. Reserves flow into the first 200 as votes settle items. */
 export async function catalogue(ctx: Ctx) {
   enabled(ctx);
-  const rows = await ctx.env.DB.prepare("SELECT kind,COUNT(*) AS n FROM public_task_due WHERE gold IS NULL GROUP BY kind")
-    .all<{kind:TaskKind;n:number}>();
-  const linked=await ctx.env.DB.prepare(`SELECT round_id AS id,kind,COUNT(*) AS n FROM public_task_due
-    WHERE rating_manifest_sha256 IS NOT NULL AND gold IS NULL GROUP BY round_id,kind ORDER BY round_id DESC`)
-    .all<{id:string;kind:TaskKind;n:number}>();
-  const native=await ctx.env.DB.prepare(`SELECT COUNT(*) AS n FROM hw_rating_sessions WHERE status='open'
-    AND public=1 AND public_admission_sha256 IS NOT NULL AND mode<>'paint'`).first<number>("n");
-  return json({...(linked.results.length?{rounds:linked.results}:{}),...(native?{ratings:true}:{}),tasks:rows.results.map(({kind,n}) => ({kind,queued:Math.min(n,TASK_WINDOW),reserve:Math.max(0,n-TASK_WINDOW)}))});
+  const actor=await readSession(ctx.env,ctx.request,ctx.now);
+  // Counts use the same eligibility as next(), including this person's prior skips.
+  const {results}=await ctx.env.DB.prepare(`SELECT kind,
+    CASE WHEN rating_manifest_sha256 IS NOT NULL THEN round_id END AS id,COUNT(*) AS n
+    FROM public_task_due i WHERE gold IS NULL
+    AND NOT EXISTS (SELECT 1 FROM public_task_votes v WHERE v.item=i.id AND v.rater_id=?1)
+    GROUP BY kind,2 ORDER BY 2 DESC`).bind(actor).all<{kind:TaskKind;id:string|null;n:number}>();
+  const totals=new Map<TaskKind,number>();
+  for (const row of results) totals.set(row.kind,(totals.get(row.kind)??0)+row.n);
+  const linked=results.filter(row=>row.id!==null);
+  const native=await ctx.env.DB.prepare(`SELECT COALESCE(SUM(s.trials-(SELECT COUNT(*) FROM hw_rating_answers a
+      WHERE a.session_id=s.id AND a.rater_id=?1 AND a.answered_at IS NOT NULL)),0) AS n
+    FROM hw_rating_sessions s WHERE s.status='open' AND s.review_split='train'
+    AND s.public=1 AND s.public_admission_sha256 IS NOT NULL AND s.mode<>'paint'
+    AND NOT EXISTS (SELECT 1 FROM public_task_rounds r WHERE r.id=s.id
+      AND r.rating_manifest_sha256=s.manifest_sha256)`).bind(actor).first<number>("n");
+  return json({...(linked.length?{rounds:linked}:{}),...(native?{ratings:true,ratingItems:native}:{}),
+    tasks:[...totals].map(([kind,n])=>({kind,queued:Math.min(n,TASK_WINDOW),reserve:Math.max(0,n-TASK_WINDOW)}))});
 }
 
-type Item = {attribution:string|null;id:string;kind:TaskKind;bundle_sha256:string;media:string;prompt:string|null;variant:string|null};
+type Item = {synthetic:number;attribution:string|null;id:string;kind:TaskKind;bundle_sha256:string;media:string;prompt:string|null;variant:string|null};
 async function image(ctx: Ctx, pin: string, slice: MediaSlice) {
   const {offset,length,sha256} = slice;
   if (!/^[0-9a-f]{64}$/.test(pin) || !Number.isSafeInteger(offset) || offset<0 ||
@@ -62,14 +75,14 @@ export async function next(ctx: Ctx, kind: string) {
   // One concealed verification control in each ten draws, including for subjective rating tasks.
   const control = parseInt((await seal(ctx,id,"control/"+Math.floor(n/10))).slice(0,8),16)%10 === n%10;
   const round=ctx.url.searchParams.get("round");
-  const pick = (gold: boolean) => db.prepare(`SELECT id,kind,media,bundle_sha256,prompt,variant,attribution FROM (
-    SELECT * FROM public_task_due i WHERE ${gold ? "gold IS NOT NULL" : "gold IS NULL AND kind=?3 AND (?4 IS NULL OR (round_id=?4 AND rating_manifest_sha256 IS NOT NULL))"}
+  const pick = (gold: boolean, syntheticOnly = false) => db.prepare(`SELECT synthetic,id,kind,media,bundle_sha256,prompt,variant,attribution FROM (
+    SELECT * FROM public_task_due i WHERE ${gold ? "gold IS NOT NULL" + (syntheticOnly ? " AND synthetic=1" : "") : "gold IS NULL AND kind=?3 AND (?4 IS NULL OR (round_id=?4 AND rating_manifest_sha256 IS NOT NULL))"}
       AND NOT EXISTS (SELECT 1 FROM public_task_votes v WHERE v.item=i.id AND v.rater_id=?1)
     ORDER BY votes DESC,id LIMIT ${TASK_WINDOW})
     ORDER BY id<?2,id LIMIT 1`).bind(id,seed,...(gold?[]:[kind,round])).first<Item>();
   const regular = await pick(false);
   if (!regular) return json({task:null});
-  const item = control ? (await pick(true) ?? regular) : regular;
+  const item = control ? (await pick(true,regular.synthetic===1) ?? regular) : regular;
   const ticket = await seal(ctx,id,"vote/"+item.id);
   const slices: MediaSlice[] = JSON.parse(item.media);
   if (item.kind==="pair" && reverse(ticket)) slices.reverse();
@@ -101,13 +114,24 @@ export async function answer(ctx: Ctx, item: string) {
   const db=ctx.env.DB;
   const kind = await db.prepare("SELECT kind FROM public_task_due WHERE id=?").bind(item).first<TaskKind>("kind");
   if (!kind) throw new HttpError(409,"already_done");
-  const choice=validAnswer(kind,answer,ticket);
+  let choice: string | null;
+  let realism: number | null = null, letter: string | null = null;
+  if (kind==="letter" && answer!==null) {
+    if (!answer || typeof answer!=="object" || Array.isArray(answer) || Object.keys(answer).length!==2 ||
+        !("letter" in answer) || !isLetterAnswer(answer.letter) || !("value" in answer) ||
+        typeof answer.value!=="number" || !Number.isInteger(answer.value) || answer.value<1 || answer.value>5) {
+      throw new HttpError(400,"invalid_answer");
+    }
+    choice=answer.letter.identification;
+    realism=answer.value;
+    letter=JSON.stringify(answer.letter);
+  } else choice=validAnswer(kind,answer,ticket);
   // The same atomic statement checks for a concurrent tie-break, withdrawal and replay.
-  const result = await db.prepare(`INSERT OR IGNORE INTO public_task_votes(item,rater_id,answer,answered_at)
-    SELECT id,?1,?2,?3 FROM public_task_due WHERE id=?4
+  const result = await db.prepare(`INSERT OR IGNORE INTO public_task_votes(item,rater_id,answer,answered_at,realism,letter_json,consent_version)
+    SELECT id,?1,?2,?3,?7,?8,?9 FROM public_task_due WHERE id=?4
       AND NOT EXISTS(SELECT 1 FROM hw_rater_drops WHERE rater_id=?1)
       AND (SELECT COUNT(*) FROM public_task_votes WHERE rater_id=?1 AND answered_at>=?5)<?6`)
-    .bind(id,choice,ctx.now,item,ctx.now-86400000,LIMITS.writeDay.max).run();
+    .bind(id,choice,ctx.now,item,ctx.now-86400000,LIMITS.writeDay.max,realism,letter,OPEN_CONSENT_VERSION).run();
   if (!result.meta.changes) throw new HttpError(409,"already_done");
   return json({ok:true});
 }

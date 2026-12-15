@@ -158,11 +158,11 @@ export async function save(ctx: Ctx, roundId: string, pageId: string, n: number)
   if (!line) throw new HttpError(404, "not_found");
   const clean = cleanAnswer(text, line.kind);
   const result = revision === 0
-    ? await db.prepare(`INSERT INTO ref_correct_answers (round_id,page_id,n,text,unreadable,source,revision,saved_at)
-        SELECT ?1,?2,?3,?4,?5,?6,1,?7 WHERE NOT EXISTS
+    ? await db.prepare(`INSERT INTO ref_correct_answers (round_id,page_id,n,text,unreadable,source,revision,saved_at,consent_version)
+        SELECT ?1,?2,?3,?4,?5,?6,1,?7,'${TERMS_VERSION}' WHERE NOT EXISTS
           (SELECT 1 FROM ref_correct_answers WHERE round_id=?1 AND page_id=?2 AND n=?3)`)
       .bind(row.id, pageId, n, clean, unreadable ? 1 : 0, source, ctx.now).run()
-    : await db.prepare(`UPDATE ref_correct_answers SET text=?4,unreadable=?5,source=?6,revision=revision+1,saved_at=?7
+    : await db.prepare(`UPDATE ref_correct_answers SET text=?4,unreadable=?5,source=?6,revision=revision+1,saved_at=?7,consent_version='${TERMS_VERSION}'
         WHERE round_id=?1 AND page_id=?2 AND n=?3 AND revision=?8`)
       .bind(row.id, pageId, n, clean, unreadable ? 1 : 0, source, ctx.now, revision).run();
   if (result.meta.changes !== 1) throw new HttpError(409, "stale_answer");
@@ -175,8 +175,8 @@ export async function acceptAgreed(ctx: Ctx, roundId: string, pageId: string): P
   const row = await ownRound(ctx, roundId, reviewerId);
   if (row.status !== "open") throw new HttpError(409, "round_closed");
   if (!PAGE_ID.test(pageId)) throw new HttpError(404, "not_found");
-  const result = await ctx.env.DB.prepare(`INSERT INTO ref_correct_answers (round_id,page_id,n,text,unreadable,source,revision,saved_at)
-    SELECT l.round_id,l.page_id,l.n,l.proposed,0,'bulk',1,?3 FROM ref_correct_lines l
+  const result = await ctx.env.DB.prepare(`INSERT INTO ref_correct_answers (round_id,page_id,n,text,unreadable,source,revision,saved_at,consent_version)
+    SELECT l.round_id,l.page_id,l.n,l.proposed,0,'bulk',1,?3,'${TERMS_VERSION}' FROM ref_correct_lines l
     WHERE l.round_id=?1 AND l.page_id=?2 AND l.status='agreed' AND l.language IS NULL AND l.not_on_page = 0
       AND NOT EXISTS (SELECT 1 FROM ref_correct_pages p WHERE p.round_id=l.round_id AND p.page_id=l.page_id AND p.language IS NOT NULL)
       AND NOT EXISTS (SELECT 1 FROM ref_correct_answers a WHERE a.round_id=l.round_id AND a.page_id=l.page_id AND a.n=l.n)`)
@@ -197,7 +197,7 @@ export async function pageLanguage(ctx: Ctx, roundId: string, pageId: string): P
   if (row.status !== "open") throw new HttpError(409, "round_closed");
   if (!PAGE_ID.test(pageId)) throw new HttpError(404, "not_found");
   const language = await languageBody(ctx);
-  const result = await ctx.env.DB.prepare("UPDATE ref_correct_pages SET language=?3, language_at=?4 WHERE round_id=?1 AND page_id=?2")
+  const result = await ctx.env.DB.prepare(`UPDATE ref_correct_pages SET language=?3, language_at=?4, language_consent_version='${TERMS_VERSION}' WHERE round_id=?1 AND page_id=?2`)
     .bind(row.id, pageId, language, ctx.now).run();
   if (result.meta.changes !== 1) throw new HttpError(404, "not_found");
   return json({ language });
@@ -210,7 +210,7 @@ export async function lineLanguage(ctx: Ctx, roundId: string, pageId: string, n:
   if (row.status !== "open") throw new HttpError(409, "round_closed");
   if (!PAGE_ID.test(pageId) || !Number.isSafeInteger(n) || n < 1) throw new HttpError(404, "not_found");
   const language = await languageBody(ctx);
-  const result = await ctx.env.DB.prepare("UPDATE ref_correct_lines SET language=?4, language_at=?5 WHERE round_id=?1 AND page_id=?2 AND n=?3")
+  const result = await ctx.env.DB.prepare(`UPDATE ref_correct_lines SET language=?4, language_at=?5, language_consent_version='${TERMS_VERSION}' WHERE round_id=?1 AND page_id=?2 AND n=?3`)
     .bind(row.id, pageId, n, language, ctx.now).run();
   if (result.meta.changes !== 1) throw new HttpError(404, "not_found");
   return json({ language });
@@ -224,7 +224,7 @@ export async function notOnPage(ctx: Ctx, roundId: string, pageId: string, n: nu
   if (!PAGE_ID.test(pageId) || !Number.isSafeInteger(n) || n < 1) throw new HttpError(404, "not_found");
   const { notOnPage: value } = await readJson(ctx.request);
   if (typeof value !== "boolean") throw new HttpError(400, "invalid_not_on_page");
-  const result = await ctx.env.DB.prepare("UPDATE ref_correct_lines SET not_on_page=?4, not_on_page_at=?5 WHERE round_id=?1 AND page_id=?2 AND n=?3")
+  const result = await ctx.env.DB.prepare(`UPDATE ref_correct_lines SET not_on_page=?4, not_on_page_at=?5, mark_consent_version='${TERMS_VERSION}' WHERE round_id=?1 AND page_id=?2 AND n=?3`)
     .bind(row.id, pageId, n, value ? 1 : 0, ctx.now).run();
   if (result.meta.changes !== 1) throw new HttpError(404, "not_found");
   return json({ notOnPage: value });

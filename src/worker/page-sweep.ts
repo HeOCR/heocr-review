@@ -198,8 +198,8 @@ export async function sweepWrite(c: Ctx, batchId: string, id: number) {
     const checkId = randomId("pc-");
     const inserts = JSON.stringify(rows.filter(r => !r.old_id).map(r => ({ ...identity(r), decision: randomId("hr-") })));
     const [check, lines] = await db.batch([
-      db.prepare(`INSERT INTO page_checks (id,batch_id,item_id,reviewer_id,answer,created_at,decided_on,method)
-        SELECT ?6,?1,?2,?3,?9,?7,?8,'page_sweep'
+      db.prepare(`INSERT INTO page_checks (id,batch_id,item_id,reviewer_id,answer,created_at,decided_on,method,consent_version)
+        SELECT ?6,?1,?2,?3,?9,?7,?8,'page_sweep','${TERMS_VERSION}'
         WHERE ${samePage} AND ${checkFree} AND ${exactWitness}
           AND NOT EXISTS(SELECT 1 FROM proposals p WHERE p.batch_id=?1 AND p.item_id=?2 AND p.active=1 AND ${PASS1_SQL} AND NOT(${lineScope}))`)
         .bind(...base,witness,checkId,now,day,body.action === "finish" ? "complete" : "missing_lines"),

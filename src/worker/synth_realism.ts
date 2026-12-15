@@ -1,3 +1,4 @@
+import { TERMS_VERSION } from "../shared/terms";
 import { TAGS, type RealismQueue, type RealismTrial, type Side } from "../shared/synth_realism";
 import { textProblem, type BatchRecord } from "../tasks/types";
 import { EXPORT_FILE, REALISM_EXPORT_SQL, realismExport, type RealismRow } from "../tasks/synth_realism/export";
@@ -70,7 +71,7 @@ export async function realismChoice(db: D1Database, batch: string, reviewer: str
   if ((choice !== 0 && choice !== 1) || typeof latency_ms !== "number" || !Number.isSafeInteger(latency_ms) || latency_ms < 0 || latency_ms > 86_400_000) {
     throw new HttpError(400, "invalid_decision");
   }
-  await db.prepare(`UPDATE synth_realism_trials SET choice = ?4, chosen_at = ?6,
+  await db.prepare(`UPDATE synth_realism_trials SET choice = ?4, chosen_at = ?6, consent_version = '${TERMS_VERSION}',
       latency_ms = MIN(?5, MAX(0, ?6 - served_at))
     WHERE batch_id = ?1 AND reviewer_id = ?2 AND id = ?3 AND choice IS NULL`)
     .bind(batch, reviewer, trial, choice, latency_ms, now).run();
@@ -84,7 +85,7 @@ export async function realismFeedback(db: D1Database, batch: string, reviewer: s
     (comment !== undefined && comment !== null && textProblem(comment))) throw new HttpError(400, "invalid_decision");
   const row = await requireTrial(db, batch, reviewer, trial);
   if (row.choice === null) throw new HttpError(409, "not_open");
-  await db.prepare(`UPDATE synth_realism_trials SET score = ?4, tags_json = ?5, comment = ?6, completed_at = ?7
+  await db.prepare(`UPDATE synth_realism_trials SET score = ?4, tags_json = ?5, comment = ?6, completed_at = ?7, feedback_consent_version = '${TERMS_VERSION}'
     WHERE batch_id = ?1 AND reviewer_id = ?2 AND id = ?3 AND completed_at IS NULL`)
     .bind(batch, reviewer, trial, score, JSON.stringify(tags), typeof comment === "string" ? comment.trim() || null : null, now).run();
   return { ok: true };

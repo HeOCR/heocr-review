@@ -2,34 +2,54 @@ import { TASK_KINDS, TASK_SET, type TaskCard, type TaskKind, type TaskSummary } 
 import { ApiFailure, get, post } from "../api";
 import { bdi, h, mount } from "../dom";
 import { t } from "../i18n";
+import { icon, type IconName } from "../icons";
+import type { MeResponse } from "../../shared/api";
+import type { RcRoundSummary } from "../../shared/ref-correct";
+import type { HwHome } from "../../shared/hw_rating";
+import { letterPanel } from "./hw-letter";
 import { readingChip, referenceInput } from "./ref-correct";
 import type { ReviewScreen } from "./common";
 
 const api = "/api/public-tasks";
-const minutes: Record<TaskKind,number> = {handwriting:2,glyph:1,pair:2,niqqud:6,correct:4,transcribe:5,verify:1};
-const title = (kind: TaskKind) => kind==="correct" ? t("rc_title") : t(`stream_${kind}`);
+const minutes: Record<TaskKind,number> = {handwriting:2,glyph:1,letter:2,pair:2,niqqud:6,correct:4,transcribe:5,verify:1};
+const title = (kind: TaskKind) => kind==="correct" ? t("hub_reference") : t(`stream_${kind}`);
+const icons: Record<TaskKind,IconName> = {handwriting:"edit",glyph:"pieces",letter:"unreadable",pair:"split",
+  niqqud:"niqqud",correct:"add-line",transcribe:"copy",verify:"exact"};
 
-export function publicTaskList() {
+export function duration(n:number) {
+  return h("span",{class:"hub-minutes"},icon("clock",{sm:true}),n===1?t("hub_one"):t("hub_time",{n}));
+}
+
+export function hubCard(href:string,name:string,ic:IconName,left:number|null,estimate:number) {
+  return h("a",{href,class:"hub-card"},
+    h("span",{class:"hub-symbol"},icon(ic)),h("strong",{},name),
+    h("span",{class:"hub-metrics"},duration(estimate),
+      left===null?null:h("span",{class:"hub-left"},t("hub_left",{n:left.toLocaleString("en-US")}))));
+}
+
+type Round={id:string;kind:TaskKind;n:number};
+type Catalogue={tasks:TaskSummary[];rounds?:Round[];ratingItems?:number};
+export function publicTaskList(me?:MeResponse|null) {
   const root=h("div",{class:"stream-list","aria-live":"polite"},t("loading"));
   async function load() {
     try {
-      const {tasks,rounds,ratings}=await get<{tasks:TaskSummary[];rounds?:{id:string;kind:TaskKind;n:number}[];ratings?:boolean}>(api);
-      const links=TASK_KINDS.flatMap(kind => {
+      const {tasks,rounds,ratingItems}=await get<Catalogue>(api);
+      const links=TASK_KINDS.flatMap<HTMLElement>(kind => {
         const entry=tasks.find(item => item.kind===kind);
         if (!entry?.queued) return [];
         const count=Math.min(TASK_SET,entry.queued);
-        return [h("a",{class:"card pick",href:"#task/"+kind},h("strong",{},title(kind)),
-          h("span",{class:"small"},t("stream_time",{count,minutes:Math.ceil(minutes[kind]*count/TASK_SET)})))];
+        const href="#task/"+kind;
+        const card=hubCard(href,title(kind),icons[kind],entry.queued+entry.reserve,Math.ceil(minutes[kind]*count/TASK_SET));
+        const choices=(rounds??[]).filter(r=>r.kind===kind);
+        if (!choices.length) return [card];
+        const more=h("details",{class:"hub-rounds"},h("summary",{},t("hub_rounds")),
+          ...choices.map(({id,n})=>h("a",{href:href+"/"+id},bdi(id.match(/^hw-(r[0-9]+)-/)?.[1]?.toUpperCase()??id,"ltr"),
+            h("span",{},t("hub_left",{n})))));
+        return [h("div",{class:"hub-group"},card,more)];
       });
-      for (const {id,kind,n} of rounds??[]) {
-        const count=Math.min(TASK_SET,n);
-        const label=id.match(/^hw-(r[0-9]+)-/)?.[1]?.toUpperCase()??id;
-        links.push(h("a",{class:"card pick",href:"#task/"+kind+"/"+id},h("strong",{},title(kind)," · ",bdi(label,"ltr")),
-          h("span",{class:"small"},t("stream_time",{count,minutes:Math.ceil(minutes[kind]*count/TASK_SET)}))));
-      }
-      if (ratings) links.push(h("a",{class:"card pick",href:"#hw"},t("hw_title")));
+      if (ratingItems && !me?.isAdmin) links.push(hubCard("#hw",t("hub_ratings"),"tasks",ratingItems,2));
       mount(root,...links);
-      root.hidden=!links.length;
+      if (!links.length) root.hidden=true;
     } catch {
       mount(root,h("button",{type:"button",class:"act",onclick:load},t("retry")));
     }
@@ -38,10 +58,29 @@ export function publicTaskList() {
   return root;
 }
 
+/** Assigned lists are fetched only for the current authorized account. */
+export function assignedCards(me:MeResponse) {
+  const group=h("div",{class:"stream-list hub-assigned"});
+  const load=async(href:string,name:string,ic:IconName,estimate:number,getCount:()=>Promise<number>)=>{
+    let n:number|null=null;
+    try { n=await getCount(); } catch { /* Preserve access if the count request fails. */ }
+    const card=hubCard(href,name,ic,n,estimate);
+    if(n===null) card.querySelector(".hub-metrics")?.append(h("span",{},t("hub_unknown")));
+    group.append(card);
+  };
+  if(me.refCorrect) void load("#rc",t("hub_rc"),"edit",minutes.correct,async()=>
+    (await get<{rounds:RcRoundSummary[]}>("/api/ref-correct")).rounds
+    .reduce((sum,r)=>sum+(r.status==="open"?Math.max(0,r.lines-r.reviewed):0),0));
+  if(me.isAdmin) void load("#hw",t("hub_ratings"),"tasks",2,async()=>
+    (await get<HwHome>("/api/hw-rating")).sessions
+    .reduce((sum,s)=>sum+(s.status==="open"?Math.max(0,s.total-s.completed):0),0));
+  return group;
+}
+
 export function publicTaskView(kind: TaskKind, signedOut: () => void, round?:string): ReviewScreen {
   const root=h("section",{class:"rc stream-task"});
   let disposed=false, busy=false, done=0;
-  const back=()=>h("a",{href:"#open"},t("all_tasks"));
+  const back=()=>h("a",{href:"#tasks"},t("all_tasks"));
   function finish(more:boolean) {
     mount(root,h("h1",{},title(kind)),h("p",{role:"status"},t(more?"stream_done":"no_tasks_left")),
       ...(more?[h("button",{class:"act primary",onclick:()=>{done=0;void load();}},t("stream_more"))]:[]),back());
@@ -63,7 +102,8 @@ export function publicTaskView(kind: TaskKind, signedOut: () => void, round?:str
     busy=false;
     const notice=h("p",{role:"status"});
     const box=h("div",{class:"card stream-item"});
-    async function send(answer:string|null) {
+    let refreshLetter: (() => void) | undefined;
+    async function send(answer:unknown) {
       if (busy || disposed) return;
       busy=true;
       const fields=box.querySelectorAll<HTMLButtonElement|HTMLTextAreaElement>("button,textarea");
@@ -79,12 +119,31 @@ export function publicTaskView(kind: TaskKind, signedOut: () => void, round?:str
         if (e instanceof ApiFailure && e.status===409) return void load();
         notice.textContent=t(e instanceof ApiFailure && e.status===400?"stream_invalid":"sr_retry");
         fields.forEach(control=>{control.disabled=false;});
+        refreshLetter?.();
         busy=false;
       }
     }
     const button=(label:string,value:string|null)=>h("button",{class:"act",type:"button",onclick:()=>void send(value)},label);
     const images=task.images.map((src,i)=>h("img",{src,alt:t("stream_image",{n:i+1})}));
     const k=task.kind;
+    if (k==="letter") {
+      const buttons: HTMLButtonElement[] = [];
+      const picker = letterPanel(images[0]!, buttons, value => void send(value.skip ? null : value));
+      refreshLetter = picker.refresh;
+      const ready = () => {
+        if (disposed || busy) return;
+        buttons.forEach(button => { button.disabled = false; });
+        picker.refresh();
+      };
+      images[0]!.onload = ready;
+      images[0]!.onerror = () => mount(notice, h("button", { class:"act", onclick:load }, t("retry")));
+      if (images[0]!.complete && images[0]!.naturalWidth) ready();
+      box.append(picker.panel, notice);
+      if (task.attribution) box.append(h("small", { dir:"auto" }, task.attribution));
+      mount(root, h("span",{class:"small"},t("stream_progress",{n:done+1,total:TASK_SET})),
+        box, h("p",{class:"small"},t("stream_checks")), back());
+      return;
+    }
     const question=k==="pair"?"hw_pair_q":k==="verify"?"stream_verify_q":k==="transcribe"?"stream_copy":
       k==="correct" || k==="niqqud"?"stream_fix":"hw_score_q";
     box.append(h("h2",{},t(question)));

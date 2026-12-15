@@ -1,3 +1,4 @@
+import { linePolicy } from "../../src/worker/contributor";
 import { env } from "cloudflare:workers";
 import { expect, it } from "vitest";
 import { captureModes, CONTRIBUTOR_API, requiredPrintModes, type ContributorProfile } from "../../src/shared/contributor";
@@ -158,9 +159,10 @@ async function fixture(label: string, customize?: (manifest: Manifest) => void |
         ...(opts.body?{"content-type":"application/json"}:{}),...(opts.ok?{"x-contributor-privacy":"confirmed"}:{}),
         ...(opts.reference?{"x-contributor-reference":opts.reference}:{})},
       body:opts.image??(opts.body?JSON.stringify(opts.body):undefined)}),{...settings,...opts.env},exec);
+  const policy=manifest.writers[0]!.tasks.some(t=>t.kind==="line") ? await linePolicy(manifest.policy) : manifest.policy;
   const consent=(role:"guardian"|"assent",override:Record<string,unknown>={})=>req(role==="guardian"?guardian:writer,path+"/consent",
-    {body:{version:manifest.policy.version,sha256:manifest.policy[role].en.sha256,lang:"en",accept:true,...override}});
-  return {manifest,settings,req,consent,path,writer,guardian,stranger,second,proposal,draft,bucket,fields,referenceSha256,referenceKey};
+    {body:{version:policy.version,sha256:policy[role].en.sha256,lang:"en",accept:true,...override}});
+  return {manifest,policy,settings,req,consent,path,writer,guardian,stranger,second,proposal,draft,bucket,fields,referenceSha256,referenceKey};
 }
 
 it("gates each queue, assets, legacy review and all writes on assigned guardian and writer consent",async()=>{
@@ -178,6 +180,9 @@ it("gates each queue, assets, legacy review and all writes on assigned guardian 
   expect(await read()).toMatchObject({state:"guardian",queues:[]});
   expect((await f.req(f.writer,f.path+"/tasks/photo0/sheet")).status).toBe(404);
   expect((await f.consent("assent")).status).toBe(404);
+  expect(f.policy.guardian.en.text).toContain("CC0 1.0");
+  expect(f.policy.assent.he.text).toContain("CC0 1.0");
+  expect((await f.consent("guardian",{version:f.manifest.policy.version,sha256:f.manifest.policy.guardian.en.sha256})).status).toBe(409);
   expect((await f.consent("guardian",{sha256:"2".repeat(64)})).status).toBe(409);
   expect((await f.consent("guardian")).status).toBe(200);
   expect(await read()).toMatchObject({state:"assent",queues:[]});
@@ -202,8 +207,8 @@ it("gates each queue, assets, legacy review and all writes on assigned guardian 
   expect((await saved.json<ContributorProfile>()).queues.find(q=>q.kind==="line")).toMatchObject({done:1,next:null});
   expect(await env.DB.prepare(`SELECT policy_version,policy_licence,guardian_sha256,assent_sha256
     FROM contributor_submissions WHERE writer_id=? AND task_id='line'`).bind(writerKey).first()).toEqual({
-    policy_version:f.manifest.policy.version,policy_licence:"cc0_open",
-    guardian_sha256:f.manifest.policy.guardian.en.sha256,assent_sha256:f.manifest.policy.assent.en.sha256,
+    policy_version:f.policy.version,policy_licence:"cc0_open",
+    guardian_sha256:f.policy.guardian.en.sha256,assent_sha256:f.policy.assent.en.sha256,
   });
 });
 

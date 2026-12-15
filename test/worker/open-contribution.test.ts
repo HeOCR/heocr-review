@@ -55,6 +55,8 @@ it("lets consented users rate the admitted bytes only and retains excluded answe
   await env.TRAIN_CAPTURE_MEDIA!.put(key,bytes);
   const path = "/api/hw-rating/s/open-round/t/1/answer";
   expect((await request(volunteer,path,{revision:0,latency_ms:1,value:4},settings)).status).toBe(200);
+  expect(await env.DB.prepare("SELECT consent_version,licence FROM public_rating_export WHERE rater_id=?")
+    .bind(id).first()).toEqual({consent_version:OPEN_CONSENT_VERSION,licence:"CC0-1.0"});
   expect((await request(admin,`/api/hw-rating/raters/${id}`,{},settings,"DELETE")).status).toBe(200);
   expect((await request(volunteer,asset,undefined,settings)).status).toBe(404);
   expect(await env.DB.prepare("SELECT value FROM hw_rating_answers WHERE rater_id=?").bind(id).first("value")).toBe(4);

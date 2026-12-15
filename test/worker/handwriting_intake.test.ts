@@ -83,8 +83,9 @@ async function fixture() {
     return "/pages/" + page + "/versions/" + row;
   };
   const review = async (who: { cookie: string }) => {
-    await json(route("/review/consent", who, { agree: true, language: "en", version: config.readerConsent.en.version,
-      sha256: config.readerConsent.en.sha256 }));
+    const {consent} = await json<{consent:{version:string;sha256:string;text:string}}>(route("/review/consent?lang=en",who));
+    expect(consent.text).toContain("CC0 1.0");
+    await json(route("/review/consent", who, { agree: true, language: "en", version: consent.version, sha256: consent.sha256 }));
   };
   const prepare = async (pair: string, image = original, replaces: string | null = null) => {
     const originalSha = await sha(bytes(image));
