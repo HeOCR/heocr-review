@@ -15,16 +15,25 @@ const origin = "http://localhost";
 const bucket = env.TRAIN_CAPTURE_MEDIA!;
 const flags = { OPEN_CONTRIBUTION_ENABLED: "1", RATERS_HW_ONLY: "1" };
 const lineFixture = Array.from({ length: 32 }, (_, i) => `חתול דמיוני צייר ענן ${i + 1}`);
-const prompts: NotebookPrompt[] = ["cloud", "garden"].map(id => ({ id, title: { he: "טקסט דמיוני", en: id },
-  source: { edition: "invented fixture", url: "https://example.invalid/text", rights: "public-domain",
-    artifactSha256: "a".repeat(64), location: "1–32" }, lines: lineFixture }));
+const prompts: NotebookPrompt[] = ["story", "poem"].flatMap(genre =>
+  Array.from({length:3}, (_, i) => ({ page_id:genre + i, genre, title:"טקסט דמיוני", author:"מחבר דמיוני",
+    source: { edition:"invented fixture", rights:"public-domain" }, lines:lineFixture })));
 
 async function stage(sources = prompts, split = "TRAIN", admittedPin?: string) {
-  const manifest = JSON.stringify({ schema: "heocr.notebook_catalog.v1", split, public: true, prompts: sources });
-  const catalogSha256 = await hash(manifest);
-  const admission = JSON.stringify({ schema: "heocr.notebook_admission.v1", manifest_sha256: admittedPin ?? catalogSha256, origin: "train_pd" });
+  const catalogSha256 = await hash(JSON.stringify(sources));
+  const genres = [...new Set(sources.map(p => p.genre))].map(id => ({id,title:{he:id,en:id}}));
+  const blocks = await Promise.all(genres.map(async ({id:genre}) => {
+    const pages = sources.filter(p => p.genre === genre);
+    const bytes = JSON.stringify(pages), sha256 = await hash(bytes);
+    await bucket.put(`${contributorRoot}notebook/blocks/${sha256}.json`, bytes);
+    return {genre,sha256,ids:pages.map(p => p.page_id)};
+  }));
+  const index = JSON.stringify({schema:"heocr.notebook_index.v2", manifest_sha256:catalogSha256, split, public:true, genres, blocks});
+  const indexSha256 = await hash(index);
+  const admission = JSON.stringify({schema:"heocr.notebook_admission.v2",manifest_sha256:admittedPin ?? catalogSha256,
+    index_sha256:indexSha256,origin:"train_pd",scope:"writer_prompt_catalog_only"});
   const admissionSha256 = await hash(admission);
-  await bucket.put(`${contributorRoot}notebook/catalogs/${catalogSha256}.json`, manifest);
+  await bucket.put(`${contributorRoot}notebook/indexes/${indexSha256}.json`, index);
   await bucket.put(`${contributorRoot}notebook/admissions/${admissionSha256}.json`, admission);
   return { NOTEBOOK_CATALOG_SHA256: catalogSha256, NOTEBOOK_ADMISSION_SHA256: admissionSha256 };
 }
@@ -52,13 +61,16 @@ it("gates the exact TRAIN prompts and keeps page codes, photo receipts and conse
   expect((await call(settings, alice, NOTEBOOK_API)).headers.get("cache-control")).toBe("private, no-store");
   const entry = await call(settings, guest, "/write/notebook?lang=en");
   expect(entry.headers.get("location")).toBe("/app/?lang=en#notebook");
+  expect((await call(settings, guest, "/write/print?lang=en&size=10")).headers.get("location")).toBe("/app/?lang=en#print-handwriting/10");
+  expect((await call(settings, guest, "/write")).headers.get("location")).toBe("/app/?lang=he#print-handwriting");
   const issue = () => call(settings, alice, `${NOTEBOOK_API}/pages`,
-    { promptId: "cloud", catalogSha256: settings.NOTEBOOK_CATALOG_SHA256 });
+    { genre:"story", mode:"notebook", count:1, catalogSha256: settings.NOTEBOOK_CATALOG_SHA256 });
   const [firstIssue, duplicateIssue] = await Promise.all([issue(), issue()]);
   expect(firstIssue.status).toBe(200);
   expect(duplicateIssue.status).toBe(200);
-  const page = await firstIssue.json<NotebookPage>();
-  expect(await duplicateIssue.json()).toEqual(page);
+  const page = (await firstIssue.json<NotebookPage[]>())[0]!;
+  expect(page.genre).toBe("story");
+  expect((await duplicateIssue.json<NotebookPage[]>())[0]!.page_id).not.toEqual(page.page_id);
   expect(page.lines).toEqual(lineFixture);
   const pagePath = `${NOTEBOOK_API}/pages/${page.code}`, photo = photoFixture("jpg");
   expect((await call(settings, bob, pagePath)).status).toBe(404);
@@ -75,10 +87,59 @@ it("gates the exact TRAIN prompts and keeps page codes, photo receipts and conse
   const stored = await bucket.head(`${quarantinePrefix(writerId)}notebook/${page.code}.jpg`);
   const persisted = await env.DB.prepare("SELECT manifest_json FROM notebook_pages WHERE code=?").bind(page.code).first<string>("manifest_json");
   expect(JSON.parse(persisted!)).toMatchObject({ split: "TRAIN", page, consent: { version: OPEN_CONSENT_VERSION } });
-  expect(stored?.customMetadata).toMatchObject({ screening: "pending", expectedLines: "32", detectedLines: "13",
+  expect(stored?.customMetadata).toMatchObject({ page_id:page.page_id, mode:"notebook", screening: "pending", expectedLines: "32", detectedLines: "13",
     manifestSha256: await hash(persisted!), sha256: await hash(new Uint8Array(sanitizePhoto(photo, true).bytes)) });
   await env.DB.prepare("UPDATE contributor_enrolments SET withdrawn_at='2026-12-14' WHERE writer_id=?").bind(writerId).run();
   expect((await upload()).status).toBe(404);
+});
+
+it("never reissues a writer’s page across modes, mixed, races or catalog revisions", async () => {
+  const client = new Client();
+  await client.signIn("catalog-v2");
+  let settings = await stage();
+  await call(settings, client, "/api/me/open-consent", agree);
+  const issue = (genre:string, count = 1, mode = "print") => call(settings, client, NOTEBOOK_API + "/pages",
+    {genre, mode, count, catalogSha256:settings.NOTEBOOK_CATALOG_SHA256});
+  expect((await issue("bogus")).status).toBe(404);
+  expect((await issue("story", 5)).status).toBe(409);
+  const pack = await (await issue("story",2)).json<NotebookPage[]>();
+  expect(pack).toHaveLength(2);
+  expect(pack.every(p => p.genre === "story" && p.mode === "print")).toBe(true);
+  expect(await (await call(settings,client,NOTEBOOK_API + "/pages/" + pack[0]!.code)).json()).toEqual(pack[0]);
+  const upload = await call(settings,client,NOTEBOOK_API + "/pages/" + pack[1]!.code + "/photo",photoFixture("jpg"),
+    {"x-notebook-privacy":"confirmed"});
+  expect(upload.status).toBe(201);
+  const next = await Promise.all([issue("story"), issue("story",1,"notebook")]);
+  expect(next.map(r => r.status).sort()).toEqual([200,409]);
+  const final = await next.find(r => r.status === 200)!.json<NotebookPage[]>();
+  expect(new Set([...pack,...final].map(p => p.page_id)).size).toBe(3);
+  settings = await stage([...prompts].reverse());
+  expect((await issue("story")).status).toBe(409);
+  const mixed = await (await issue("mixed",2)).json<NotebookPage[]>();
+  expect(mixed.map(p => p.genre)).toEqual(["poem","poem"]);
+  expect((await issue("mixed")).status).toBe(200);
+  expect((await issue("mixed")).status).toBe(409);
+});
+
+it("refuses duplicate IDs, retired catalogs, damaged blocks and old PDF issuance", async () => {
+  const client = new Client();
+  await client.signIn("catalog-invalid");
+  const settings = await stage();
+  await call(settings,client,"/api/me/open-consent",agree);
+  expect((await call(await stage([...prompts,prompts[0]!]),client,NOTEBOOK_API)).status).toBe(404);
+  const key = (pin:string) => `${contributorRoot}notebook/admissions/${pin}.json`;
+  const retired = JSON.stringify({schema:"heocr.notebook_admission.v1",manifest_sha256:settings.NOTEBOOK_CATALOG_SHA256,origin:"train_pd"});
+  const old = await hash(retired);
+  await bucket.put(key(old), retired);
+  expect((await call({...settings,NOTEBOOK_ADMISSION_SHA256:old},client,NOTEBOOK_API)).status).toBe(404);
+  const sha = await hash(JSON.stringify(prompts.filter(p => p.genre === "story")));
+  await bucket.put(`${contributorRoot}notebook/blocks/${sha}.json`, "[]");
+  expect((await call(settings,client,NOTEBOOK_API+"/pages",{genre:"story",count:1,mode:"notebook",
+    catalogSha256:settings.NOTEBOOK_CATALOG_SHA256})).status).toBe(404);
+  expect((await call(settings,client,"/contribute?package=W-05-01")).status).toBe(410);
+  expect((await call(settings,client,"/api/contribute/upload",{},{"x-contrib-package":"W-05-01"})).status).toBe(410);
+  expect((await call(settings,client,"/api/write/pdf")).ok).toBe(false);
+  expect((await call(settings,client,"/api/write/issue",{})).ok).toBe(false);
 });
 
 it("estimates invented ink bands without counting full-width notebook rules", () => {

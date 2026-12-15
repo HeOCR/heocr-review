@@ -95,10 +95,12 @@ it("starts a TRAIN writing assignment with the same consent and admits no unappr
   expect(result.status).toBe(200);
   const profile = await result.json<{state:string;queues:{kind:string;next:{sheet:string;fields?:unknown}}[]}>();
   expect(profile.state).toBe("ready");
+  expect(profile.queues.map(q => q.kind)).toEqual(["form"]);
   const url = profile.queues[0]!.next.sheet;
+  expect((await request(volunteer,url.replace(formPage,"COPY-01"),undefined,settings)).status).toBe(404);
   expect(new TextDecoder().decode(await (await request(volunteer,url,undefined,settings)).arrayBuffer())).toBe(sheet);
   expect((await request(volunteer,url,undefined,{})).status).toBe(404);
-  const form = profile.queues[1]!;
+  const form = profile.queues[0]!;
   expect(form).toMatchObject({kind:"form",next:{fields:[{id:"id",value:"000000001"}]}});
   const upload = (privacy: string) => handle(new Request(origin+form.next.sheet.replace(/\/sheet$/,"/submit"),{method:"POST",
     headers:{origin,cookie:volunteer.cookie,"x-contributor-reference":referenceSha256,"x-contributor-privacy":privacy},

@@ -14,7 +14,7 @@ export function addPublicHwPrivacy(response: Response) {
   return new HTMLRewriter().on("#public-handwriting-privacy-he", {
     element(element) {
       element.removeAttribute("hidden");
-      element.setInnerContent(`<strong>${escape(copy.title)}</strong> ${escape(copy.privacy)} ${escape(copy.uploadPolicy)}
+      element.setInnerContent(`<strong>חבילות כתיבה קודמות ללא כניסה לחשבון</strong> ${escape(copy.privacy)} ${escape(copy.uploadPolicy)}
         ${escape(copy.addressLimit)} ${escape(copy.withdrawal)} <a dir="ltr" href="mailto:${escape(address)}">${escape(address)}</a>.
         <strong>${escape(copy.irreversible)}</strong>`, { html: true });
     },
