@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { expect, it } from "vitest";
 import { OPEN_CONSENT_VERSION, openConsentHash } from "../../src/shared/open-contribution";
+import { HW_EXPORT_SQL } from "../../src/tasks/hw_rating/schema";
 import { taskObject, type TaskCard } from "../../src/shared/public-tasks";
 import { hash } from "../../src/worker/contributor/config";
 import { handle } from "../../src/worker/index";
@@ -152,4 +153,42 @@ it("requires a fresh receipt on the first new answer and never upgrades an old a
   expect(result.results).toEqual([{consent_version:OPEN_CONSENT_VERSION,licence:"CC0-1.0",owner_dedication:"owner-cc0-2026-12-15"}]);
   await env.DB.prepare("UPDATE public_task_rounds SET public=0").run();
   expect(await env.DB.prepare("SELECT 1 FROM public_task_export WHERE item=?").bind(id).first()).toBeNull();
+});
+
+it("streams only admitted blind letters and bases consensus on identification, keeping scores and flags",async()=>{
+  const round="letters-fresh", sha=await hash("ink"), pin="e".repeat(64), item="f".repeat(64);
+  const media=JSON.stringify([{offset:0,length:3,sha256:sha}]);
+  await env.TRAIN_CAPTURE_MEDIA!.put(taskObject(pin),"ink");
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO hw_rating_sessions(id,title,manifest_sha256,status,trials,imported_at,public) VALUES (?,'fixture',?,'open',1,'today',0)").bind(round,pin),
+    env.DB.prepare(`INSERT INTO hw_rating_items(session_id,item_id,unit,r2_key,content_type,sha256,meta_json)
+      VALUES (?,'x','glyph',?,'image/png',?,?)`).bind(round,`public-contribution/rating/${round}/${sha}.png`,sha,
+        JSON.stringify({synthetic:true,split:"train",target:"ל",source_id:"private-key"})),
+    env.DB.prepare("INSERT INTO hw_rating_trials(session_id,position,trial_id,kind,unit,item_a,blind_letter) VALUES (?,1,'a','score','glyph','x',1)").bind(round),
+    env.DB.prepare("INSERT INTO public_task_rounds(id,manifest_sha256,bundle_sha256,total,rating_manifest_sha256) VALUES (?,?,?,1,?)").bind(round,pin,pin,pin),
+    env.DB.prepare("INSERT INTO public_task_items(id,round_id,kind,media,positions,synthetic,origin) VALUES (?,?,'glyph',?,'[1]',1,'synthetic')").bind(item,round,media),
+    env.DB.prepare("UPDATE public_task_rounds SET admission_sha256=? WHERE id=?").bind(pin,round),
+  ]);
+  const a=await person("glyph-a"), b=await person("glyph-b");
+  const get=(c:Client)=>request(c,path+"/letter/next?round="+round);
+  expect(await (await get(a.c)).json()).toEqual({task:null});
+  await env.DB.prepare("UPDATE hw_rating_sessions SET public=1,public_admission_sha256=? WHERE id=?").bind(pin,round).run();
+  expect(await (await request(a.c,path)).json()).toMatchObject({tasks:[{kind:"letter",queued:1,reserve:0}]});
+  const first=(await (await get(a.c)).json<{task:TaskCard}>()).task;
+  expect(first.kind).toBe("letter");
+  expect(JSON.stringify(first)).not.toMatch(/private-key|target|ל|synthetic/);
+  const submit=(c:Client,t:TaskCard,answer:unknown)=>request(c,path+"/"+t.id+"/answer",{ticket:t.ticket,answer});
+  expect((await submit(a.c,first,"4")).status).toBe(400);
+  const letter={identification:"ע",flags:["extra_stroke"]};
+  expect((await submit(a.c,first,{value:6,letter})).status).toBe(400);
+  expect((await submit(a.c,first,{value:2,letter})).status).toBe(200);
+  expect(await (await get(a.c)).json()).toEqual({task:null});
+  const second=(await (await get(b.c)).json<{task:TaskCard}>()).task;
+  expect((await submit(b.c,second,{value:5,letter:{...letter,flags:[]}})).status).toBe(200);
+  expect(await env.DB.prepare("SELECT consent_version,kind,realism FROM public_task_export WHERE item=? AND rater_id=?")
+    .bind(item,a.who).first()).toEqual({consent_version:OPEN_CONSENT_VERSION,kind:"letter",realism:2});
+  const {results}=await env.DB.prepare(HW_EXPORT_SQL).bind(round).all();
+  expect(results).toHaveLength(2);
+  expect(results).toContainEqual(expect.objectContaining({rater_id:a.who,value:2,letter_json:JSON.stringify(letter),kind:"letter"}));
+  expect(await env.DB.prepare("SELECT COUNT(*) n FROM public_task_due WHERE id=?").bind(item).first("n")).toBe(0);
 });

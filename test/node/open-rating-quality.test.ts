@@ -42,3 +42,18 @@ it("admits DEV labels and requires visible CC BY credit while refusing unsupport
   expect(publicOrigin("cc_by","train",undefined)).toBe(false);
   expect(publicOrigin("cc_by","dev","Example artist · https://creativecommons.org/licenses/by/4.0/")).toBe(true);
 });
+
+it("requires synthetic admission as well as a synthetic declaration for blind letters", () => {
+  const item = {item_id:"a",path:"images/a.png",unit:"glyph" as const,sha256:sha("a"),
+    meta:{task:"blind_letter",synthetic:true,split:"train",target:"ם",source_id:"fresh"}};
+  const round = {schema:"hw_rating_manifest.v1" as const,session_id:"letters",title:"fixture",items:[item],
+    trials:[{trial_id:"t",kind:"letter" as const,item_a:"a"}]};
+  const pin = sha(JSON.stringify(round));
+  const check = (origin: string) => {
+    const body = JSON.stringify({schema:"heocr.public_round_admission.v1",session_id:round.session_id,
+      manifest_sha256:pin,items:{a:{sha256:item.sha256,origin,attribution:"Study credit"}}});
+    return readPublicAdmission(Buffer.from(body),sha(body),round,pin);
+  };
+  expect(check("synthetic")).toBe("Study credit");
+  expect(() => check("train_pd")).toThrow(/admit every image/);
+});

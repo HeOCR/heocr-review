@@ -1,4 +1,5 @@
 {
+  "stream_letter":["זיהוי אותיות וספרות בכתב יד סינתטי","Identify synthetic handwritten letters and digits"],
   "stream_handwriting":["דירוג כתב יד שנוצר במחשב","Rate synthetic handwriting"],
   "stream_glyph":["דירוג אותיות בכתב יד","Rate handwritten letters"],
   "stream_pair":["השוואה בין שתי גרסאות של כתב יד","Compare two handwriting samples"],

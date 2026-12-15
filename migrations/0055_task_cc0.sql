@@ -126,12 +126,13 @@ CREATE TRIGGER clear_text_on_delete AFTER DELETE ON public_task_votes BEGIN
 END;
 DROP VIEW public_task_export;
 CREATE VIEW public_task_export AS
- SELECT i.round_id,i.kind,v.item,v.rater_id,v.answer,i.positions,r.split,
+ SELECT i.round_id,x.kind,v.item,v.rater_id,v.answer,i.positions,r.split,v.realism,v.letter_json,
    o.reviewer_id IS NOT NULL AS owner_answer,
    CASE WHEN o.reviewer_id IS NOT NULL AND i.origin IN ('synthetic','train_pd','train_cc0')
      THEN 'owner-cc0-2026-12-15' END AS owner_dedication,
    v.consent_version,'CC0-1.0' AS licence,'train' AS allowed_use
  FROM public_task_votes v JOIN public_task_items i ON i.id=v.item
+ JOIN public_stream_items x ON x.id=i.id
  JOIN public_task_rounds r ON r.id=i.round_id
  LEFT JOIN review_owner_accounts o ON o.reviewer_id=v.rater_id
  WHERE r.public=1 AND r.admission_sha256 IS NOT NULL AND r.split='train'
@@ -142,7 +143,9 @@ CREATE VIEW public_task_export AS
  AND v.consent_version IN ('2026-12-14-v1','2026-12-15-v2')
  AND NOT EXISTS(SELECT 1 FROM hw_rater_drops d WHERE d.rater_id=v.rater_id)
  AND ((i.kind='verify' AND v.answer IN ('yes','no'))
-    OR (i.kind IN ('handwriting','glyph') AND v.answer IN ('1','2','3','4','5'))
+    OR (x.kind='letter' AND v.realism BETWEEN 1 AND 5 AND (v.answer='unreadable' OR
+      (length(v.answer)=1 AND v.answer GLOB '[א-ת0-9]')))
+    OR (x.kind IN ('handwriting','glyph') AND v.answer IN ('1','2','3','4','5'))
     OR (i.kind='pair' AND v.answer IN ('a','b','tie'))
     OR (i.kind IN ('correct','transcribe','niqqud') AND EXISTS(SELECT 1 FROM public_text_clearance c
       WHERE c.item=v.item AND c.rater_id=v.rater_id AND c.answered_at=v.answered_at)));

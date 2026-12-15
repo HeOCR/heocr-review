@@ -479,3 +479,31 @@ it("keeps historical OCR-review grants scoped to their assigned round", async ()
   expect(await env.DB.prepare("SELECT session_id FROM hw_rater_rounds WHERE reviewer_id=?1").bind(f.benId).all())
     .toMatchObject({ results: [{ session_id: round }] });
 });
+
+it("keeps glyph targets private and saves both choices atomically through retry, undo and skip", async () => {
+  const { request, state } = await fixture();
+  await env.DB.prepare("UPDATE hw_rating_trials SET blind_letter=1 WHERE session_id=?1 AND position=2").bind(session).run();
+  await env.DB.prepare("UPDATE hw_rating_items SET meta_json=?1 WHERE session_id=?2 AND item_id='g2'")
+    .bind(JSON.stringify({ task: "blind_letter", target: "ף", synthetic: true }), session).run();
+  const answer = (position: number, body: object) => request(base + "/t/" + position + "/answer", { body: { revision: 0, latency_ms: 100, ...body } });
+  const payload = { value: 4, letter: { identification: "פ", flags: ["extra_stroke", "printed"] } };
+  expect((await answer(1, payload)).status).toBe(400);
+  const before = await state(answer(1, { value: 0 }));
+  expect(before.current).toMatchObject({ kind: "letter", prompt: null });
+  expect(JSON.stringify(before)).not.toMatch(/ף|synthetic|target/);
+  for (const bad of [{ value: 3 }, { letter: payload.letter }, { ...payload, value: 0 },
+    { ...payload, flag: true }, { ...payload, skip: true }, { value: 3, letter: { identification: "ab", flags: [] } },
+    { value: 3, letter: { identification: "1", flags: ["printed", "printed"] } },
+    { value: 3, letter: { identification: "א", flags: ["unknown"] } }]) {
+    expect((await answer(2, bad)).status).toBe(400);
+  }
+  expect((await state(answer(2, payload))).completed).toBe(2);
+  expect((await state(answer(2, payload))).completed).toBe(2);
+  const rows = (await env.DB.prepare(HW_EXPORT_SQL).bind(session).all<HwExportRow>()).results;
+  expect(hwExport({ id: session, title: "", manifest_sha256: sha(1), trials: 3 }, rows, [], "").answers[1])
+    .toMatchObject({ kind: "letter", score: 4, letter: payload.letter });
+  await state(request(base + "/t/2/undo", { body: { revision: 1 } }));
+  expect((await state(answer(2, { revision: 2, skip: true }))).completed).toBe(2);
+  expect(await env.DB.prepare("SELECT letter_json, value, skipped FROM hw_rating_answers WHERE position=2").first())
+    .toEqual({ letter_json: null, value: null, skipped: 1 });
+});

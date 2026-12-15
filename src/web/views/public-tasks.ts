@@ -2,11 +2,12 @@ import { TASK_KINDS, TASK_SET, type TaskCard, type TaskKind, type TaskSummary } 
 import { ApiFailure, get, post } from "../api";
 import { bdi, h, mount } from "../dom";
 import { t } from "../i18n";
+import { letterPanel } from "./hw-letter";
 import { readingChip, referenceInput } from "./ref-correct";
 import type { ReviewScreen } from "./common";
 
 const api = "/api/public-tasks";
-const minutes: Record<TaskKind,number> = {handwriting:2,glyph:1,pair:2,niqqud:6,correct:4,transcribe:5,verify:1};
+const minutes: Record<TaskKind,number> = {handwriting:2,glyph:1,letter:2,pair:2,niqqud:6,correct:4,transcribe:5,verify:1};
 const title = (kind: TaskKind) => kind==="correct" ? t("rc_title") : t(`stream_${kind}`);
 
 export function publicTaskList() {
@@ -63,7 +64,8 @@ export function publicTaskView(kind: TaskKind, signedOut: () => void, round?:str
     busy=false;
     const notice=h("p",{role:"status"});
     const box=h("div",{class:"card stream-item"});
-    async function send(answer:string|null) {
+    let refreshLetter: (() => void) | undefined;
+    async function send(answer:unknown) {
       if (busy || disposed) return;
       busy=true;
       const fields=box.querySelectorAll<HTMLButtonElement|HTMLTextAreaElement>("button,textarea");
@@ -79,12 +81,31 @@ export function publicTaskView(kind: TaskKind, signedOut: () => void, round?:str
         if (e instanceof ApiFailure && e.status===409) return void load();
         notice.textContent=t(e instanceof ApiFailure && e.status===400?"stream_invalid":"sr_retry");
         fields.forEach(control=>{control.disabled=false;});
+        refreshLetter?.();
         busy=false;
       }
     }
     const button=(label:string,value:string|null)=>h("button",{class:"act",type:"button",onclick:()=>void send(value)},label);
     const images=task.images.map((src,i)=>h("img",{src,alt:t("stream_image",{n:i+1})}));
     const k=task.kind;
+    if (k==="letter") {
+      const buttons: HTMLButtonElement[] = [];
+      const picker = letterPanel(images[0]!, buttons, value => void send(value.skip ? null : value));
+      refreshLetter = picker.refresh;
+      const ready = () => {
+        if (disposed || busy) return;
+        buttons.forEach(button => { button.disabled = false; });
+        picker.refresh();
+      };
+      images[0]!.onload = ready;
+      images[0]!.onerror = () => mount(notice, h("button", { class:"act", onclick:load }, t("retry")));
+      if (images[0]!.complete && images[0]!.naturalWidth) ready();
+      box.append(picker.panel, notice);
+      if (task.attribution) box.append(h("small", { dir:"auto" }, task.attribution));
+      mount(root, h("span",{class:"small"},t("stream_progress",{n:done+1,total:TASK_SET})),
+        box, h("p",{class:"small"},t("stream_checks")), back());
+      return;
+    }
     const question=k==="pair"?"hw_pair_q":k==="verify"?"stream_verify_q":k==="transcribe"?"stream_copy":
       k==="correct" || k==="niqqud"?"stream_fix":"hw_score_q";
     box.append(h("h2",{},t(question)));

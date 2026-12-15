@@ -7,6 +7,7 @@
  */
 import { chmodSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { letterReport } from "../src/tasks/hw_rating/letters";
 import { HW_BATCHES_SQL, HW_EXPORT_SQL, HW_EXPORT_WITH_NOTES_SQL, OCR_EXPORT_SQL, devReferenceCorrections, hwExport,
   ocrReviewExport, type HwBatchRow, type HwExportRow, type OcrExportRow } from "../src/tasks/hw_rating/schema";
 import type { HwMode } from "../src/shared/hw_rating";
@@ -42,7 +43,19 @@ function main() {
     JOIN hw_rating_trials t ON t.session_id=a.session_id AND t.position=a.position
     LEFT JOIN owner_cc0_ratings o ON o.session_id=a.session_id AND o.position=a.position AND o.rater_id=a.rater_id
     LEFT JOIN hw_rater_drops d ON d.rater_id=a.rater_id
-    WHERE a.session_id=${lit(session)} AND (a.answered_at IS NOT NULL OR a.note IS NOT NULL) ORDER BY a.rater_id,a.position`);
+    WHERE a.session_id=${lit(session)} AND (a.answered_at IS NOT NULL OR a.note IS NOT NULL)
+    UNION ALL
+    SELECT v.rater_id,t.item_a,NULL,NULL,NULL,t.position,v.consent_version,NULL,
+      CASE WHEN i.synthetic=1 AND r.split='train' AND EXISTS(SELECT 1 FROM review_owner_accounts WHERE reviewer_id=v.rater_id)
+        THEN 'owner-cc0-2026-12-15' END,
+      CASE WHEN t.blind_letter=1 THEN v.realism ELSE CAST(v.answer AS INTEGER) END,
+      0,v.answer IS NULL,v.answered_at,d.dropped_at
+    FROM public_task_votes v JOIN public_stream_items i ON i.id=v.item
+    JOIN public_task_rounds r ON r.id=i.round_id AND r.manifest_sha256=r.rating_manifest_sha256
+    JOIN hw_rating_trials t ON t.session_id=r.id AND t.position=json_extract(i.positions,'$[0]')
+    LEFT JOIN hw_rater_drops d ON d.rater_id=v.rater_id
+    WHERE t.session_id=${lit(session)} AND i.kind IN ('letter','handwriting')
+    ORDER BY 1,13`);
   const evidence=new Map(qualityRows?.map(row=>[row.rater_id+":"+row.position,row]));
   const label=(id:string)=>({owner_answer:ownerIds.has(id),allowed_use:meta.review_split==="dev"?"labels_only":"train"});
   const receipt=(id:string,position:number,note=false)=>{
@@ -58,7 +71,8 @@ function main() {
     const rows=records?.map(r=>({...r,receipt:receipt(r.rater_id,r.position),noteReceipt:receipt(r.rater_id,r.position,true)}));
     const [batches] = d1Query<HwBatchRow>(t, inline(HW_BATCHES_SQL, session));
     const ratings = hwExport(meta, rows ?? [], items ?? [], exportedAt, batches ?? [], includeNotes);
-    writePrivate(out,{...ratings,rater_quality,answers:ratings.answers.map(a => ({...a,...label(a.rater),rater_dropped:dropped.has(a.rater)})),
+    const letters = ratings.items.some(i => (i.meta as { task?: string }).task === "blind_letter");
+    writePrivate(out,{...ratings,rater_quality,...(letters ? { letter_report: letterReport(ratings, dropped) } : {}),answers:ratings.answers.map(a => ({...a,...label(a.rater),rater_dropped:dropped.has(a.rater)})),
       ...(ratings.notes ? {notes:ratings.notes.map(n => ({...n,...label(n.rater),rater_dropped:dropped.has(n.rater)}))} : {})});
     console.log(`${out}: ${ratings.answers.length} answers by ${ratings.raters.length} rater(s) on ${meta.trials} trials`);
     return;

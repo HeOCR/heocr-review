@@ -1,4 +1,4 @@
-export const TASK_KINDS = ["handwriting","glyph","pair","niqqud","correct","transcribe","verify"] as const;
+export const TASK_KINDS = ["handwriting","glyph","letter","pair","niqqud","correct","transcribe","verify"] as const;
 export type TaskKind = typeof TASK_KINDS[number];
 export function taskKind(s: string): s is TaskKind {
   return (TASK_KINDS as readonly string[]).includes(s);

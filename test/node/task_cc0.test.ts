@@ -51,7 +51,7 @@ it("requires fresh privacy clearance after a text edit, including at the same ti
     db.exec(`INSERT INTO public_task_items(id,round_id,kind,media,gold,origin)
       VALUES ('t','r','transcribe','[]',NULL,'train_pd'),('g','r','verify','[]','no','synthetic')`);
     db.prepare("UPDATE public_task_rounds SET admission_sha256=?").run(pin);
-    db.prepare("INSERT INTO public_task_votes VALUES ('t','rv_12345678','a',7,?),('g','rv_12345678','no',7,?)")
+    db.prepare("INSERT INTO public_task_votes(item,rater_id,answer,answered_at,consent_version) VALUES ('t','rv_12345678','a',7,?),('g','rv_12345678','no',7,?)")
       .run(OPEN_CONSENT_VERSION,OPEN_CONSENT_VERSION);
     const read=()=>db.prepare("SELECT item,answer,licence FROM public_task_export").all();
     expect(read()).toEqual([]);
