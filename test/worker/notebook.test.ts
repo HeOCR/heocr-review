@@ -22,12 +22,16 @@ const prompts: NotebookPrompt[] = ["story", "poem"].flatMap(genre =>
 async function stage(sources = prompts, split = "TRAIN", admittedPin?: string) {
   const catalogSha256 = await hash(JSON.stringify(sources));
   const genres = [...new Set(sources.map(p => p.genre))].map(id => ({id,title:{he:id,en:id}}));
-  const blocks = await Promise.all(genres.map(async ({id:genre}) => {
-    const pages = sources.filter(p => p.genre === genre);
-    const bytes = JSON.stringify(pages), sha256 = await hash(bytes);
-    await bucket.put(`${contributorRoot}notebook/blocks/${sha256}.json`, bytes);
-    return {genre,sha256,ids:pages.map(p => p.page_id)};
-  }));
+  const blocks = [];
+  for (const {id:genre} of genres) {
+    const group = sources.filter(p => p.genre === genre);
+    for (let start=0; start<group.length; start+=32) {
+      const pages = group.slice(start,start+32);
+      const bytes = JSON.stringify(pages), sha256 = await hash(bytes);
+      await bucket.put(`${contributorRoot}notebook/blocks/${sha256}.json`, bytes);
+      blocks.push({genre,sha256,ids:pages.map(p => p.page_id)});
+    }
+  }
   const index = JSON.stringify({schema:"heocr.notebook_index.v2", manifest_sha256:catalogSha256, split, public:true, genres, blocks});
   const indexSha256 = await hash(index);
   const admission = JSON.stringify({schema:"heocr.notebook_admission.v2",manifest_sha256:admittedPin ?? catalogSha256,
@@ -140,6 +144,39 @@ it("refuses duplicate IDs, retired catalogs, damaged blocks and old PDF issuance
   expect((await call(settings,client,"/api/contribute/upload",{},{"x-contrib-package":"W-05-01"})).status).toBe(410);
   expect((await call(settings,client,"/api/write/pdf")).ok).toBe(false);
   expect((await call(settings,client,"/api/write/issue",{})).ok).toBe(false);
+});
+
+it("draws five pages per genre and mixed from 6,000 fixtures and issues the largest print pack", async () => {
+  const source = Array.from({length:6000}, (_,i) => ({...prompts[0]!,page_id:"p"+i,genre:"g"+(i%7)}));
+  const settings = await stage(source);
+  const readers = [new Client(), new Client()];
+  for (const [i, client] of readers.entries()) {
+    await client.signIn("large-catalog-" + i);
+    const language = i ? "he" : "en";
+    await call(settings,client,"/api/me/open-consent",{...agree,language,copySha256:openConsentHash(language)});
+    const {choices} = await (await call(settings,client,NOTEBOOK_API)).json<{choices:{id:string}[]}>();
+    expect(choices).toHaveLength(8);
+    const seen = new Set<string>();
+    for (const {id} of choices) {
+      const res = await call(settings, client, NOTEBOOK_API + "/pages",
+        {genre:id,mode:"print",count:5,catalogSha256:settings.NOTEBOOK_CATALOG_SHA256});
+      expect(res.status).toBe(200);
+      const pages = await res.json<NotebookPage[]>();
+      expect(pages).toHaveLength(5);
+      for (const page of pages) {
+        if (id !== "mixed") expect(page.genre).toBe(id);
+        seen.add(page.page_id);
+      }
+    }
+    expect(seen.size).toBe(40);
+  }
+  const printer = new Client();
+  await printer.signIn("large-print");
+  await call(settings,printer,"/api/me/open-consent",agree);
+  const pack = await call(settings, printer, NOTEBOOK_API + "/pages",
+    {genre:"mixed", mode:"print", count:30, catalogSha256:settings.NOTEBOOK_CATALOG_SHA256});
+  expect(pack.status).toBe(200);
+  expect(new Set((await pack.json<NotebookPage[]>()).map(p => p.page_id)).size).toBe(30);
 });
 
 it("estimates invented ink bands without counting full-width notebook rules", () => {
