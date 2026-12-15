@@ -40,7 +40,17 @@ function main() {
     a.value,a.reference_wrong,a.skipped,a.answered_at,d.dropped_at FROM hw_rating_answers a
     JOIN hw_rating_trials t ON t.session_id=a.session_id AND t.position=a.position
     LEFT JOIN hw_rater_drops d ON d.rater_id=a.rater_id
-    WHERE a.session_id=${lit(session)} AND (a.answered_at IS NOT NULL OR a.note IS NOT NULL) ORDER BY a.rater_id,a.position`);
+    WHERE a.session_id=${lit(session)} AND (a.answered_at IS NOT NULL OR a.note IS NOT NULL)
+    UNION ALL
+    SELECT v.rater_id,t.item_a,NULL,NULL,NULL,
+      CASE WHEN t.blind_letter=1 THEN v.realism ELSE CAST(v.answer AS INTEGER) END,
+      0,v.answer IS NULL,v.answered_at,d.dropped_at
+    FROM public_task_votes v JOIN public_stream_items i ON i.id=v.item
+    JOIN public_task_rounds r ON r.id=i.round_id AND r.manifest_sha256=r.rating_manifest_sha256
+    JOIN hw_rating_trials t ON t.session_id=r.id AND t.position=json_extract(i.positions,'$[0]')
+    LEFT JOIN hw_rater_drops d ON d.rater_id=v.rater_id
+    WHERE t.session_id=${lit(session)} AND i.kind IN ('letter','handwriting')
+    ORDER BY 1,9`);
   const rater_quality = raterQuality(qualityRows ?? []);
   const dropped = new Set(rater_quality.filter(row => row.dropped).map(row => row.rater));
   if (meta.mode === "rating") {

@@ -62,7 +62,7 @@ export async function prepareTasks(dir:string,pin:string,receipt:string,receiptP
   let length=0, controls=0;
   for (const {kind,origin,images,prompt,variant,gold,attribution,positions} of manifest.items) {
     const fix = kind==="correct" || kind==="niqqud";
-    if (!taskKind(kind) || !publicOrigin(origin,manifest.split,attribution) ||
+    if (!taskKind(kind) || kind==="letter" || !publicOrigin(origin,manifest.split,attribution) ||
         (parent!==undefined ? !Array.isArray(positions) || !positions.length || positions.some(n=>!Number.isSafeInteger(n) || n<1)
           || !["handwriting","glyph","pair"].includes(kind) || gold!==undefined : positions!==undefined) ||
         !Array.isArray(images) || images.length!==(kind==="pair"?2:1) || new Set(images).size!==images.length ||
@@ -94,8 +94,8 @@ export async function prepareTasks(dir:string,pin:string,receipt:string,receiptP
       }
       media.push(slice);
     }
-    const values=[id,round,kind,JSON.stringify(media),prompt,variant,gold,attribution,JSON.stringify(positions)].map(lit).join(",");
-    statements.push(`INSERT INTO public_task_items(id,round_id,kind,media,prompt,variant,gold,attribution,positions) VALUES (${values});`);
+    const values=[id,round,kind,JSON.stringify(media),prompt,variant,gold,attribution,JSON.stringify(positions),Number(origin==="synthetic")].map(lit).join(",");
+    statements.push(`INSERT INTO public_task_items(id,round_id,kind,media,prompt,variant,gold,attribution,positions,synthetic) VALUES (${values});`);
   }
   if (Object.keys(proof.items).length!==slices.size || (!controls && !parent) || controls===manifest.items.length) {
     throw new Error("need exact image coverage, tasks and hidden controls");
@@ -106,6 +106,26 @@ export async function prepareTasks(dir:string,pin:string,receipt:string,receiptP
   const enable=(parent ? `UPDATE hw_rating_sessions SET public=1 WHERE id=${lit(round)} AND manifest_sha256=${lit(parent)};\n` : "") +
     `UPDATE public_task_rounds SET admission_sha256=${lit(receiptPin)},public=1 WHERE id=${lit(round)} AND manifest_sha256=${lit(pin)};`;
   return {bytes,bundle,round,statements,enable,controls};
+}
+
+export function uploadTaskObjects(env: ReturnType<typeof target>, tmp: string, dir: string, pin: string,
+  admission: string, receiptPin: string, bytes: Buffer, bundle: string) {
+  // Retain the exact source mapping and signed-off receipt privately, including the gold key.
+  const objects = [
+    {name:taskObject(bundle),body:bytes,pin:bundle},
+    {name:"public-contribution/tasks/records/"+pin+".json",body:readFileSync(join(dir,"manifest.json")),pin},
+    {name:"public-contribution/tasks/records/"+receiptPin+".json",body:readFileSync(admission),pin:receiptPin},
+  ];
+  for (const [i,obj] of objects.entries()) {
+    if (sha(obj.body)!==obj.pin) throw new Error("input changed after preflight");
+    const path=join(tmp,i+".bin"),readback=join(tmp,i+".readback");
+    const key="heocr-review-train-captures/"+obj.name;
+    const opts={remote:env==="production",quiet:true};
+    writeFileSync(path,obj.body,{mode:0o600});
+    wrangler(["r2","object","put",key,"--file",path,...targetFlags(env)],opts);
+    wrangler(["r2","object","get",key,"--file",readback,...targetFlags(env)],opts);
+    if (sha(readFileSync(readback))!==obj.pin) throw new Error("public bundle readback failed");
+  }
 }
 
 async function main() {
@@ -121,22 +141,7 @@ async function main() {
   await budget(env,statements.length*3+5);
   const tmp=mkdtempSync(join(tmpdir(),"open-review-"));
   try {
-    // Retain the exact source mapping and signed-off receipt privately, including the gold key.
-    const objects = [
-      {name:taskObject(bundle),body:bytes,pin:bundle},
-      {name:"public-contribution/tasks/records/"+pin+".json",body:readFileSync(join(dir,"manifest.json")),pin},
-      {name:"public-contribution/tasks/records/"+receiptPin+".json",body:readFileSync(admission),pin:receiptPin},
-    ];
-    for (const [i,obj] of objects.entries()) {
-      if (sha(obj.body)!==obj.pin) throw new Error("input changed after preflight");
-      const path=join(tmp,i+".bin"),readback=join(tmp,i+".readback");
-      const key="heocr-review-train-captures/"+obj.name;
-      const opts={remote:env==="production",quiet:true};
-      writeFileSync(path,obj.body,{mode:0o600});
-      wrangler(["r2","object","put",key,"--file",path,...targetFlags(env)],opts);
-      wrangler(["r2","object","get",key,"--file",readback,...targetFlags(env)],opts);
-      if (sha(readFileSync(readback))!==obj.pin) throw new Error("public bundle readback failed");
-    }
+    uploadTaskObjects(env,tmp,dir,pin,admission,receiptPin,bytes,bundle);
     const sql=join(tmp,"import.sql");
     writeFileSync(sql,statements.join("\n")+"\n"+(open?enable:`UPDATE public_task_rounds SET public=0 WHERE id=${lit(round)};`),{mode:0o600});
     d1File(env,sql);

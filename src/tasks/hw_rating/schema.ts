@@ -268,7 +268,16 @@ const ratingExportSql = (includeNotes: boolean) => `SELECT t.trial_id, t.positio
     LEFT JOIN hw_rating_batches b ON b.session_id = a.session_id AND b.rater_id = a.rater_id
       AND a.position BETWEEN b.first_position AND b.last_position
   WHERE a.session_id = ?1 AND ${includeNotes ? "(a.answered_at IS NOT NULL OR a.note IS NOT NULL)" : "a.answered_at IS NOT NULL"}
-  ORDER BY t.position, a.rater_id`;
+  UNION ALL
+  SELECT t.trial_id,t.position,CASE WHEN t.blind_letter=1 THEN 'letter' ELSE t.kind END,
+    t.unit,t.item_a,t.item_b,t.prompt,v.rater_id,
+    CASE WHEN t.blind_letter=1 THEN v.realism ELSE CAST(v.answer AS INTEGER) END,
+    v.answer IS NULL,0,NULL,v.letter_json,0,NULL,v.answered_at,NULL,0
+  FROM public_task_votes v JOIN public_stream_items i ON i.id=v.item
+    JOIN public_task_rounds r ON r.id=i.round_id AND r.manifest_sha256=r.rating_manifest_sha256
+    JOIN hw_rating_trials t ON t.session_id=r.id AND t.position=json_extract(i.positions,'$[0]')
+  WHERE t.session_id=?1 AND i.kind IN ('letter','handwriting')
+  ORDER BY 2,8`;
 
 export const HW_EXPORT_SQL = ratingExportSql(false);
 export const HW_EXPORT_WITH_NOTES_SQL = ratingExportSql(true);

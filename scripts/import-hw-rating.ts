@@ -8,6 +8,8 @@
  * against its SHA-256, type and release receipt. A public round is
  * opened by default. Use --private for a restricted round. Trials keep the manifest's order. An existing round id is refused.
  */
+import sharp from "sharp";
+import { uploadTaskObjects } from "./import-public-tasks";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -56,6 +58,7 @@ export function readPublicAdmission(bytes: Buffer, admissionPin: string, manifes
   if (manifest.mode === "paint") throw new Error("paint rounds are private");
   const split=manifest.split ?? (manifest.mode==="error_triage"?"dev":"train");
   const letters=manifest.trials.some(t => t.kind === "letter");
+  const syntheticLines = split==="train" && !manifest.mode && manifest.items.every(i => i.unit==="line" && i.meta?.synthetic===true && i.meta.split==="train");
   const credits=new Set<string>();
   const admission = JSON.parse(bytes.toString("utf8")) as {
     schema?: string; session_id?: string; manifest_sha256?: string; items?: Record<string,{sha256:string;origin:string;attribution?:string}>;
@@ -66,7 +69,7 @@ export function readPublicAdmission(bytes: Buffer, admissionPin: string, manifes
         const proof = admission.items![item.item_id];
         if (proof?.attribution) credits.add(proof.attribution);
         return proof?.sha256===item.sha256 &&
-          (!letters || (proof.origin==="synthetic" && item.meta?.synthetic===true && split==="train")) &&
+          (!(letters || syntheticLines) || (proof.origin==="synthetic" && item.meta?.synthetic===true && split==="train")) &&
           publicOrigin(proof.origin,split,proof.attribution);
       })) throw new Error("eval must admit every image in this exact round before it can be public");
   return [...credits].join(" · ") || null;
@@ -112,6 +115,41 @@ async function upload(t: Target, items: PreparedItem[], bucket: string, concurre
   }));
 }
 
+/** Project an already screened synthetic rating into the public stream, once per distinct image.
+ * The original trial positions stay in D1. No target or source metadata is included in the media. */
+export async function ratingStream(manifest: HwManifest, pin: string, items: PreparedItem[], receipt: string, credit: string | null) {
+  const letters = manifest.trials.every(t => t.kind === "letter");
+  const lines = manifest.trials.every(t => t.kind === "score" && t.prompt === undefined && t.reference === undefined) &&
+    manifest.items.every(i => i.unit === "line");
+  if ((!letters && !lines) || manifest.mode || manifest.notes || manifest.split === "dev" ||
+      !manifest.items.every(i => i.meta?.synthetic === true && i.meta.split === "train")) return null;
+  const buffers: Buffer[] = [], statements: string[] = [];
+  const round = manifest.session_id;
+  let offset = 0;
+  for (const item of items) {
+    const positions = manifest.trials.flatMap((t, i) => t.item_a === item.item_id ? [i + 1] : []);
+    const data = readFileSync(item.file);
+    if (!positions.length || sha256(data) !== item.sha256 || offset + data.length > 250 * 1024 * 1024) {
+      throw new Error("missing trial, changed bytes or oversized stream");
+    }
+    const info = await sharp(data, {limitInputPixels:8_000_000}).metadata();
+    if (info.format !== "png" || info.exif || info.xmp || info.iptc || info.comments?.length || (info.pages ?? 1) > 1) {
+      throw new Error("public streams require single PNGs without identifying metadata");
+    }
+    const id = sha256(Buffer.from(pin + "/" + item.sha256));
+    const media = JSON.stringify([{offset, length:data.length, sha256:item.sha256}]);
+    const values = [id,round,letters ? "glyph" : "handwriting",media,credit,JSON.stringify(positions)].map(lit).join(",");
+    statements.push(`INSERT INTO public_task_items(id,round_id,kind,media,attribution,positions,synthetic) VALUES (${values},1);`);
+    buffers.push(data);
+    offset += data.length;
+  }
+  const bytes = Buffer.concat(buffers), bundle = sha256(bytes);
+  const fields = [round,pin,bundle,items.length,"train",pin].map(lit).join(",");
+  statements.unshift(`INSERT INTO public_task_rounds(id,manifest_sha256,bundle_sha256,total,split,rating_manifest_sha256) VALUES (${fields});`);
+  statements.push(`UPDATE public_task_rounds SET admission_sha256=${lit(receipt)} WHERE id=${lit(round)};`);
+  return {bytes,bundle,statements};
+}
+
 async function main() {
   const { flags } = parseArgs(process.argv.slice(2));
   const t = target(flags);
@@ -133,16 +171,18 @@ async function main() {
     credit=readPublicAdmission(readFileSync(str(flags,"public-admission")),publicAdmission,manifest,pin);
     for (const item of items) item.key = publicRatingKey(manifest.session_id,item.sha256,item.contentType)!;
   }
+  const stream = publicAdmission ? await ratingStream(manifest,pin,items,publicAdmission,credit) : null;
   const painter = flags["paint-reviewer"] === undefined ? undefined : str(flags, "paint-reviewer");
   const launch = flags.stage!==true && (publicAdmission!==null || flags.open===true);
   const sql = importSql(manifest, pin, items, launch && !publicAdmission ? "open" : "staged", new Date().toISOString(), painter);
   const split=manifest.split ?? (manifest.mode==="error_triage"?"dev":"train");
+  if (stream) sql.push(...stream.statements);
   if (!publicAdmission) sql.push(`UPDATE hw_rating_sessions SET public=0,review_split=${lit(split)} WHERE id=${lit(manifest.session_id)};`);
   if (publicAdmission) sql.push(`UPDATE hw_rating_sessions SET public=1,review_split=${lit(split)},public_credit=${lit(credit)}, public_admission_sha256=${lit(publicAdmission)},
     status=${lit(launch ? "open" : "staged")} WHERE id=${lit(manifest.session_id)} AND manifest_sha256=${lit(pin)}
     AND (SELECT COUNT(*) FROM hw_rating_items WHERE session_id=${lit(manifest.session_id)})=${items.length}
     AND (SELECT COUNT(*) FROM hw_rating_trials WHERE session_id=${lit(manifest.session_id)})=${manifest.trials.length};`);
-  const writes = 2 * sql.length + 10;
+  const writes = 2 * sql.length + (stream?.statements.length ?? 0) + 10;
   const kinds = { letter: manifest.trials.filter((x) => x.kind === "letter").length, pair: manifest.trials.filter((x) => x.kind === "pair").length, score: manifest.trials.filter((x) => x.kind === "score").length };
   console.log(JSON.stringify({ session: manifest.session_id, items: items.length, trials: manifest.trials.length, ...kinds, estimated_writes: writes, target: t, dry_run: dry }));
   if (dry) return;
@@ -166,6 +206,9 @@ async function main() {
   await upload(t, items,publicAdmission ? "heocr-review-train-captures" : BUCKET);
   const dir = mkdtempSync(join(tmpdir(), "hw-rating-"));
   try {
+    if (stream && publicAdmission) {
+      uploadTaskObjects(t,dir,bundle,pin,str(flags,"public-admission"),publicAdmission,stream.bytes,stream.bundle);
+    }
     const file = join(dir, "import.sql");
     writeFileSync(file, sql.join("\n") + "\n", { mode: 0o600 });
     d1File(t, file);
@@ -179,6 +222,10 @@ async function main() {
     (SELECT public FROM hw_rating_sessions WHERE id=${lit(manifest.session_id)}) AS public`) as [[{ trials: number; items: number; status: string; public: number }]];
   if (check?.trials !== manifest.trials.length || check.items !== items.length || check.public !== Number(publicAdmission !== null)) {
     throw new Error(`readback mismatch: ${JSON.stringify(check)}`);
+  }
+  if (stream) {
+    const [rows] = d1Query<{ n: number }>(t, `SELECT count(*) n FROM public_stream_items WHERE round_id=${lit(manifest.session_id)}`);
+    if (rows?.[0]?.n !== items.length) throw new Error("stream readback mismatch");
   }
   console.log(`imported ${manifest.session_id}: ${check.items} items, ${check.trials} trials, ${check.status}`);
 }
