@@ -5,6 +5,9 @@ import { clientKey, enforce } from "../ratelimit";
 import { UnsupportedPhoto } from "../ph1/exif";
 import { sanitizePhoto } from "../ph1/photo";
 import { contributePage, contributeScript } from "./page";
+import { openContributionEnabled } from "../open-contribution";
+import { admittedPack, publishedPacks, type PackBinding } from "./packs";
+import { NEW_PACK_ID, printPackPdfKey } from "../../shared/contribute-packs";
 
 // The public contribution event (launch, 2026-12-06): anyone who printed one of HeOCR's packages uploads its photos or
 // scans, from a phone or a computer, in one go or several. No sign-in and no D1 write: a file is admitted by one
@@ -42,7 +45,7 @@ const PDF_BYTES = 30*1024*1024;
 export const CODE = /^[2-9A-HJKMNP-TV-Z]{10}$/;  // Crockford: no I, L, O, U
 /** Ops' package ids (P print, W handwriting; size; number). */
 export const PACKAGE = /^[PW]-(02|05|10|15|20|30)-(0[1-9]|10)$/;
-const KEY = /^contrib\/[a-z0-9-]+\/\d{4}-\d{2}-\d{2}\/[2-9A-HJKMNP-TV-Z]{10}\/[0-9a-f]{64}\.(jpg|png|heic|pdf)$/;
+const KEY = /^contrib\/[a-z0-9-]+\/\d{4}-\d{2}-\d{2}\/[2-9A-HJKMNP-TV-Z]{10}\/(?:(forms-inv-fill|forms-inv-prefilled|public-tables)\/(?:FB|FF|T)-\d{2}-\d{2}\/[0-9a-f]{64}\/)?[0-9a-f]{64}\.(jpg|png|heic|pdf)$/;
 const DIGEST = /^[0-9a-f]{64}$/;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const encoder = new TextEncoder();
@@ -118,6 +121,14 @@ async function previewing(ctx: Ctx, key: string | null) {
 }
 const open = (ctx: Ctx) => ctx.env.CONTRIB_ENABLED === "1";
 
+async function resolvePack(ctx: Ctx, bucket: R2Bucket, id: string | null, manifest: string | null) {
+  if (id && NEW_PACK_ID.test(id) && manifest && openContributionEnabled(ctx.env,ctx.url)) {
+    return admittedPack(bucket,ctx.env.CONTRIB_PACKS_SHA256,id,manifest);
+  }
+  if (manifest !== null || (id && NEW_PACK_ID.test(id))) return fail(404,"not_found");
+  return null;
+}
+
 async function upload(ctx: Ctx, bucket: R2Bucket, sealed: R2Bucket | undefined, event: ContributeEvent) {
   const { request, env, now } = ctx;
   assertSameOrigin(request);
@@ -127,7 +138,8 @@ async function upload(ctx: Ctx, bucket: R2Bucket, sealed: R2Bucket | undefined, 
   enforce(LIMITS.hour,who,now);
   if (env.CONTRIB_LIMITER && !(await env.CONTRIB_LIMITER.limit({key:who})).success) return fail(429,"rate_limited");
   const named = request.headers.get("x-contrib-package");
-  if (named !== null && !PACKAGE.test(named)) return fail(400,"invalid_package");
+  if (named !== null && !PACKAGE.test(named) && !NEW_PACK_ID.test(named)) return fail(400,"invalid_package");
+  const pack = await resolvePack(ctx,bucket,named,request.headers.get("x-contrib-manifest"));
   const {consent} = event;
   const language = request.headers.get("x-contrib-consent-language");
   if (request.headers.get("x-contrib-consent") !== "confirmed" ||
@@ -157,7 +169,8 @@ async function upload(ctx: Ctx, bucket: R2Bucket, sealed: R2Bucket | undefined, 
   }
   const sanitizedSha256 = await hash(stored.bytes);
   const day = dayOf(now), dayPrefix = `${event.prefix}${day}/`, mine = `${dayPrefix}${code}/`;
-  const key = `${mine}${sanitizedSha256}.${stored.ext}`;
+  const record = pack ? `${pack.record}/${pack.id}/${pack.manifestSha256}/` : "";
+  const key = `${mine}${record}${sanitizedSha256}.${stored.ext}`;
   if (await bucket.head(key)) return json({uploaded:1,receipt:sanitizedSha256.slice(0,8),duplicate:true},200,headers);
   // An operator move does not free a slot in the original upload's daily cap.
   const both = (prefix: string, stop: number) => Promise.all([bucket, ...(sealed ? [sealed] : [])].map(b => count(b,prefix,stop)))
@@ -169,6 +182,7 @@ async function upload(ctx: Ctx, bucket: R2Bucket, sealed: R2Bucket | undefined, 
     make:stored.make, model:stored.model, removedTags:JSON.stringify(stored.removed),
     consentVersion:consent.version, consentLanguage:language, consentSha256:await hash(consent.text[language]),
     adult:"confirmed", adultSha256:await hash(event.adult[language]), receivedAt:new Date(now).toISOString(),
+    ...(pack ? {trainRecord:pack.record,packManifestSha256:pack.manifestSha256,packAdmissionSha256:pack.admissionSha256} : {}),
   };
   if (encoder.encode(JSON.stringify(metadata)).length>1900) return fail(415,"unsupported_or_unsafe_file");
   // The conditional PUT is the only admission write: a file sent twice at once is stored once.
@@ -193,7 +207,8 @@ async function move(ctx: Ctx, train: R2Bucket, sealed: R2Bucket | undefined, eve
   const bytes = new Uint8Array(await object.arrayBuffer());
   const sha = object.customMetadata?.sanitizedSha256;
   if (!sha || await hash(bytes) !== sha) return fail(409,"digest_mismatch");
-  const metadata = {...object.customMetadata, movedFrom:"train", movedAt:new Date(now).toISOString(), movedReason:"misfiled_handwriting"};
+  const metadata = {...object.customMetadata, movedFrom:"train", movedAt:new Date(now).toISOString(),
+    movedReason:object.customMetadata?.trainRecord ? "misfiled_capture" : "misfiled_handwriting"};
   await sealed.put(key,bytes,{onlyIf:{etagDoesNotMatch:"*"},customMetadata:metadata,
     httpMetadata:{contentType:object.httpMetadata?.contentType ?? "application/octet-stream",cacheControl:"private, no-store"}});
   const copy = await sealed.head(key);
@@ -227,6 +242,8 @@ async function operator(ctx: Ctx, bucket: R2Bucket, sealed: R2Bucket | undefined
           sanitized_sha256:m.sanitizedSha256, bytes:item.size, mime:m.mime, received_at:m.receivedAt,
           consent_version:m.consentVersion, consent_language:m.consentLanguage, consent_sha256:m.consentSha256,
           adult:m.adult, adult_sha256:m.adultSha256, metadata_stripped:m.mime !== "application/pdf",
+          ...(m.trainRecord ? {train_record:m.trainRecord, pack_manifest_sha256:m.packManifestSha256,
+            pack_admission_sha256:m.packAdmissionSha256} : {}),
           ...(m.movedFrom ? {moved_from:m.movedFrom, moved_at:m.movedAt, moved_reason:m.movedReason} : {}),
         };
         files.push(isSealed ? row : {...row, original_filename:m.originalFilename, make:m.make || null, model:m.model || null,
@@ -263,6 +280,22 @@ export async function contributeIntake(ctx: Ctx): Promise<Response> {
   const bucket = env.TRAIN_CAPTURE_MEDIA;
   const event = contributeEvent(env.CONTRIB_CONFIG);
   if (!bucket || !event || !canonicalContributorOrigin(env,url)) return fail(404,"not_found");
+  if (request.method === "GET" && url.pathname === "/contribute/packs.json" && !url.search) {
+    const packs = open(ctx) && openContributionEnabled(env,url) ? await publishedPacks(bucket,env.CONTRIB_PACKS_SHA256) : [];
+    return json({packs},200,{...headers,"access-control-allow-origin":"https://heocr.org"});
+  }
+  const download = /^\/contribute\/packs\/([A-Z0-9-]+)\.pdf$/.exec(url.pathname);
+  if (request.method === "GET" && download) {
+    if (!open(ctx) || [...url.searchParams.keys()].some(key => key !== "manifest")) return fail(404,"not_found");
+    const pack = await resolvePack(ctx,bucket,download[1]!,url.searchParams.get("manifest"));
+    if (!pack?.pdfSha256) return fail(404,"not_found");
+    const object = await bucket.get(printPackPdfKey(pack.pdfSha256));
+    if (!object || object.size > 8*1024*1024) return fail(404,"not_found");
+    const pdf = await object.arrayBuffer();
+    if (await hash(new Uint8Array(pdf)) !== pack.pdfSha256) return fail(404,"not_found");
+    return new Response(pdf,{headers:{...headers,"content-type":"application/pdf",
+      "content-disposition":`attachment; filename="${pack.id}.pdf"`}});
+  }
   // Read-only operator access does not depend on the event being open.
   if (url.pathname.startsWith("/api/contribute/operator/")) return operator(ctx,bucket,env.SEALED_HANDWRITING_MEDIA,event);
   if (request.method==="POST" && url.pathname==="/api/contribute/upload") {
@@ -274,12 +307,14 @@ export async function contributeIntake(ctx: Ctx): Promise<Response> {
   }
   if (request.method==="GET" && (url.pathname==="/contribute" || url.pathname==="/contribute/")) {
     const params = url.searchParams;
-    if ([...params.keys()].some(k => !["package","lang","key"].includes(k))) return fail(404,"not_found");
+    if ([...params.keys()].some(k => !["package","manifest","lang","key"].includes(k))) return fail(404,"not_found");
     const key = params.get("key");
     if (!open(ctx) && !await previewing(ctx,key)) return fail(404,"not_found");
     const named = params.get("package");
+    const pack: PackBinding | null = await resolvePack(ctx,bucket,named,params.get("manifest"));
     const lang = params.get("lang") === "en" ? "en" : "he";
-    return new Response(contributePage(event,{lang, package:named && PACKAGE.test(named) ? named : null,
+    return new Response(contributePage(event,{lang, package:pack?.id ?? (named && PACKAGE.test(named) ? named : null),
+      manifest:pack?.manifestSha256,
       preview:open(ctx) ? null : key}),{headers:{...headers,
       "content-type":"text/html; charset=utf-8", "content-security-policy":CSP}});
   }

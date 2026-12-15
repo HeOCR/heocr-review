@@ -144,6 +144,75 @@ it("stores a photo without its location in the training bucket, under the day an
   for (const ext of ["png", "heic"] as const) expect((await send(photoFixture(ext), { "x-contrib-filename": "x." + ext })).status).toBe(201);
 });
 
+it("requires exact TRAIN admissions and places new packs in separate capture records", async () => {
+  const packs: Record<string,{manifest_sha256:string;admission_sha256:string}> = {};
+  const allowed = [["FB-02-01","forms-inv-fill"],["FF-02-01","forms-inv-prefilled"],["T-02-01","public-tables"]] as const;
+  for (const [id,split,source] of [...allowed.map(([id]) => [id,"train","own_synthetic"]),
+    ["FB-02-09","dev","cc0"],["T-02-09","train","private_train_only"]] as string[][]) {
+    const manifest_sha256 = await hash(id!);
+    const receipt = JSON.stringify({schema:"heocr.print_pack_admission.v1",package_id:id,manifest_sha256,split,origin:source});
+    const admission_sha256 = await hash(receipt);
+    await bucket.put(`contributor-v1/print-pack-admissions/${admission_sha256}.json`,receipt);
+    packs[id!] = {manifest_sha256,admission_sha256};
+  }
+  const registry = JSON.stringify({schema:"heocr.print_pack_registry.v1",packs});
+  const pin = await hash(registry);
+  await bucket.put(`contributor-v1/print-pack-registry/${pin}.json`,registry);
+  const opts = {CONTRIB_PACKS_SHA256:pin,OPEN_CONTRIBUTION_ENABLED:"1",RATERS_HW_ONLY:"1"};
+  for (const id of ["FB-02-09","T-02-09"]) {
+    const manifest = packs[id]!.manifest_sha256;
+    expect((await get(`/contribute?package=${id}&manifest=${manifest}`,undefined,opts)).status).toBe(404);
+    expect((await send(undefined,{"x-contrib-package":id,"x-contrib-manifest":manifest},opts)).status).toBe(404);
+  }
+  for (const [id] of allowed) {
+    const manifest = packs[id]!.manifest_sha256;
+    expect((await get(`/contribute?package=${id}&manifest=${manifest}`)).status).toBe(404);
+    expect((await get(`/contribute?package=${id}`,undefined,opts)).status).toBe(404);
+    expect((await send(undefined,{"x-contrib-package":id,"x-contrib-manifest":"0".repeat(64)},opts)).status).toBe(404);
+    const page = await get(`/contribute?package=${id}&manifest=${manifest}&lang=en`,undefined,opts);
+    expect(page.status).toBe(200);
+    expect(await page.text()).toContain(`data-manifest="${manifest}"`);
+    expect((await send(undefined,{"x-contrib-package":id,"x-contrib-manifest":manifest},opts)).status).toBe(201);
+  }
+  const dump = await get("/api/contribute/operator/export?day=2026-12-06",token,opts);
+  const data = await dump.json<{files:{key:string;package:string;train_record:string;pack_manifest_sha256:string;download:string}[]}>();
+  expect(data.files).toHaveLength(3);
+  for (const [id,record] of allowed) {
+    const row = data.files.find(file => file.package === id)!;
+    expect(row).toMatchObject({train_record:record,pack_manifest_sha256:packs[id]!.manifest_sha256});
+    expect(row.key).toContain(`/${record}/${id}/${packs[id]!.manifest_sha256}/`);
+    expect((await get(row.download,token,opts)).status).toBe(200);
+  }
+});
+
+it("announces and serves only the exact admitted PDF after the open contribution launch", async () => {
+  const id = "FB-05-01", fixture = new Uint8Array(pdf()), pdf_sha256 = await hash(fixture);
+  const manifest_sha256 = await hash(id);
+  const receipt = JSON.stringify({schema:"heocr.print_pack_admission.v1",package_id:id,manifest_sha256,
+    pdf_sha256,split:"train",origin:"own_synthetic"});
+  const admission_sha256 = await hash(receipt);
+  const entry = {manifest_sha256,admission_sha256,pdf_sha256};
+  const registry = JSON.stringify({schema:"heocr.print_pack_registry.v1",packs:{[id]:entry}});
+  const pin = await hash(registry);
+  await bucket.put(`contributor-v1/print-pack-admissions/${admission_sha256}.json`,receipt);
+  await bucket.put(`contributor-v1/print-pack-registry/${pin}.json`,registry);
+  const key = `contributor-v1/print-pack-pdfs/${pdf_sha256}.pdf`;
+  await bucket.put(key,fixture);
+  const opts = {CONTRIB_PACKS_SHA256:pin,OPEN_CONTRIBUTION_ENABLED:"1",RATERS_HW_ONLY:"1"};
+  const url = `/contribute/packs/${id}.pdf?manifest=${manifest_sha256}`;
+  expect(await (await get("/contribute/packs.json",undefined,{CONTRIB_PACKS_SHA256:pin})).json()).toEqual({packs:[]});
+  const published = await get("/contribute/packs.json",undefined,opts);
+  expect(published.headers.get("access-control-allow-origin")).toBe("https://heocr.org");
+  expect(await published.json()).toEqual({packs:[{id,...entry}]});
+  expect((await get(url)).status).toBe(404);
+  expect((await get(url.replace(manifest_sha256,pdf_sha256),undefined,opts)).status).toBe(404);
+  const download = await get(url,undefined,opts);
+  expect(download.headers.get("content-type")).toBe("application/pdf");
+  expect(new Uint8Array(await download.arrayBuffer())).toEqual(fixture);
+  await bucket.put(key,"mismatched object");
+  expect((await get(url,undefined,opts)).status).toBe(404);
+});
+
 it("refuses a file without consent, the age line, a valid code or a known type", async () => {
   expect((await send(undefined, { "x-contrib-consent-version": "old" })).status).toBe(409);
   expect((await send(undefined, { "x-contrib-adult": "no" })).status).toBe(409);

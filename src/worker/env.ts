@@ -39,6 +39,8 @@ export interface Env {
   PH2_CONFIG?: string;
   /** The public contribution event (/contribute): JSON event, daily_cap, per_code_daily, consent {version, text}, adult {he, en}. */
   CONTRIB_CONFIG?: string;
+  /** SHA-256 of the admitted public print pack registry in private TRAIN storage. */
+  CONTRIB_PACKS_SHA256?: string;
   /** "1" opens /contribute to everyone. Without it only a visitor with the preview key gets in. */
   CONTRIB_ENABLED?: string;
   CONTRIB_PREVIEW_SHA256?: string;
