@@ -1,0 +1,132 @@
+import { env } from "cloudflare:workers";
+import { expect, it } from "vitest";
+import { OPEN_CONSENT_VERSION, openConsentHash } from "../../src/shared/open-contribution";
+import { taskObject, type TaskCard } from "../../src/shared/public-tasks";
+import { hash } from "../../src/worker/contributor/config";
+import { handle } from "../../src/worker/index";
+import { Client } from "./helpers";
+
+const path="/api/public-tasks", origin="http://localhost";
+const exec={waitUntil(){}} as unknown as ExecutionContext;
+const request = (client:Client,route:string,body?:object,admin="") => handle(new Request(origin+route,{
+  method:body?"POST":"GET",body:body?JSON.stringify(body):undefined,
+  headers:{origin,cookie:client.cookie,"content-type":"application/json"}}),
+  {...env,OPEN_CONTRIBUTION_ENABLED:"1",RATERS_HW_ONLY:"1",ADMIN_REVIEWER_IDS:admin},exec);
+const opt={version:OPEN_CONSENT_VERSION,language:"he",copySha256:openConsentHash("he"),accept:true};
+const id="a".repeat(64), key="b".repeat(64);
+const open=()=>env.DB.prepare("UPDATE public_task_rounds SET public=1 WHERE id='invented'").run();
+async function seed() {
+  const media=JSON.stringify([{offset:2,length:3,sha256:await hash("ink")}]);
+  await env.TRAIN_CAPTURE_MEDIA!.put(taskObject(key),"--ink--");
+  await env.DB.prepare("DELETE FROM public_task_votes").run();
+  if (await env.DB.prepare("SELECT 1 FROM public_task_rounds").first()) {
+    await env.DB.prepare("UPDATE public_task_rounds SET public=0").run();
+    return;
+  }
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO public_task_rounds(id,manifest_sha256,bundle_sha256,total) VALUES ('invented',?,?,2)").bind(id,key),
+    env.DB.prepare("INSERT INTO public_task_items(id,round_id,kind,media,prompt) VALUES (?,'invented','verify',?,'עץ')").bind(id,media),
+    env.DB.prepare("INSERT INTO public_task_items(id,round_id,kind,media,prompt,gold) VALUES (?,'invented','verify',?,'גן','yes')").bind(key,media),
+  ]);
+  await env.DB.prepare("UPDATE public_task_rounds SET public=0,admission_sha256=?").bind(key).run();
+}
+async function person(name:string) {
+  const c=new Client(), who=await c.signIn(name);
+  expect((await request(c,"/api/me/open-consent",opt)).status).toBe(200);
+  return {c,who};
+}
+const vote=(c:Client,t:TaskCard,answer:string|null)=>request(c,path+"/"+t.id+"/answer",{ticket:t.ticket,answer});
+async function draw(c:Client) {
+  const r=await request(c,path+"/verify/next");
+  expect(r.status).toBe(200);
+  const {task}=await r.json<{task:TaskCard|null}>();
+  if (task) expect(task).not.toHaveProperty("gold");
+  return task;
+}
+async function ordinary(c:Client) {
+  let t=await draw(c);
+  if (t?.id===key) {
+    expect((await vote(c,t,"yes")).status).toBe(200);
+    t=await draw(c);
+  }
+  expect(t?.id).toBe(id);
+  return t!;
+}
+it("lists only admitted totals, requires consent even for admins, and checks image ranges",async()=>{
+  await seed();
+  const c=new Client();
+  expect(await (await request(c,path)).json()).toEqual({tasks:[]});
+  await open();
+  expect(await (await request(c,path)).json()).toEqual({tasks:[{kind:"verify",queued:1,reserve:0}]});
+  expect((await request(c,path+"/verify/next")).status).toBe(401);
+  const who=await c.signIn("task-owner");
+  expect((await request(c,path+"/verify/next",undefined,who)).status).toBe(404);
+  expect((await request(c,"/api/me/open-consent",opt,who)).status).toBe(200);
+  const card=await ordinary(c);
+  expect(card.images).toEqual(["data:image/png;base64,aW5r"]);
+  await env.TRAIN_CAPTURE_MEDIA!.put(taskObject(key),"--bad--");
+  expect((await request(c,path+"/verify/next")).status).toBe(404);
+  await expect(env.DB.prepare("DELETE FROM public_task_items WHERE id=?").bind(id).run()).rejects.toThrow();
+  await env.DB.prepare("UPDATE public_task_rounds SET public=0").run();
+  expect((await vote(c,card,"yes")).status).toBe(409);
+});
+it("requires another volunteer, stops at agreement and reopens after a rater is dropped",async()=>{
+  await seed();await open();
+  const a=await person("a"),b=await person("b"),c=await person("c");
+  const first=await ordinary(a.c),second=await ordinary(b.c),third=await ordinary(c.c);
+  expect((await vote(b.c,first,"yes")).status).toBe(404);
+  expect((await vote(a.c,first,"invalid")).status).toBe(400);
+  expect((await vote(a.c,first,"yes")).status).toBe(200);
+  expect((await vote(a.c,first,"no")).status).toBe(409);
+  expect(await draw(a.c)).toBeNull();
+  expect((await vote(b.c,second,"yes")).status).toBe(200);
+  expect((await vote(c.c,third,"no")).status).toBe(409);
+  expect(await draw(c.c)).toBeNull();
+  await env.DB.prepare("INSERT INTO hw_rater_drops VALUES (?,1)").bind(b.who).run();
+  expect((await vote(c.c,third,"no")).status).toBe(200);
+  const d=await person("d");
+  expect((await vote(d.c,await ordinary(d.c),"no")).status).toBe(200);
+  expect(await env.DB.prepare("SELECT votes,consensus FROM public_task_results WHERE item=?").bind(id).first())
+    .toEqual({votes:3,consensus:"no"});
+  expect((await request(b.c,path+"/verify/next")).status).toBe(404);
+});
+it("does not count skips, and leaves a three-way disagreement unresolved",async()=>{
+  await seed();await open();
+  const a=await person("skip");
+  expect((await vote(a.c,await ordinary(a.c),null)).status).toBe(200);
+  expect(await draw(a.c)).toBeNull();
+  for (const [who,text] of [["one","א"],["two","ב"],["three","ג"]] as const) {
+    await env.DB.prepare("INSERT INTO public_task_votes VALUES (?,?,?,1)").bind(id,who,text).run();
+  }
+  expect(await env.DB.prepare("SELECT consensus,votes FROM public_task_results WHERE item=?").bind(id).first())
+    .toEqual({votes:3,consensus:null});
+  expect(await (await request(a.c,path)).json()).toEqual({tasks:[]});
+});
+
+it("publishes only the screened positions of an owner round, credits the item, and keeps DEV labels separate",async()=>{
+  const digest=await hash("ink"), source="c".repeat(64), taskId="d".repeat(64);
+  const media=JSON.stringify([{offset:2,length:3,sha256:digest}]);
+  await env.TRAIN_CAPTURE_MEDIA!.put(taskObject(key),"--ink--");
+  const r=await person("owner-demo");
+  await env.DB.batch([
+    env.DB.prepare("UPDATE public_task_rounds SET public=0"),
+    env.DB.prepare("INSERT INTO review_owner_accounts VALUES (?)").bind(r.who),
+    env.DB.prepare("INSERT INTO hw_rating_sessions(id,title,manifest_sha256,status,trials,imported_at,review_split) VALUES ('hw-r15-demo','demo',?,'open',2,'today','dev')").bind(source),
+    env.DB.prepare("INSERT INTO hw_rating_items(session_id,item_id,unit,r2_key,content_type,sha256) VALUES ('hw-r15-demo','ok','line','unused','image/png',?)").bind(digest),
+    env.DB.prepare("INSERT INTO hw_rating_trials(session_id,position,trial_id,kind,unit,item_a) VALUES ('hw-r15-demo',1,'one','score','line','ok'),('hw-r15-demo',2,'two','score','line','excluded')"),
+    env.DB.prepare("INSERT INTO public_task_rounds(id,manifest_sha256,bundle_sha256,total,split,rating_manifest_sha256) VALUES ('hw-r15-demo',?,?,1,'dev',?)").bind(taskId,key,source),
+    env.DB.prepare("INSERT INTO public_task_items(id,round_id,kind,media,positions,attribution) VALUES (?,'hw-r15-demo','handwriting',?,'[1]','sample credit')").bind(taskId,media),
+  ]);
+  expect((await (await request(r.c,path)).json())).toEqual({tasks:[]});
+  await env.DB.prepare("UPDATE public_task_rounds SET admission_sha256=? WHERE id='hw-r15-demo'").bind(key).run();
+  expect(await (await request(r.c,path)).json()).toMatchObject({rounds:[{id:"hw-r15-demo",n:1,kind:"handwriting"}]});
+  const url=path+"/handwriting/next?round=";
+  expect(await (await request(r.c,url+"no-such-round")).json()).toEqual({task:null});
+  const {task}=await (await request(r.c,url+"hw-r15-demo")).json<{task:TaskCard}>();
+  expect(task.attribution).toBe("sample credit");
+  expect((await vote(r.c,task,"4")).status).toBe(200);
+  expect(await env.DB.prepare("SELECT positions,owner_answer,allowed_use FROM public_task_export WHERE item=?").bind(taskId).first())
+    .toEqual({positions:"[1]",owner_answer:1,allowed_use:"labels_only"});
+  await env.DB.prepare("UPDATE hw_rating_sessions SET status='closed' WHERE id='hw-r15-demo'").run();
+  expect(await (await request(r.c,path)).json()).toEqual({tasks:[]});
+});

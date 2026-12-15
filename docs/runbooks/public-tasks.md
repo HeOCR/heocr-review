@@ -1,0 +1,24 @@
+# Public volunteer tasks
+
+The contribution entry and the Tasks tab both list active task types and estimated time for a set of ten. Signed-out visitors receive counts only. Sign-in and the current adult CC0 consent are required before any task content is returned.
+
+## Admission and operation
+
+Use a new manifest for every refill. Rounds are public by default, including owner rounds. Screen each item before admitting it. Exclude benchmarks, sealed material, restricted licences, and any visible personal details. Remove or mask affected items and obtain approval for the exact resulting manifest. Never reuse protected asset keys. Both TRAIN and DEV are eligible. DEV answers are labels only and must never feed selection. For CC BY include the work, author, source, licence URL and modifications in the visible attribution. Keep the manifests private because they contain the control key.
+
+1. Prepare a directory with a UTF-8 `manifest.json` and `images/<sha256>.png`. The schema is `heocr.public_tasks.v1`, with `session_id`, `split: train` or `split: dev`, `privacy: no_identities`, source and licence in `source`, and an `items` array. Each item has a kind, origin and ordered image digests. Use two images for a pair. Supply reference and OCR readings in `prompt` and `variant` for corrections, only `prompt` for verification, and neither for transcription. Include separate, unambiguous yes/no verification controls with a `gold` answer. A screened subset of an existing rating uses the shared controls. Set its original session ID and `rating_manifest_sha256`, and supply each item's original trial `positions`. D1 verifies the session, split, trial kind and image digests at publication. Use `origin: cc_by` and an `attribution` field for CC BY items.
+2. Obtain independent admission through the lead for the exact manifest and every image. The `heocr.public_round_admission.v1` record binds `session_id`, `manifest_sha256` and a map `items` keyed by image digest, with matching `sha256` and `origin` for every image. Verify both pins against the admission record. A dry run alone never authorizes publication.
+3. Run the command below with the approved pins. After the reviewed Worker and migration are deployed, repeat with `--target production --yes-production --open` in place of `--dry-run` only for an authorized launch. Publication defaults on. Use `--stage` for a preflight import with visibility off. An admission pin is required for serving even if the flag is on. The uploader checks the D1 write budget and verifies each stored object by full digest before D1 activation.
+
+```sh
+npx tsx scripts/import-public-tasks.ts --bundle "$DIR" --manifest-sha256 "$MANIFEST_SHA" \
+  --admission "$RECEIPT" --admission-sha256 "$RECEIPT_SHA" --dry-run
+```
+
+Check `/api/public-tasks` and `/app/#tasks` in both languages. To withdraw a round, set its `public` flag to zero in D1. Re-enable a staged round only after verifying the exact admission and bundle. Never replace items in place.
+
+## Queue and quality
+
+Keep four or more kinds above 200 distinct undecided items. The next draw automatically pulls from admitted reserves as items settle. An hourly low-reserve warning fires when fewer than four kinds have 250 left. Prepare the next admitted manifests at that point. Neither hidden controls nor completed work count toward the floor.
+
+Two identical answers close an item. A disagreement takes a third vote. Three different answers require operator review. Skips do not count. Pair votes use the original manifest order after undoing the randomized display order. A hidden verification check is interleaved once per ten draws while unseen controls remain. The operator binds only the confirmed owner pseudonym in `review_owner_accounts`. Admin privileges alone never confer owner status. Use the internal D1 view `public_task_export` for pseudonymous votes, owner tags, split, allowed use, original trial positions, the dropped flag, consensus and control matches. Exclude dropped raters and controls from downstream training. Screen free text before reuse. No export endpoint is public.

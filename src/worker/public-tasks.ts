@@ -1,0 +1,123 @@
+import { TASK_WINDOW, taskKind, taskObject, type MediaSlice, type TaskCard, type TaskKind } from "../shared/public-tasks";
+import { normalize } from "../shared/ref-correct";
+import { requireReviewer, type Ctx } from "./api";
+import { hex, hmacSha256, requireSecret } from "./crypto";
+import { assertSameOrigin, HttpError, json, readJson } from "./http";
+import { hasOpenConsent, openContributionEnabled } from "./open-contribution";
+import { enforce, LIMITS } from "./ratelimit";
+
+const missing = () => new HttpError(404,"not_found");
+function enabled(ctx: Ctx) {
+  if (!openContributionEnabled(ctx.env,ctx.url) || !ctx.env.TRAIN_CAPTURE_MEDIA) throw missing();
+}
+
+async function volunteer(ctx: Ctx, write: boolean) {
+  enabled(ctx);
+  if (write) assertSameOrigin(ctx.request);
+  const {id} = await requireReviewer(ctx);
+  enforce(write ? LIMITS.writeMinute : LIMITS.readMinute,id,ctx.now);
+  if (!await hasOpenConsent(ctx.env.DB,id) ||
+      await ctx.env.DB.prepare("SELECT 1 FROM hw_rater_drops WHERE rater_id=?").bind(id).first()) throw missing();
+  return id;
+}
+
+/** Signed-out discovery contains counts only. Reserves flow into the first 200 as votes settle items. */
+export async function catalogue(ctx: Ctx) {
+  enabled(ctx);
+  const rows = await ctx.env.DB.prepare("SELECT kind,COUNT(*) AS n FROM public_task_due WHERE gold IS NULL GROUP BY kind")
+    .all<{kind:TaskKind;n:number}>();
+  const linked=await ctx.env.DB.prepare(`SELECT round_id AS id,kind,COUNT(*) AS n FROM public_task_due
+    WHERE rating_manifest_sha256 IS NOT NULL AND gold IS NULL GROUP BY round_id,kind ORDER BY round_id DESC`)
+    .all<{id:string;kind:TaskKind;n:number}>();
+  const native=await ctx.env.DB.prepare(`SELECT COUNT(*) AS n FROM hw_rating_sessions WHERE status='open'
+    AND public=1 AND public_admission_sha256 IS NOT NULL AND mode<>'paint'`).first<number>("n");
+  return json({...(linked.results.length?{rounds:linked.results}:{}),...(native?{ratings:true}:{}),tasks:rows.results.map(({kind,n}) => ({kind,queued:Math.min(n,TASK_WINDOW),reserve:Math.max(0,n-TASK_WINDOW)}))});
+}
+
+type Item = {attribution:string|null;id:string;kind:TaskKind;bundle_sha256:string;media:string;prompt:string|null;variant:string|null};
+async function image(ctx: Ctx, pin: string, slice: MediaSlice) {
+  const {offset,length,sha256} = slice;
+  if (!/^[0-9a-f]{64}$/.test(pin) || !Number.isSafeInteger(offset) || offset<0 ||
+      !Number.isSafeInteger(length) || length<1 || length>2*1024*1024) throw missing();
+  const obj = await ctx.env.TRAIN_CAPTURE_MEDIA!.get(taskObject(pin), {range:{offset,length}});
+  if (!obj) throw missing();
+  const bytes = new Uint8Array(await obj.arrayBuffer());
+  if (bytes.length!==length || hex(await crypto.subtle.digest("SHA-256",bytes))!==sha256) throw missing();
+  let binary = "";
+  for (let i=0;i<length;i+=8192) binary += String.fromCharCode(...bytes.subarray(i,i+8192));
+  return "data:image/png;base64,"+btoa(binary);
+}
+
+async function seal(ctx: Ctx, id: string, message: string) {
+  return hex(await hmacSha256(requireSecret(ctx.env.SESSION_SECRET,"SESSION_SECRET"),"public-task/"+id+"/"+message));
+}
+const reverse = (ticket: string) => parseInt(ticket[0]!,16)%2===1;
+
+export async function next(ctx: Ctx, kind: string) {
+  const id = await volunteer(ctx,false);
+  if (!taskKind(kind)) throw missing();
+  const db = ctx.env.DB;
+  const n = await db.prepare("SELECT COUNT(*) AS n FROM public_task_votes WHERE rater_id=?").bind(id).first<number>("n") ?? 0;
+  const seed = await seal(ctx,id,"draw/"+n);
+  // One concealed verification control in each ten draws, including for subjective rating tasks.
+  const control = parseInt((await seal(ctx,id,"control/"+Math.floor(n/10))).slice(0,8),16)%10 === n%10;
+  const round=ctx.url.searchParams.get("round");
+  const pick = (gold: boolean) => db.prepare(`SELECT id,kind,media,bundle_sha256,prompt,variant,attribution FROM (
+    SELECT * FROM public_task_due i WHERE ${gold ? "gold IS NOT NULL" : "gold IS NULL AND kind=?3 AND (?4 IS NULL OR (round_id=?4 AND rating_manifest_sha256 IS NOT NULL))"}
+      AND NOT EXISTS (SELECT 1 FROM public_task_votes v WHERE v.item=i.id AND v.rater_id=?1)
+    ORDER BY votes DESC,id LIMIT ${TASK_WINDOW})
+    ORDER BY id<?2,id LIMIT 1`).bind(id,seed,...(gold?[]:[kind,round])).first<Item>();
+  const regular = await pick(false);
+  if (!regular) return json({task:null});
+  const item = control ? (await pick(true) ?? regular) : regular;
+  const ticket = await seal(ctx,id,"vote/"+item.id);
+  const slices: MediaSlice[] = JSON.parse(item.media);
+  if (item.kind==="pair" && reverse(ticket)) slices.reverse();
+  const images = await Promise.all(slices.map(slice => image(ctx,item.bundle_sha256,slice)));
+  const task:TaskCard = {id:item.id,ticket,kind:item.kind,images,prompt:item.prompt,variant:item.variant,...(item.attribution?{attribution:item.attribution}:{})};
+  return json({task});
+}
+
+function validAnswer(kind: TaskKind, raw: unknown, ticket: string): string|null {
+  if (raw===null) return null;
+  if (typeof raw==="string") {
+    if (kind==="verify" && ["yes","no"].includes(raw)) return raw;
+    if ((kind==="handwriting" || kind==="glyph") && /^[1-5]$/.test(raw)) return raw;
+    if (kind==="pair" && ["a","b","tie"].includes(raw)) {
+      return raw==="tie" || !reverse(ticket) ? raw : raw==="a" ? "b" : "a";
+    }
+    if (["niqqud","transcribe","correct"].includes(kind)) {
+      const text = normalize(raw);
+      if (text.length<=300 && /[א-ת]/u.test(text) && /^[\u0591-\u05f4 .,;:!?()"'…–—-]+$/u.test(text)) return text;
+    }
+  }
+  throw new HttpError(400,"invalid_answer");
+}
+
+export async function answer(ctx: Ctx, item: string) {
+  const id = await volunteer(ctx,true);
+  const {ticket,answer} = await readJson(ctx.request);
+  if (ticket!==await seal(ctx,id,"vote/"+item)) throw missing();
+  const db=ctx.env.DB;
+  const kind = await db.prepare("SELECT kind FROM public_task_due WHERE id=?").bind(item).first<TaskKind>("kind");
+  if (!kind) throw new HttpError(409,"already_done");
+  const choice=validAnswer(kind,answer,ticket);
+  // The same atomic statement checks for a concurrent tie-break, withdrawal and replay.
+  const result = await db.prepare(`INSERT OR IGNORE INTO public_task_votes(item,rater_id,answer,answered_at)
+    SELECT id,?1,?2,?3 FROM public_task_due WHERE id=?4
+      AND NOT EXISTS(SELECT 1 FROM hw_rater_drops WHERE rater_id=?1)
+      AND (SELECT COUNT(*) FROM public_task_votes WHERE rater_id=?1 AND answered_at>=?5)<?6`)
+    .bind(id,choice,ctx.now,item,ctx.now-86400000,LIMITS.writeDay.max).run();
+  if (!result.meta.changes) throw new HttpError(409,"already_done");
+  return json({ok:true});
+}
+
+/** Fresh content still needs admission. Warn before fewer than four streams can fill their windows. */
+export async function checkReserve(env: Ctx["env"]) {
+  if (env.OPEN_CONTRIBUTION_ENABLED!=="1" || env.RATERS_HW_ONLY!=="1") return;
+  const {results}=await env.DB.prepare("SELECT kind,COUNT(*) AS n FROM public_task_due WHERE gold IS NULL GROUP BY kind")
+    .all<{kind:TaskKind;n:number}>();
+  if (results.filter(r=>r.n>=TASK_WINDOW+50).length<4) {
+    console.warn("public task reserve low",JSON.stringify(results));
+  }
+}

@@ -2,11 +2,11 @@
  * Import a handwriting rating round (docs/runbooks/hw-rating.md).
  *
  *   npx tsx scripts/import-hw-rating.ts --bundle <dir> --manifest-sha256 <pin> [--target local|production --yes-production]
- *     [--dry-run] [--open]
+ *     --public-admission <receipt> --public-admission-sha256 <pin> [--dry-run] [--stage]
  *
  * The bundle holds `manifest.json` (hw_rating_manifest.v1) and the images under `images/`. Every image is checked
- * against its SHA-256 and type, put in the private bucket at hw-rating/<session>/<sha256>.<ext>, and the round is
- * written to D1 staged (or open with --open). Trials keep the manifest's order. An existing round id is refused.
+ * against its SHA-256, type and release receipt. A public round is
+ * opened by default. Use --private for a restricted round. Trials keep the manifest's order. An existing round id is refused.
  */
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -14,7 +14,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { contentTypeOf, HW_MAX_IMAGE_BYTES, parseManifest, type HwManifest } from "../src/tasks/hw_rating/schema";
-import { publicRatingKey } from "../src/shared/public-round";
+import { publicOrigin, publicRatingKey } from "../src/shared/public-round";
 import { parseArgs, str, target, type Target } from "./lib/args";
 import { lit } from "./lib/sql";
 import { budget, openPath } from "./lib/synth-realism-import";
@@ -51,18 +51,22 @@ export function prepare(bundle: string, manifest: HwManifest): PreparedItem[] {
 }
 
 /** Eval's exact-byte admission binds the entire round and every image's allowed origin. */
-export function readPublicAdmission(bytes: Buffer, admissionPin: string, manifest: HwManifest, pin: string): void {
+export function readPublicAdmission(bytes: Buffer, admissionPin: string, manifest: HwManifest, pin: string): string | null {
   if (!/^[0-9a-f]{64}$/.test(admissionPin) || sha256(bytes) !== admissionPin) throw new Error("public admission SHA-256 mismatch");
   if (manifest.mode === "paint") throw new Error("paint rounds are private");
+  const split=manifest.split ?? (manifest.mode==="error_triage"?"dev":"train");
+  const credits=new Set<string>();
   const admission = JSON.parse(bytes.toString("utf8")) as {
-    schema?: string; session_id?: string; manifest_sha256?: string; items?: Record<string,{sha256:string;origin:string}>;
+    schema?: string; session_id?: string; manifest_sha256?: string; items?: Record<string,{sha256:string;origin:string;attribution?:string}>;
   } | null;
   if (admission?.schema !== "heocr.public_round_admission.v1" || admission.session_id !== manifest.session_id ||
       admission.manifest_sha256 !== pin || !admission.items || Object.keys(admission.items).length !== manifest.items.length ||
       !manifest.items.every(item => {
         const proof = admission.items![item.item_id];
-        return proof?.sha256 === item.sha256 && ["synthetic", "train_cc0", "train_pd"].includes(proof.origin);
+        if (proof?.attribution) credits.add(proof.attribution);
+        return proof?.sha256===item.sha256 && publicOrigin(proof.origin,split,proof.attribution);
       })) throw new Error("eval must admit every image in this exact round before it can be public");
+  return [...credits].join(" · ") || null;
 }
 
 export function importSql(manifest: HwManifest, pin: string, items: PreparedItem[], status: "staged" | "open", now: string, painter?: string): string[] {
@@ -81,7 +85,7 @@ export function importSql(manifest: HwManifest, pin: string, items: PreparedItem
 }
 
 /** One `wrangler r2 object put` per image, a few at a time. The token stays in the children's environment. */
-async function upload(t: Target, items: PreparedItem[], bucket: string, concurrency = t === "local" ? 1 : 6) {
+async function upload(t: Target, items: PreparedItem[], bucket: string, concurrency = 1) {
   const creds = t === "local" ? {} : loadCredentials();
   const env: NodeJS.ProcessEnv = { ...process.env, WRANGLER_SEND_METRICS: "false" };
   if (t !== "local") {
@@ -117,16 +121,21 @@ async function main() {
   if (sha256(bytes) !== pin) throw new Error("manifest.json does not match --manifest-sha256");
   const publicAdmission = flags["public-admission"] === undefined ? null : str(flags,"public-admission-sha256");
   if (!publicAdmission && flags["public-admission-sha256"]) throw new Error("public admission needs both file and SHA-256");
+  if (!publicAdmission && flags.private!==true && !dry) throw new Error("public by default: supply the release receipt or explicitly mark --private");
+  if (publicAdmission && flags.private) throw new Error("conflicting publication flags");
+  let credit:string|null=null;
   const manifest = parseManifest(JSON.parse(bytes.toString("utf8")),publicAdmission !== null);
   const items = prepare(bundle, manifest);
   if (publicAdmission !== null) {
-    readPublicAdmission(readFileSync(str(flags,"public-admission")),publicAdmission,manifest,pin);
+    credit=readPublicAdmission(readFileSync(str(flags,"public-admission")),publicAdmission,manifest,pin);
     for (const item of items) item.key = publicRatingKey(manifest.session_id,item.sha256,item.contentType)!;
   }
   const painter = flags["paint-reviewer"] === undefined ? undefined : str(flags, "paint-reviewer");
-  const launch = flags.open === true;
+  const launch = flags.stage!==true && (publicAdmission!==null || flags.open===true);
   const sql = importSql(manifest, pin, items, launch && !publicAdmission ? "open" : "staged", new Date().toISOString(), painter);
-  if (publicAdmission) sql.push(`UPDATE hw_rating_sessions SET public=1, public_admission_sha256=${lit(publicAdmission)},
+  const split=manifest.split ?? (manifest.mode==="error_triage"?"dev":"train");
+  if (!publicAdmission) sql.push(`UPDATE hw_rating_sessions SET public=0,review_split=${lit(split)} WHERE id=${lit(manifest.session_id)};`);
+  if (publicAdmission) sql.push(`UPDATE hw_rating_sessions SET public=1,review_split=${lit(split)},public_credit=${lit(credit)}, public_admission_sha256=${lit(publicAdmission)},
     status=${lit(launch ? "open" : "staged")} WHERE id=${lit(manifest.session_id)} AND manifest_sha256=${lit(pin)}
     AND (SELECT COUNT(*) FROM hw_rating_items WHERE session_id=${lit(manifest.session_id)})=${items.length}
     AND (SELECT COUNT(*) FROM hw_rating_trials WHERE session_id=${lit(manifest.session_id)})=${manifest.trials.length};`);
@@ -146,7 +155,7 @@ async function main() {
       "SELECT sha256, json_extract(meta_json, '$.source_id') AS source_id FROM hw_rating_items");
     const priorHashes = new Set(prior?.map((item) => item.sha256));
     const priorIds = new Set(prior?.map((item) => item.source_id));
-    if (manifest.items.some((item) => priorHashes.has(item.sha256) || priorIds.has(item.meta?.source_id as string))) {
+    if (manifest.items.some((item) => priorHashes.has(item.sha256) || (typeof item.meta?.source_id==="string" && priorIds.has(item.meta.source_id)))) {
       throw new Error("OCR review includes an image or source ID from an earlier round");
     }
   }

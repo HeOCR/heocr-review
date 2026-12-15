@@ -36,6 +36,7 @@ export const HW_SCORES = [1, 2, 3, 4, 5] as const;
 export const HW_BATCH_SIZE = 40;
 
 export interface HwTrial {
+  attribution?: string;
   position: number;
   revision: number;
   kind: HwKind;

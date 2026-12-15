@@ -34,6 +34,19 @@ async function withTerms<T>(hooks: ReviewHooks, call: () => Promise<T>): Promise
 
 const progress = (done: number, total: number) => h("span", { class: "rc-progress" }, t("rc_progress", { done, total }));
 
+/** Same RTL line editor and variant selection for private pages and admitted public crops.
+ * Each caller owns its save behaviour and has separate endpoints and media. */
+export function referenceInput(value: string, n: number) {
+  const input = h("textarea", { dir: "rtl", lang: "he", rows: 1, spellcheck: "false", "aria-label": t("rc_line", { n }) });
+  input.value = value;
+  return input;
+}
+
+export function readingChip(text: string, label: string, select: () => void) {
+  return h("button", { type: "button", class: "rc-chip", title: label, onclick: select },
+    h("span", { dir: "rtl", lang: "he" }, text), h("small", {}, label));
+}
+
 /** #rc: the rounds assigned to this reviewer. */
 export function rcHomeView(hooks: ReviewHooks): ReviewScreen {
   const root = h("section", { class: "rc rc-home", "aria-labelledby": "rc-heading" });
@@ -195,8 +208,7 @@ export function rcPageView(roundId: string, pageId: string, hooks: ReviewHooks):
   };
 
   function rowFor(line: RcLine, readers: RcPage["page"]["readers"]): Row {
-    const input = h("textarea", { dir: "rtl", lang: "he", rows: 1, spellcheck: "false", "aria-label": t("rc_line", { n: line.n }) });
-    input.value = line.answer?.text ?? line.proposed;
+    const input = referenceInput(line.answer?.text ?? line.proposed, line.n);
     const row: Row = {
       line, input, unreadable: line.answer?.unreadable ?? false, arabic: line.language === "ara", notOnPage: line.notOnPage, source: line.answer?.source ?? "accepted",
       revision: line.answer?.revision ?? 0, timer: undefined, saving: Promise.resolve(),
@@ -217,13 +229,13 @@ export function rcPageView(roundId: string, pageId: string, hooks: ReviewHooks):
     line.variants.forEach((v, i) => { if (v !== null) variants.set(v, [...(variants.get(v) ?? []), readers[i]?.label ?? "?"]); });
     const missing = line.variants.flatMap((v, i) => (v === null ? [readers[i]?.label ?? "?"] : []));
     const chips = variants.size > 1 || (variants.size === 1 && line.status !== "agreed" && line.variants.length > 1)
-      ? [...variants].map(([text, who]) => h("button", { type: "button", class: "rc-chip", title: who.join(", "), onclick: () => {
+      ? [...variants].map(([text, who]) => readingChip(text, who.join(", "), () => {
           input.value = text;
           row.unreadable = false;
           fit();
           paint(row);
           void save(row, "chip");
-        } }, h("span", { dir: "rtl", lang: "he" }, text), h("small", {}, who.join(", "))))
+        }))
       : [];
     row.el = h("li", { class: `rc-row ${line.status}`, "data-n": line.n },
       h("div", { class: "rc-meta" }, h("b", { dir: "ltr" }, String(line.n)),
