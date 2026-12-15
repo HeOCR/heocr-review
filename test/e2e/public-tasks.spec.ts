@@ -31,6 +31,11 @@ for (const lang of ["he","en"]) test("public task discovery and correction in "+
     "התשובות שלך משוחררות לנחלת הכלל (CC0)" : "Your answers are dedicated to the public domain (CC0)");
   await expect(page.locator(".stream-task textarea")).toHaveValue("עלה");
   await page.locator(".stream-task .rc-chip").last().click();
+  await expect(page.locator(".task-dedication")).toBeVisible();
+  await page.locator(".task-help").click();
+  await expect(page.locator("dialog.task-rules")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("dialog.task-rules")).toHaveCount(0);
   await expect(page.locator(".stream-task textarea")).toHaveValue("עץ");
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
   await page.locator(".stream-task button.primary").click();
@@ -67,4 +72,37 @@ test("a blind letter in the public stream submits identification, score and flag
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
   await panel.locator(".primary").click();
   await expect.poll(()=>sent).toEqual({ticket,answer:{value:4,letter:{identification:"ם",flags:["extra_stroke"]}}});
+});
+
+for(const admin of [false,true]) test("one task hub, account permissions and uploads for "+(admin?"admins":"volunteers"),async({page})=>{
+  await page.setViewportSize({width:360,height:780});
+  await page.route("**/api/config",r=>r.fulfill({json:{openContribution:true,openIntake:true,contributorEnabled:true,notebook:true,environment:"production"}}));
+  await page.route("**/api/me",r=>r.fulfill({json:{reviewerId:"rv_00000012",isAdmin:admin,hwOnly:!admin,
+    termsCurrent:true,openConsentCurrent:true,refCorrect:admin}}));
+  await page.route("**/api/batches",r=>r.fulfill({json:{batches:[]}}));
+  await page.route("**/api/ref-correct",r=>r.fulfill({json:{rounds:[{lines:30,reviewed:5,status:"open"}]}}));
+  await page.route("**/api/hw-rating",r=>r.fulfill({json:{sessions:[{total:100,completed:4,status:"open"}]}}));
+  await page.route("**/api/public-tasks",r=>r.fulfill({json:{tasks:TASK_KINDS.map(kind=>({kind,queued:200,reserve:16}))}}));
+  await page.goto("/app/?lang=he#open");
+  await expect(page.locator("#nav > *")).toHaveCount(3);
+  await expect(page.locator("#nav > a")).toHaveText(["משימות","העלאת דפים"]);
+  await expect(page.locator("#foot a[href='#conventions']")).toHaveCount(1);
+  await expect(page.locator(".hub-card[href^='#task/'] .hub-minutes")).toHaveCount(TASK_KINDS.length);
+  await expect(page.locator(".hub-contribute").getByText("משימות תרומה")).toBeVisible();
+  await expect(page.locator(".hub-card[href='#task/correct'] .hub-left")).toContainText("216");
+  if(admin) await expect(page.locator(".hub-card[href='#rc'] .hub-left")).toContainText("25");
+  await page.locator("#nav summary").click();
+  for(const hash of ["admin","settings"]) {
+    const link=page.locator("#nav a[href='#"+hash+"']");
+    if(admin) await expect(link).toBeVisible();
+    else await expect(link).toHaveCount(0);
+  }
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#nav details[open]")).toHaveCount(0);
+  await page.locator("#nav a[href='#uploads']").click();
+  await expect(page.locator('a[href="/contribute?lang=he"]')).toBeVisible();
+  await expect(page.locator('a[href="#notebook"]')).toHaveCount(admin?0:1);
+  await page.locator("#nav a[href='#tasks']").click();
+  await expect(page.locator(".hub-title")).toHaveText("משימות");
 });

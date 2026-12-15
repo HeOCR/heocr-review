@@ -7,7 +7,7 @@ export function publicRatingKey(round: string, sha: string, contentType: string)
 
 /** Rights are independent of the split. An exact, reviewed manifest must cover the visible credit too. */
 export function publicOrigin(origin:unknown, split:string, credit:unknown) {
-  if (split!=="train" && split!=="dev") return false;
+  if (split!=="train") return false;
   if (credit!==undefined && (typeof credit!=="string" || !credit.trim() || credit.length>600 ||
       /[\u0000-\u001f\u202a-\u202e]/u.test(credit))) return false;
   if (origin==="cc_by") return typeof credit==="string" &&

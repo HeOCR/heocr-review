@@ -73,7 +73,7 @@ export function manifestProblems(raw: unknown, publicRound = false): string[] {
   const mode = raw.mode as HwManifest["mode"];
   if (mode !== undefined && mode !== "paint" && !OCR_REVIEW_MODES.includes(mode)) return ["invalid review mode"];
   if (publicRound && mode === "paint") problems.push("use a screened public subset for a paint round");
-  if (publicRound && raw.split !== undefined && raw.split !== "train" && raw.split !== "dev") problems.push("invalid public split");
+  if (publicRound && raw.split !== undefined && raw.split !== "train") problems.push("invalid public split");
   if (mode === "draft_check" ? raw.split !== "dev" && raw.split !== "train" : !publicRound && raw.split !== undefined) {
     problems.push(mode === "draft_check" ? "draft_check needs split dev or train" : "split is for draft_check rounds only");
   }

@@ -1,6 +1,6 @@
 /* HeOCR Review: the app's own glue around the design's stylesheet (design/review/css/review.css, copied unchanged).
    Only what the app's markup needs and the mockups don't: in the app, #app is the <main> that holds a task screen. */
-.task-dedication { flex: none; padding: 4px 12px; text-align: center; font-size: .82rem; color: var(--muted); }
+.task-dedication { flex: 0 1 auto; min-width: 0; padding: 4px 12px; text-align: center; font-size: .82rem; color: var(--muted); }
 @media print { .task-dedication { display: none; } }
 body.rv.task main#app.task { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 main#app.task > .taskroot { display: contents; }
@@ -504,3 +504,64 @@ main#app.task .state { padding-inline: 16px; }
 @media (max-width: 370px) {
   .hw-letter-grid[dir=ltr] { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 }
+
+/* Task hub. Use logical edges so the account popover opens toward the page. */
+#nav { align-items: center; gap: 6px; }
+#nav a span { display: inline; }
+#nav > a { padding-inline: 10px; white-space: nowrap; }
+.account { position: relative; }
+.account summary { display: grid; place-items: center; cursor: pointer; width: 44px; height: 44px; }
+.account summary::-webkit-details-marker { display: none; }
+.avatar { width: 34px; height: 34px; border-radius: 50%; display: grid; justify-items: center; align-content: center;
+  gap: 2px; background: var(--accent-soft); color: var(--accent); }
+.avatar::before, .avatar::after { content: ""; background: currentColor; }
+.avatar::before { width: 8px; height: 8px; border-radius: 50%; }
+.avatar::after { width: 16px; height: 7px; border-radius: 10px 10px 3px 3px; }
+.account[open] .avatar { box-shadow: 0 0 0 2px var(--accent); }
+.account-options { position: absolute; inset-inline-end: 0; z-index: 100; top: calc(100% + 4px); display: grid;
+  min-width: 12rem; padding: 6px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg);
+  box-shadow: 0 8px 24px #1016491c; }
+#nav .account-options :is(a,button) { border: 0; font: inherit; font-size: 15px; min-height: 44px; padding-inline: 12px;
+  background: transparent; text-align: start; justify-content: start; color: var(--text); cursor: pointer; }
+#nav .account-options :is(a,button):hover { background: var(--accent-soft); }
+#nav .account-options button:last-child { border-top: 1px solid var(--line); }
+main.doc:has(.stream-list) { max-width: 920px; }
+main.doc .hub-title { margin: 0; }
+.stream-list:not([hidden]) { grid-template-columns: repeat(2,minmax(0,1fr)); }
+.stream-list:empty { display: none; }
+.rv .hub-card, .hub-group { min-width: 0; border: 1px solid var(--line-strong); border-radius: 14px; }
+.rv .hub-card { display: grid; grid-template-columns: auto 1fr; align-content: center; align-items: center;
+  gap: 6px 16px; padding: 18px; background: var(--bg); color: var(--text); text-decoration: none; }
+.hub-group { display: flex; flex-direction: column; }
+.hub-group .hub-card { border: 0; flex: 1; }
+.rv .hub-card:hover, .rv .hub-card:focus-visible { background: var(--surface); border-color: var(--accent); color: var(--accent); }
+.hub-symbol { display: grid; place-items: center; grid-row: 1 / 3; width: 48px; height: 48px;
+  border-radius: 12px; color: var(--accent); background: var(--accent-soft); }
+.hub-card strong { line-height: 1.35; font-size: 1.1rem; }
+.hub-metrics, .hub-minutes { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px;
+  font-size: .88rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.hub-minutes { gap: 5px; }
+.hub-minutes .ico { width: 16px; height: 16px; }
+.hub-left { padding-inline-start: 12px; border-inline-start: 1px solid var(--line-strong); }
+.hub-rounds { margin-inline: 18px; border-top: 1px solid var(--line); font-size: .88rem; }
+.hub-rounds summary { cursor: pointer; padding-block: 11px; color: var(--accent); }
+.hub-rounds a { display: flex; align-items: center; justify-content: space-between; min-height: 44px; overflow-wrap: anywhere; }
+.task-tools:not([hidden]) { display: flex; align-items: center; justify-content: center; flex: none; }
+.task-help:not([hidden]) { display: grid; place-items: center; flex: none; margin-inline-end: 6px; min-width: 36px;
+  min-height: 36px; font-weight: 700; border-radius: 50%; background: var(--accent-soft); text-decoration: none; }
+.task-rules { color: var(--text); background: var(--bg); max-width: min(94vw,38rem); max-height: 85dvh;
+  border: 1px solid var(--line); border-radius: var(--radius); }
+.task-rules::backdrop { background: var(--scrim); }
+.task-rules .act { margin-block-start: 12px; }
+@media (max-width: 660px) {
+  .stream-list:not([hidden]) { grid-template-columns: minmax(0,1fr); }
+  .rv .hub-card { gap: 4px 12px; padding: 14px; }
+  #nav { gap: 2px; }
+  #nav > a { font-size: .9rem; padding-inline: 6px; }
+  #nav > a svg { display: none; }
+  .top { padding-inline: 2px; gap: 2px; }
+}
+@media print { .task-tools:not([hidden]) { display: none; } }
+
+.stream-list [role=status]:empty { display: none; }
+button.hub-card { text-align: start; cursor: pointer; font: inherit; }

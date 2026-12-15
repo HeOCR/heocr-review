@@ -57,6 +57,8 @@ export function readPublicAdmission(bytes: Buffer, admissionPin: string, manifes
   if (!/^[0-9a-f]{64}$/.test(admissionPin) || sha256(bytes) !== admissionPin) throw new Error("public admission SHA-256 mismatch");
   if (manifest.mode === "paint") throw new Error("paint rounds are private");
   const split=manifest.split ?? (manifest.mode==="error_triage"?"dev":"train");
+  if (split!=="train" || manifest.items.some(i=>i.meta?.split!==undefined && i.meta.split!=="train"))
+    throw new Error("Public ratings require TRAIN throughout");
   const letters=manifest.trials.some(t => t.kind === "letter");
   const syntheticLines = split==="train" && !manifest.mode && manifest.items.every(i => i.unit==="line" && i.meta?.synthetic===true && i.meta.split==="train");
   const credits=new Set<string>();

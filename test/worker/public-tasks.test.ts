@@ -80,6 +80,8 @@ it("requires another volunteer, stops at agreement and reopens after a rater is 
   expect((await vote(a.c,first,"yes")).status).toBe(200);
   expect((await vote(a.c,first,"no")).status).toBe(409);
   expect(await draw(a.c)).toBeNull();
+  expect(await (await request(a.c,path)).json()).toEqual({tasks:[]});
+  expect(await (await request(b.c,path)).json()).toEqual({tasks:[{kind:"verify",queued:1,reserve:0}]});
   expect((await vote(b.c,second,"yes")).status).toBe(200);
   expect((await vote(c.c,third,"no")).status).toBe(409);
   expect(await draw(c.c)).toBeNull();
@@ -104,7 +106,7 @@ it("does not count skips, and leaves a three-way disagreement unresolved",async(
   expect(await (await request(a.c,path)).json()).toEqual({tasks:[]});
 });
 
-it("publishes only the screened positions of an owner round, credits the item, and keeps DEV labels separate",async()=>{
+it("publishes only the screened positions of an owner round, credits the item, and tags eligible TRAIN answers",async()=>{
   const digest=await hash("ink"), source="c".repeat(64), taskId="d".repeat(64);
   const media=JSON.stringify([{offset:2,length:3,sha256:digest}]);
   await env.TRAIN_CAPTURE_MEDIA!.put(taskObject(key),"--ink--");
@@ -112,11 +114,11 @@ it("publishes only the screened positions of an owner round, credits the item, a
   await env.DB.batch([
     env.DB.prepare("UPDATE public_task_rounds SET public=0"),
     env.DB.prepare("INSERT INTO review_owner_accounts VALUES (?)").bind(r.who),
-    env.DB.prepare("INSERT INTO hw_rating_sessions(id,title,manifest_sha256,status,trials,imported_at,review_split) VALUES ('hw-r15-demo','demo',?,'open',2,'today','dev')").bind(source),
+    env.DB.prepare("INSERT INTO hw_rating_sessions(id,title,manifest_sha256,status,trials,imported_at,review_split) VALUES ('hw-r15-demo','demo',?,'open',2,'today','train')").bind(source),
     env.DB.prepare("INSERT INTO hw_rating_items(session_id,item_id,unit,r2_key,content_type,sha256) VALUES ('hw-r15-demo','ok','line','unused','image/png',?)").bind(digest),
     env.DB.prepare("INSERT INTO hw_rating_trials(session_id,position,trial_id,kind,unit,item_a) VALUES ('hw-r15-demo',1,'one','score','line','ok'),('hw-r15-demo',2,'two','score','line','excluded')"),
-    env.DB.prepare("INSERT INTO public_task_rounds(id,manifest_sha256,bundle_sha256,total,split,rating_manifest_sha256) VALUES ('hw-r15-demo',?,?,1,'dev',?)").bind(taskId,key,source),
-    env.DB.prepare("INSERT INTO public_task_items(id,round_id,kind,media,positions,attribution) VALUES (?,'hw-r15-demo','handwriting',?,'[1]','sample credit')").bind(taskId,media),
+    env.DB.prepare("INSERT INTO public_task_rounds(id,manifest_sha256,bundle_sha256,total,split,rating_manifest_sha256) VALUES ('hw-r15-demo',?,?,1,'train',?)").bind(taskId,key,source),
+    env.DB.prepare("INSERT INTO public_task_items(id,round_id,kind,media,positions,attribution,origin) VALUES (?,'hw-r15-demo','handwriting',?,'[1]','sample credit','cc_by')").bind(taskId,media),
   ]);
   expect((await (await request(r.c,path)).json())).toEqual({tasks:[]});
   await env.DB.prepare("UPDATE public_task_rounds SET admission_sha256=? WHERE id='hw-r15-demo'").bind(key).run();
@@ -127,7 +129,7 @@ it("publishes only the screened positions of an owner round, credits the item, a
   expect(task.attribution).toBe("sample credit");
   expect((await vote(r.c,task,"4")).status).toBe(200);
   expect(await env.DB.prepare("SELECT positions,owner_answer,allowed_use FROM public_task_export WHERE item=?").bind(taskId).first())
-    .toBeNull();
+    .toEqual({positions:"[1]",owner_answer:1,allowed_use:"train"});
   await env.DB.prepare("UPDATE hw_rating_sessions SET status='closed' WHERE id='hw-r15-demo'").run();
   expect(await (await request(r.c,path)).json()).toEqual({tasks:[]});
 });
@@ -191,4 +193,21 @@ it("streams only admitted blind letters and bases consensus on identification, k
   expect(results).toHaveLength(2);
   expect(results).toContainEqual(expect.objectContaining({rater_id:a.who,value:2,letter_json:JSON.stringify(letter),kind:"letter"}));
   expect(await env.DB.prepare("SELECT COUNT(*) n FROM public_task_due WHERE id=?").bind(item).first("n")).toBe(0);
+});
+
+it("keeps DEV out even with admission hashes, owner access and a public default",async()=>{
+  await seed();
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO public_task_rounds(id,manifest_sha256,bundle_sha256,total,split) VALUES ('dev-only',?,?,1,'dev')").bind("f".repeat(64),key),
+    env.DB.prepare("INSERT INTO public_task_items(id,round_id,kind,media,origin) VALUES (?,'dev-only','verify','[]','synthetic')").bind("e".repeat(64)),
+    env.DB.prepare("UPDATE public_task_rounds SET admission_sha256=? WHERE id='dev-only'").bind(key),
+    env.DB.prepare("INSERT INTO hw_rating_sessions(id,title,manifest_sha256,status,trials,imported_at,review_split) VALUES ('private-dev','demo',?,'open',1,'today','dev')").bind(id)
+  ]);
+  for(const [table,round] of [["public_task_rounds","dev-only"],["hw_rating_sessions","private-dev"]]) {
+    expect(await env.DB.prepare("SELECT public FROM "+table+" WHERE id=?").bind(round).first("public")).toBe(0);
+    await expect(env.DB.prepare("UPDATE "+table+" SET public=1 WHERE id=?").bind(round).run()).rejects.toThrow(/TRAIN/);
+  }
+  const {c,who}=await person("private-queue");
+  expect(await (await request(c,path,undefined,who)).json()).toEqual({tasks:[]});
+  expect(await draw(c)).toBeNull();
 });

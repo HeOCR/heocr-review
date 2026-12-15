@@ -2,6 +2,7 @@ import { OPEN_CONSENT_VERSION } from "../shared/open-contribution";
 import { isLetterAnswer } from "../shared/hw-letter";
 import { TASK_WINDOW, taskKind, taskObject, type MediaSlice, type TaskCard, type TaskKind } from "../shared/public-tasks";
 import { normalize } from "../shared/ref-correct";
+import { readSession } from "./auth/session";
 import { requireReviewer, type Ctx } from "./api";
 import { hex, hmacSha256, requireSecret } from "./crypto";
 import { assertSameOrigin, HttpError, json, readJson } from "./http";
@@ -26,16 +27,24 @@ async function volunteer(ctx: Ctx, write: boolean) {
 /** Signed-out discovery contains counts only. Reserves flow into the first 200 as votes settle items. */
 export async function catalogue(ctx: Ctx) {
   enabled(ctx);
-  const rows = await ctx.env.DB.prepare("SELECT kind,COUNT(*) AS n FROM public_task_due WHERE gold IS NULL GROUP BY kind")
-    .all<{kind:TaskKind;n:number}>();
-  const linked=await ctx.env.DB.prepare(`SELECT round_id AS id,kind,COUNT(*) AS n FROM public_task_due
-    WHERE rating_manifest_sha256 IS NOT NULL AND gold IS NULL GROUP BY round_id,kind ORDER BY round_id DESC`)
-    .all<{id:string;kind:TaskKind;n:number}>();
-  const native=await ctx.env.DB.prepare(`SELECT COUNT(*) AS n FROM hw_rating_sessions WHERE status='open'
-    AND public=1 AND public_admission_sha256 IS NOT NULL AND mode<>'paint'
-    AND NOT EXISTS (SELECT 1 FROM public_task_rounds r WHERE r.id=hw_rating_sessions.id
-      AND r.rating_manifest_sha256=hw_rating_sessions.manifest_sha256)`).first<number>("n");
-  return json({...(linked.results.length?{rounds:linked.results}:{}),...(native?{ratings:true}:{}),tasks:rows.results.map(({kind,n}) => ({kind,queued:Math.min(n,TASK_WINDOW),reserve:Math.max(0,n-TASK_WINDOW)}))});
+  const actor=await readSession(ctx.env,ctx.request,ctx.now);
+  // Counts use the same eligibility as next(), including this person's prior skips.
+  const {results}=await ctx.env.DB.prepare(`SELECT kind,
+    CASE WHEN rating_manifest_sha256 IS NOT NULL THEN round_id END AS id,COUNT(*) AS n
+    FROM public_task_due i WHERE gold IS NULL
+    AND NOT EXISTS (SELECT 1 FROM public_task_votes v WHERE v.item=i.id AND v.rater_id=?1)
+    GROUP BY kind,2 ORDER BY 2 DESC`).bind(actor).all<{kind:TaskKind;id:string|null;n:number}>();
+  const totals=new Map<TaskKind,number>();
+  for (const row of results) totals.set(row.kind,(totals.get(row.kind)??0)+row.n);
+  const linked=results.filter(row=>row.id!==null);
+  const native=await ctx.env.DB.prepare(`SELECT COALESCE(SUM(s.trials-(SELECT COUNT(*) FROM hw_rating_answers a
+      WHERE a.session_id=s.id AND a.rater_id=?1 AND a.answered_at IS NOT NULL)),0) AS n
+    FROM hw_rating_sessions s WHERE s.status='open' AND s.review_split='train'
+    AND s.public=1 AND s.public_admission_sha256 IS NOT NULL AND s.mode<>'paint'
+    AND NOT EXISTS (SELECT 1 FROM public_task_rounds r WHERE r.id=s.id
+      AND r.rating_manifest_sha256=s.manifest_sha256)`).bind(actor).first<number>("n");
+  return json({...(linked.length?{rounds:linked}:{}),...(native?{ratings:true,ratingItems:native}:{}),
+    tasks:[...totals].map(([kind,n])=>({kind,queued:Math.min(n,TASK_WINDOW),reserve:Math.max(0,n-TASK_WINDOW)}))});
 }
 
 type Item = {synthetic:number;attribution:string|null;id:string;kind:TaskKind;bundle_sha256:string;media:string;prompt:string|null;variant:string|null};

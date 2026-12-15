@@ -18,6 +18,7 @@ const digest = /^[a-f0-9]{64}$/;
 const safeText = (s: unknown) => typeof s==="string" && s.length<=300 && /[א-ת]/u.test(s)
   && /^[\u0591-\u05f4 .,;:!?()"'…–—-]+$/u.test(s);
 interface Entry {
+  split?:string;
   kind: TaskKind;
   origin: string;
   attribution?:string;
@@ -32,7 +33,7 @@ interface Manifest {
 }
 interface Admission {
   schema:string; session_id:string; manifest_sha256:string;
-  items:Record<string,{sha256:string;origin:string}>;
+  items:Record<string,{sha256:string;origin:string;split?:string}>;
 }
 
 function pinned(file:string,pin:string) {
@@ -50,17 +51,18 @@ export async function prepareTasks(dir:string,pin:string,receipt:string,receiptP
   const manifest:Manifest=pinned(join(root,"manifest.json"),pin);
   const proof:Admission=pinned(receipt,receiptPin);
   const round=manifest.session_id, parent=manifest.rating_manifest_sha256;
-  if (manifest.schema!=="heocr.public_tasks.v1" || !["train","dev"].includes(manifest.split) ||
+  if (manifest.schema!=="heocr.public_tasks.v1" || manifest.split!=="train" ||
       (parent!==undefined && !digest.test(parent)) || manifest.privacy!=="no_identities" ||
       typeof round!=="string" || !/^[a-z0-9-]{1,90}$/.test(round) || typeof manifest.source!=="string" ||
       !manifest.source.trim() || restrictedPath(manifest.source) ||
       !Array.isArray(manifest.items) || !manifest.items.length || manifest.items.length>5000 ||
       proof.schema!=="heocr.public_round_admission.v1" || proof.session_id!==round ||
-      proof.manifest_sha256!==pin || !proof.items) throw new Error("expected exact TRAIN or DEV admission");
+      proof.manifest_sha256!==pin || !proof.items) throw new Error("expected exact TRAIN admission");
 
   const data:Buffer[]=[], slices=new Map<string,MediaSlice>(), statements:string[]=[], ids=new Set<string>();
   let length=0, controls=0;
-  for (const {kind,origin,images,prompt,variant,gold,attribution,positions} of manifest.items) {
+  for (const {kind,origin,images,prompt,variant,gold,attribution,positions,split} of manifest.items) {
+    if (split!==undefined && split!=="train") throw new Error("public items require TRAIN");
     const fix = kind==="correct" || kind==="niqqud";
     if (!taskKind(kind) || kind==="letter" || !publicOrigin(origin,manifest.split,attribution) ||
         (parent!==undefined ? !Array.isArray(positions) || !positions.length || positions.some(n=>!Number.isSafeInteger(n) || n<1)
@@ -76,7 +78,7 @@ export async function prepareTasks(dir:string,pin:string,receipt:string,receiptP
     const media: MediaSlice[]=[];
     for (const hash of images) {
       if (typeof hash!=="string" || !digest.test(hash) || proof.items[hash]?.sha256!==hash ||
-          proof.items[hash]?.origin!==origin) throw new Error("missing per-image admission");
+          proof.items[hash]?.origin!==origin || (proof.items[hash]?.split!==undefined && proof.items[hash]?.split!=="train")) throw new Error("missing per-image admission");
       let slice=slices.get(hash);
       if (!slice) {
         const file=openPath(join(root,"images",hash+".png"));

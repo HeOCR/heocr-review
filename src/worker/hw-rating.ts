@@ -374,7 +374,7 @@ export async function image(ctx: HwCtx, session: string, position: number, slot:
  * consent, plus any private access already recorded for the account.
  */
 const eligibleSql = (s: string, open: string) => `(
-  (${open}=1 AND ${s}.public=1 AND ${s}.public_admission_sha256 IS NOT NULL
+  (${open}=1 AND ${s}.review_split='train' AND ${s}.public=1 AND ${s}.public_admission_sha256 IS NOT NULL
     AND NOT EXISTS (SELECT 1 FROM public_task_rounds linked WHERE linked.id=${s}.id
       AND linked.rating_manifest_sha256=${s}.manifest_sha256))
   OR (${s}.public_admission_sha256 IS NULL AND EXISTS (SELECT 1 FROM hw_raters r WHERE r.reviewer_id=?1) AND (
