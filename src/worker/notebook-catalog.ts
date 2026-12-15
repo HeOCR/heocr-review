@@ -1,5 +1,5 @@
 import type { GenreChoice, NotebookPrompt } from "../shared/notebook";
-import { gone, pinnedJSON } from "./contributor/config";
+import { gone, hash, pinnedJSON } from "./contributor/config";
 import type { Ctx } from "./api";
 import { HttpError } from "./http";
 
@@ -9,13 +9,15 @@ const text = (value: unknown, limit: number): value is string =>
   typeof value === "string" && value.trim().length > 0 && value.length <= limit && !/[\p{Cc}\p{Cf}]/u.test(value);
 type Block = { genre: string; sha256: string; ids: string[] };
 type Index = { schema: string; manifest_sha256: string; split: string; public: boolean; genres: GenreChoice[]; blocks: Block[] };
-type Admission = { schema: string; manifest_sha256: string; index_sha256: string; scope: string; origin: string };
+type Admission = { kept: number; keep_ids_sha256: string; roster_sha256: string; units_sha256: string;
+  source_commit: string; receipt_sha256: string; schema: string; manifest_sha256: string; index_sha256: string; scope: string; origin: string };
 
 export async function catalog(ctx: Ctx, bucket: R2Bucket) {
   const catalogSha256 = ctx.env.NOTEBOOK_CATALOG_SHA256!, admissionSha256 = ctx.env.NOTEBOOK_ADMISSION_SHA256!;
   const receipt = await pinnedJSON(bucket, "notebook/admissions", admissionSha256, 16 * 1024) as Admission | null;
   if (receipt?.schema !== "heocr.notebook_admission.v2" || receipt.scope !== "writer_prompt_catalog_only" ||
-      receipt.manifest_sha256 !== catalogSha256 || !digest.test(receipt.index_sha256) || receipt.origin !== "train_pd") throw gone();
+      !digest.test(receipt.keep_ids_sha256) || !digest.test(receipt.units_sha256) || !digest.test(receipt.receipt_sha256) ||
+      !/^[a-f0-9]{40}$/.test(receipt.source_commit) || receipt.manifest_sha256 !== catalogSha256 || !digest.test(receipt.index_sha256) || receipt.origin !== "train_pd") throw gone();
   const index = await pinnedJSON(bucket, "notebook/indexes", receipt.index_sha256, 2 * 1024 * 1024) as Index | null;
   if (index?.schema !== "heocr.notebook_index.v2" || index.manifest_sha256 !== catalogSha256 ||
       index.split !== "TRAIN" || index.public !== true || !Array.isArray(index.genres) || !Array.isArray(index.blocks) ||
@@ -33,7 +35,8 @@ export async function catalog(ctx: Ctx, bucket: R2Bucket) {
     }
   }
   if (!genres.size || genres.has("mixed") || genres.size !== index.genres.length || present.size !== genres.size ||
-      (ctx.env.ENVIRONMENT === "production" && (ids.size < 6000 || genres.size !== 7))) throw gone();
+      (ctx.env.ENVIRONMENT === "production" && genres.size !== 7) || ids.size !== receipt.kept ||
+      await hash([...ids].sort().join("\n") + "\n") !== receipt.roster_sha256) throw gone();
   return { catalogSha256, admissionSha256, choices: [{ id:"mixed", title:{he:"מעורב", en:"Mixed"} }, ...index.genres],
     blocks: index.blocks };
 }

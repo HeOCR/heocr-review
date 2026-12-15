@@ -19,7 +19,7 @@ const prompts: NotebookPrompt[] = ["story", "poem"].flatMap(genre =>
   Array.from({length:3}, (_, i) => ({ page_id:genre + i, genre, title:"טקסט דמיוני", author:"מחבר דמיוני",
     source: { edition:"invented fixture", rights:"public-domain" }, lines:lineFixture })));
 
-async function stage(sources = prompts, split = "TRAIN", admittedPin?: string) {
+async function stage(sources = prompts, split = "TRAIN", admittedPin?: string, rosterOverride?: string) {
   const catalogSha256 = await hash(JSON.stringify(sources));
   const genres = [...new Set(sources.map(p => p.genre))].map(id => ({id,title:{he:id,en:id}}));
   const blocks = [];
@@ -35,6 +35,8 @@ async function stage(sources = prompts, split = "TRAIN", admittedPin?: string) {
   const index = JSON.stringify({schema:"heocr.notebook_index.v2", manifest_sha256:catalogSha256, split, public:true, genres, blocks});
   const indexSha256 = await hash(index);
   const admission = JSON.stringify({schema:"heocr.notebook_admission.v2",manifest_sha256:admittedPin ?? catalogSha256,
+    kept:sources.length,keep_ids_sha256:"a".repeat(64),units_sha256:"b".repeat(64),receipt_sha256:"c".repeat(64),
+    source_commit:"d".repeat(40),roster_sha256:rosterOverride ?? await hash(sources.map(p => p.page_id).sort().join("\n")+"\n"),
     index_sha256:indexSha256,origin:"train_pd",scope:"writer_prompt_catalog_only"});
   const admissionSha256 = await hash(admission);
   await bucket.put(`${contributorRoot}notebook/indexes/${indexSha256}.json`, index);
@@ -131,6 +133,7 @@ it("refuses duplicate IDs, retired catalogs, damaged blocks and old PDF issuance
   const settings = await stage();
   await call(settings,client,"/api/me/open-consent",agree);
   expect((await call(await stage([...prompts,prompts[0]!]),client,NOTEBOOK_API)).status).toBe(404);
+  expect((await call(await stage(prompts,"TRAIN",undefined,"f".repeat(64)),client,NOTEBOOK_API)).status).toBe(404);
   const key = (pin:string) => `${contributorRoot}notebook/admissions/${pin}.json`;
   const retired = JSON.stringify({schema:"heocr.notebook_admission.v1",manifest_sha256:settings.NOTEBOOK_CATALOG_SHA256,origin:"train_pd"});
   const old = await hash(retired);
