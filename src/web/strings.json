@@ -1416,6 +1416,54 @@
   "איזה מהשניים נראה ככתב יד אמיתי?",
   "Which one looks like real handwriting?"
  ],
+ "letter_question": [
+  "איזו אות או ספרה מופיעה במרכז?",
+  "Which letter or digit is in the center?"
+ ],
+ "letter_unreadable": [
+  "לא ניתן לזהות",
+  "Unreadable"
+ ],
+ "letter_realism": [
+  "עד כמה זה נראה כמו כתב יד אנושי?",
+  "How much does it look like human handwriting?"
+ ],
+ "letter_low": [
+  "בכלל לא",
+  "Not at all"
+ ],
+ "letter_high": [
+  "מאוד",
+  "Very much"
+ ],
+ "letter_optional": [
+  "סימונים לבחירה",
+  "Optional flags"
+ ],
+ "letter_extra_stroke": [
+  "קו מיותר",
+  "Extra stroke"
+ ],
+ "letter_broken_stroke": [
+  "קו קטוע",
+  "Broken stroke"
+ ],
+ "letter_proportions": [
+  "יחסי גודל שגויים",
+  "Wrong proportions"
+ ],
+ "letter_different_letter": [
+  "דומה לאות אחרת",
+  "Looks like another letter"
+ ],
+ "letter_printed": [
+  "נראה מודפס",
+  "Looks printed"
+ ],
+ "letter_save": [
+  "שמירה והמשך",
+  "Save and continue"
+ ],
  "hw_score_q": [
   "עד כמה זה נראה ככתב יד אמיתי?",
   "How real does this handwriting look?"

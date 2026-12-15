@@ -1,7 +1,7 @@
 /** Handwriting realism rating: the API shared by the Worker and the app (docs/runbooks/hw-rating.md). */
 
 export type HwUnit = "glyph" | "line";
-export type HwKind = "pair" | "score";
+export type HwKind = "pair" | "score" | "letter";
 export const OCR_REVIEW_MODES = ["pointed", "error_triage", "draft_check", "pointed_compare"] as const;
 export type OcrReviewMode = (typeof OCR_REVIEW_MODES)[number];
 export type HwMode = "rating" | "paint" | OcrReviewMode;
@@ -81,6 +81,7 @@ export interface HwAnswer {
   latency_ms: number;
   /** Pair: 0, 1 or HW_TIE. Score: 1–5. Omitted with skip. */
   value?: number;
+  letter?: import("./hw-letter").LetterAnswer;
   skip?: boolean;
   /** A broken sample: wrong letter or text, unreadable, or a bad crop. */
   flag?: boolean;

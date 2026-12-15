@@ -3,6 +3,7 @@
  * out. Item metadata is kept server-side and returned only in the admin export.
  */
 import { FIX_CHOICE, HW_BATCH_SIZE, OCR_REVIEW_CHOICES, OCR_REVIEW_MODES, type HwKind, type HwUnit, type OcrReviewMode } from "../../shared/hw_rating";
+import { isCharacter, type LetterAnswer } from "../../shared/hw-letter";
 import { paintDimensions } from "../../shared/hw-paint";
 
 export const HW_MANIFEST_SCHEMA = "hw_rating_manifest.v1";
@@ -65,6 +66,10 @@ export function manifestProblems(raw: unknown, publicRound = false): string[] {
   if (!Array.isArray(raw.trials) || !raw.trials.length || raw.trials.length > HW_MAX_TRIALS) problems.push(`trials must be a list of 1-${HW_MAX_TRIALS}`);
   if (problems.length) return problems;
 
+  const letters = (raw.trials as unknown[]).some(trial => isObject(trial) && trial.kind === "letter");
+  if (letters && (raw.mode !== undefined || raw.notes === true)) {
+    problems.push("blind letters require a rating round without notes");
+  }
   const mode = raw.mode as HwManifest["mode"];
   if (mode !== undefined && mode !== "paint" && !OCR_REVIEW_MODES.includes(mode)) return ["invalid review mode"];
   if (publicRound && mode === "paint") problems.push("use a screened public subset for a paint round");
@@ -92,6 +97,15 @@ export function manifestProblems(raw: unknown, publicRound = false): string[] {
     else hashes.add(item.sha256);
     if (item.meta !== undefined && !isObject(item.meta)) problems.push(`${at}.meta must be an object`);
     if (item.meta !== undefined && JSON.stringify(item.meta).length > 4000) problems.push(`${at}.meta is over 4,000 characters`);
+    if (letters) {
+      const meta = isObject(item.meta) ? item.meta : {};
+      if (publicRound && meta.synthetic !== true) problems.push(`${at} public blind letters must be synthetic`);
+      if (meta.task !== "blind_letter" || item.unit !== "glyph" || !isCharacter(meta.target) || typeof meta.synthetic !== "boolean" ||
+          meta.split !== "train" || typeof meta.source_id !== "string" || !meta.source_id.trim()) {
+        problems.push(`${at} needs a TRAIN glyph, target, synthetic boolean and source_id`);
+      } else if (sourceIds.has(meta.source_id)) problems.push(`${at} repeats a source_id`);
+      else sourceIds.add(meta.source_id);
+    }
     if (mode !== undefined) {
       const split = publicRound ? raw.split ?? (mode === "error_triage" ? "dev" : "train") :
         mode === "error_triage" ? "dev" : mode === "draft_check" ? String(raw.split) : "train";
@@ -121,7 +135,11 @@ export function manifestProblems(raw: unknown, publicRound = false): string[] {
     if (typeof trial.trial_id !== "string" || !TOKEN.test(trial.trial_id)) problems.push(`${at}.trial_id is not a token`);
     else if (trialIds.has(trial.trial_id)) problems.push(`${at}.trial_id ${trial.trial_id} is repeated`);
     else trialIds.add(trial.trial_id);
-    if (trial.kind !== "pair" && trial.kind !== "score") return problems.push(`${at}.kind must be pair or score`);
+    if (letters) {
+      if (trial.kind !== "letter" || trial.prompt !== undefined || trial.reference !== undefined) {
+        problems.push(`${at} must be a blind letter without prompt or reference`);
+      }
+    } else if (trial.kind !== "pair" && trial.kind !== "score") return problems.push(`${at}.kind must be pair, score or letter`);
     const a = typeof trial.item_a === "string" ? units.get(trial.item_a) : undefined;
     if (!a) problems.push(`${at}.item_a is not a listed item`);
     else {
@@ -174,7 +192,7 @@ export function manifestProblems(raw: unknown, publicRound = false): string[] {
       }
     } else if (trial.reference !== undefined) problems.push(`${at} cannot have a reference in this mode`);
   });
-  if (publicRound) {
+  if (publicRound || letters) {
     const stimuli = new Map<string,number[]>();
     (raw.trials as unknown[]).forEach((trial,position) => {
       if (!isObject(trial) || typeof trial.item_a !== "string") return;
@@ -225,6 +243,7 @@ export interface HwExportRow {
   skipped: number;
   flagged: number;
   flag_reason: string | null;
+  letter_json?: string | null;
   swapped: number;
   latency_ms: number | null;
   answered_at: number | null;
@@ -242,8 +261,9 @@ export interface HwBatchRow {
   answered: number;
 }
 
-const ratingExportSql = (includeNotes: boolean) => `SELECT t.trial_id, t.position, t.kind, t.unit, t.item_a, t.item_b, t.prompt,
-    a.rater_id, a.value, a.skipped, a.flagged, a.flag_reason, a.swapped, a.latency_ms, a.answered_at, a.note, b.batch
+const ratingExportSql = (includeNotes: boolean) => `SELECT t.trial_id, t.position,
+    CASE WHEN t.blind_letter=1 THEN 'letter' ELSE t.kind END AS kind, t.unit, t.item_a, t.item_b, t.prompt,
+    a.rater_id, a.value, a.skipped, a.flagged, a.flag_reason, a.letter_json, a.swapped, a.latency_ms, a.answered_at, a.note, b.batch
   FROM hw_rating_answers a JOIN hw_rating_trials t ON t.session_id = a.session_id AND t.position = a.position
     LEFT JOIN hw_rating_batches b ON b.session_id = a.session_id AND b.rater_id = a.rater_id
       AND a.position BETWEEN b.first_position AND b.last_position
@@ -322,6 +342,7 @@ export function hwExport(session: ExportSession, rows: HwExportRow[], items: Exp
         outcome,
         winner_item_id: outcome === "a" ? r.item_a : outcome === "b" ? r.item_b : null,
         score: !pair ? r.value : null,
+        ...(r.kind === "letter" ? { letter: r.letter_json ? JSON.parse(r.letter_json) as LetterAnswer : null } : {}),
         skipped: r.skipped === 1,
         flagged: r.flagged === 1,
         flag_reason: r.flag_reason,

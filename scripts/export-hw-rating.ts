@@ -7,6 +7,7 @@
  */
 import { chmodSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { letterReport } from "../src/tasks/hw_rating/letters";
 import { HW_BATCHES_SQL, HW_EXPORT_SQL, HW_EXPORT_WITH_NOTES_SQL, OCR_EXPORT_SQL, devReferenceCorrections, hwExport,
   ocrReviewExport, type HwBatchRow, type HwExportRow, type OcrExportRow } from "../src/tasks/hw_rating/schema";
 import type { HwMode } from "../src/shared/hw_rating";
@@ -47,7 +48,8 @@ function main() {
     const [rows] = d1Query<HwExportRow>(t, inline(includeNotes ? HW_EXPORT_WITH_NOTES_SQL : HW_EXPORT_SQL, session));
     const [batches] = d1Query<HwBatchRow>(t, inline(HW_BATCHES_SQL, session));
     const ratings = hwExport(meta, rows ?? [], items ?? [], exportedAt, batches ?? [], includeNotes);
-    writePrivate(out,{...ratings,rater_quality,answers:ratings.answers.map(a => ({...a,...label(a.rater),rater_dropped:dropped.has(a.rater)})),
+    const letters = ratings.items.some(i => (i.meta as { task?: string }).task === "blind_letter");
+    writePrivate(out,{...ratings,rater_quality,...(letters ? { letter_report: letterReport(ratings, dropped) } : {}),answers:ratings.answers.map(a => ({...a,...label(a.rater),rater_dropped:dropped.has(a.rater)})),
       ...(ratings.notes ? {notes:ratings.notes.map(n => ({...n,...label(n.rater),rater_dropped:dropped.has(n.rater)}))} : {})});
     console.log(`${out}: ${ratings.answers.length} answers by ${ratings.raters.length} rater(s) on ${meta.trials} trials`);
     return;

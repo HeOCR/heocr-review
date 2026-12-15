@@ -25,7 +25,7 @@ async function fixture() {
     ...[1, 2, 3].flatMap(n => [
       env.DB.prepare(`INSERT INTO hw_rating_items VALUES (?1,?2,'line',?3,'image/png',?4,?5)`)
         .bind(id, `line-${n}`, `crop/${n}`, sha(n + 10), JSON.stringify({ width: 7, height: 4, generation: "gen6", split: "train", synthetic: true })),
-      env.DB.prepare(`INSERT INTO hw_rating_trials VALUES (?1,?2,?3,'score','line',?3,NULL,NULL,?4)`)
+      env.DB.prepare(`INSERT INTO hw_rating_trials (session_id,position,trial_id,kind,unit,item_a,item_b,prompt,reference_text) VALUES (?1,?2,?3,'score','line',?3,NULL,NULL,?4)`)
         .bind(id, n, `line-${n}`, n === 1 ? "שורה מומצאת לבדיקה" : null),
     ]),
   ]);

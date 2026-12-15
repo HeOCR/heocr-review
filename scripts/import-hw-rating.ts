@@ -55,6 +55,7 @@ export function readPublicAdmission(bytes: Buffer, admissionPin: string, manifes
   if (!/^[0-9a-f]{64}$/.test(admissionPin) || sha256(bytes) !== admissionPin) throw new Error("public admission SHA-256 mismatch");
   if (manifest.mode === "paint") throw new Error("paint rounds are private");
   const split=manifest.split ?? (manifest.mode==="error_triage"?"dev":"train");
+  const letters=manifest.trials.some(t => t.kind === "letter");
   const credits=new Set<string>();
   const admission = JSON.parse(bytes.toString("utf8")) as {
     schema?: string; session_id?: string; manifest_sha256?: string; items?: Record<string,{sha256:string;origin:string;attribution?:string}>;
@@ -64,7 +65,9 @@ export function readPublicAdmission(bytes: Buffer, admissionPin: string, manifes
       !manifest.items.every(item => {
         const proof = admission.items![item.item_id];
         if (proof?.attribution) credits.add(proof.attribution);
-        return proof?.sha256===item.sha256 && publicOrigin(proof.origin,split,proof.attribution);
+        return proof?.sha256===item.sha256 &&
+          (!letters || (proof.origin==="synthetic" && item.meta?.synthetic===true && split==="train")) &&
+          publicOrigin(proof.origin,split,proof.attribution);
       })) throw new Error("eval must admit every image in this exact round before it can be public");
   return [...credits].join(" · ") || null;
 }
@@ -79,7 +82,7 @@ export function importSql(manifest: HwManifest, pin: string, items: PreparedItem
     ...items.map((i) => `INSERT INTO hw_rating_items (session_id,item_id,unit,r2_key,content_type,sha256,meta_json) VALUES (${[s, i.item_id, i.unit, i.key, i.contentType, i.sha256, i.meta].map(lit).join(",")});`),
     ...manifest.trials.map((t, n) => {
       const unit = items.find((i) => i.item_id === t.item_a)!.unit;
-      return `INSERT INTO hw_rating_trials (session_id,position,trial_id,kind,unit,item_a,item_b,prompt,reference_text) VALUES (${[s, n + 1, t.trial_id, t.kind, unit, t.item_a, t.item_b ?? null, t.prompt ?? null, t.reference ?? null].map(lit).join(",")});`;
+      return `INSERT INTO hw_rating_trials (session_id,position,trial_id,kind,unit,item_a,item_b,prompt,reference_text,blind_letter) VALUES (${[s, n + 1, t.trial_id, t.kind === "letter" ? "score" : t.kind, unit, t.item_a, t.item_b ?? null, t.prompt ?? null, t.reference ?? null, t.kind === "letter" ? 1 : 0].map(lit).join(",")});`;
     }),
   ];
 }
@@ -140,7 +143,7 @@ async function main() {
     AND (SELECT COUNT(*) FROM hw_rating_items WHERE session_id=${lit(manifest.session_id)})=${items.length}
     AND (SELECT COUNT(*) FROM hw_rating_trials WHERE session_id=${lit(manifest.session_id)})=${manifest.trials.length};`);
   const writes = 2 * sql.length + 10;
-  const kinds = { pair: manifest.trials.filter((x) => x.kind === "pair").length, score: manifest.trials.filter((x) => x.kind === "score").length };
+  const kinds = { letter: manifest.trials.filter((x) => x.kind === "letter").length, pair: manifest.trials.filter((x) => x.kind === "pair").length, score: manifest.trials.filter((x) => x.kind === "score").length };
   console.log(JSON.stringify({ session: manifest.session_id, items: items.length, trials: manifest.trials.length, ...kinds, estimated_writes: writes, target: t, dry_run: dry }));
   if (dry) return;
   if (t === "local") d1Migrate(t);
@@ -150,7 +153,7 @@ async function main() {
   if (painter && !d1Query(t, `SELECT 1 FROM reviewers WHERE id=${lit(painter)} AND blocked=0`)[0]?.length) {
     throw new Error("paint reviewer does not have an active reviewer record");
   }
-  if (publicAdmission || manifest.mode !== undefined && manifest.mode !== "paint") {
+  if (publicAdmission || manifest.trials.some(t => t.kind === "letter") || manifest.mode !== undefined && manifest.mode !== "paint") {
     const [prior] = d1Query<{ sha256: string; source_id: string | null }>(t,
       "SELECT sha256, json_extract(meta_json, '$.source_id') AS source_id FROM hw_rating_items");
     const priorHashes = new Set(prior?.map((item) => item.sha256));

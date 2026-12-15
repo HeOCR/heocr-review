@@ -481,3 +481,24 @@ main#app.task .state { padding-inline: 16px; }
 .stream-item .rc-row { min-width: 0; }
 .stream-item .rc-row textarea { box-sizing: border-box; font-size: 1.3rem; }
 .stream-item [role=status]:empty { display: none; }
+/* Blind letters use one viewport and one set of keys for every source. */
+.hw-letter-panel { max-width: 510px; margin: 0 auto; display: grid; gap: 5px; }
+.hw-letter-panel :is(h1,h2) { margin: 2px 0; font-size: 1rem; text-align: center; }
+.hw-letter-picture { height: clamp(100px, 16svh, 156px); background: white; border: 1px solid var(--line-strong); border-radius: 8px; }
+.hw-letter-picture img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.hw-letter-grid { display: grid; gap: 3px; grid-template-columns: repeat(9, minmax(0, 1fr)); }
+.hw-letter-grid[dir=ltr] { grid-template-columns: repeat(10, minmax(0, 1fr)); }
+.hw-letter-grid[dir=auto] { grid-template-columns: 1fr; }
+.hw-letter-score .hw-letter-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.hw-letter-panel button.act.quiet { min-width: 0; min-height: 39px; padding: 4px 2px; margin: 0; touch-action: manipulation; }
+.hw-letter-grid button.act.quiet { font-size: 1.25rem; border: 1px solid var(--line-strong); }
+.hw-letter-grid[dir=auto] button.act.quiet { font-size: .95rem; }
+.rv .hw-letter-panel button.act.quiet[aria-pressed=true] { background: var(--accent); color: var(--on-accent); box-shadow: inset 0 0 0 2px currentColor; font-weight: bold; }
+.hw-letter-scale, .hw-letter-flags { display: flex; align-items: center; gap: 4px; font-size: .82rem; color: var(--muted); }
+.hw-letter-scale { justify-content: space-between; }
+.hw-letter-flags { flex-wrap: wrap; justify-content: center; }
+.hw-letter-panel .hw-letter-flags button.act.quiet { font-size: .82rem; padding: 4px 7px; border: 1px solid var(--line); min-height: 34px; }
+.hw-letter-actions { display: grid; grid-template-columns: 1fr 2fr; gap: 8px; }
+@media (max-width: 370px) {
+  .hw-letter-grid[dir=ltr] { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+}

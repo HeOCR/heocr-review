@@ -11,6 +11,7 @@ import { bdi, h, mount } from "../dom";
 import { t, type StringKey } from "../i18n";
 import { findLineBox, readingScale, type LineBox } from "../linebox";
 import type { ReviewHooks, ReviewScreen } from "./common";
+import { letterPanel } from "./hw-letter";
 import { paintEditor } from "./hw-paint";
 
 const API = "/api/hw-rating";
@@ -183,6 +184,7 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
     let noteField: HTMLTextAreaElement | null = null;
     let fixField: HTMLTextAreaElement | null = null;
     let stalePaint = false;
+    let letter: ReturnType<typeof letterPanel> | undefined;
 
     async function save(path: string, payload: unknown, savedNote?: string, shownAt?: number) {
       if (busy) return;
@@ -203,6 +205,7 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
         status.textContent = t(stalePaint ? "paint_stale" : error instanceof ApiFailure && error.status === 429 ? "sr_slow" : "sr_retry");
         if (stalePaint) status.append(" ", h("button", { type: "button", class: "act quiet", onclick: () => void load() }, t("retry")));
         buttons.forEach((b) => { b.disabled = false; });
+        letter?.refresh();
         if (noteField) noteField.disabled = false;
         if (fixField) fixField.disabled = false;
         if (undoButton) undoButton.disabled = false;
@@ -357,7 +360,9 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
     }
 
     status.textContent = t("loading");
-    mount(root, bar, heading, ...(trial.attribution?[h("small",{dir:"auto"},trial.attribution)]:[]), ...(prompt ? [prompt] : []), stage, ...(evidence && !pointed ? [evidence] : []),
+    const credit = trial.attribution ? [h("small", { dir: "auto" }, trial.attribution)] : [];
+    if (trial.kind === "letter") mount(root, bar, status, ...credit);
+    else mount(root, bar, heading, ...credit, ...(prompt ? [prompt] : []), stage, ...(evidence && !pointed ? [evidence] : []),
       answers, ...(fixes ? [fixes] : []), extras, ...(notes ? [notes] : []), status, ...(hint ? [hint] : []));
     const images = prefetch(trial);
     if (next) {
@@ -369,7 +374,10 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
       if (disposed || !status.isConnected) return;
       if (pointed && evidence) stage.after(evidence);
       status.textContent = noteSavedAt === null ? "" : t("ocr_note_saved");
-      if (pair) {
+      if (trial.kind === "letter") {
+        letter = letterPanel(ready[0]!, buttons, send);
+        status.before(letter.panel);
+      } else if (pair) {
         ready.forEach((image, slot) => {
           const choose = button(t("hw_this_one"), line ? (slot ? "ArrowDown" : "ArrowUp") : (slot ? "ArrowRight" : "ArrowLeft"),
             () => send({ value: slot }), "act hw-choose");
@@ -402,9 +410,11 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
         if (noteField) noteField.disabled = busy;
         if (fixField) fixField.disabled = busy;
         buttons.forEach((b) => { b.disabled = busy; });
+        letter?.refresh();
         keys = (event) => {
           const k = event.key;
           if (k === "Backspace" && previous) { void save(`${base}/t/${previous.position}/undo`, { revision: previous.revision }); return true; }
+          if (letter) return false;
           if (picking) {
             if (/^[1-5]$/.test(k)) { send({ skip: true, flag: true, flag_reason: HW_FLAG_REASONS[Number(k) - 1] }); return true; }
             if (k === "Escape" || k === "x" || k === "X" || event.code === "KeyX") { pick(false); return true; }
