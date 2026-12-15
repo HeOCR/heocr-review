@@ -1,3 +1,4 @@
+import { openContributionEnabled } from "../open-contribution";
 import type { Env } from "../env";
 import { assertSameOrigin, errorResponse, HttpError, json } from "../http";
 import { asReviewer, intakeContext, notFound, prefix, type Role, type Intake } from "./core";
@@ -47,6 +48,10 @@ const compiled = routes.map(([method, path, allowed, run]) => ({ method, matcher
 
 export async function handwriting(request: Request, env: Env, path: string) {
   try {
+    if (openContributionEnabled(env, new URL(request.url)) &&
+        [formPath, formPath + "/", prefix + "/invitation", prefix + "/upload", prefix + "/operator/invitations"].includes(path)) {
+      throw notFound();
+    }
     const c = await intakeContext(request, env);
     if (request.method === "GET" && (path === formPath || path === formPath + "/")) return intakeForm(false);
     if (request.method === "GET" && path === formPath + "/review") {

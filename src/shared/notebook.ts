@@ -2,16 +2,21 @@ export const NOTEBOOK_API = "/api/notebook";
 export const notebookCode = /^NB-[0-9A-F]{12}$/;
 export const NOTEBOOK_MAX_BYTES = 6 * 1024 * 1024;
 
+export type Labels = { he: string; en: string };
+export type GenreChoice = { id: string; title: Labels };
 export interface NotebookPrompt {
-  id: string;
-  title: { he: string; en: string };
-  source: { url: string; edition: string; rights: "public-domain"; artifactSha256: string; location: string };
+  page_id: string;
+  genre: string;
+  title: string;
+  author: string;
   lines: string[];
+  source: Record<string, unknown>;
 }
 
 export interface NotebookPage extends NotebookPrompt {
   code: string;
   catalogSha256: string;
+  mode: "notebook" | "print";
 }
 
 export type NotebookFlag = "line_count_mismatch" | "line_count_unavailable";

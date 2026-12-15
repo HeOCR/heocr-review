@@ -4,6 +4,7 @@ import { CONTRIBUTOR_API } from "../../src/shared/contributor";
 import { OPEN_CONSENT_VERSION, openConsentHash } from "../../src/shared/open-contribution";
 import { publicRatingKey } from "../../src/shared/public-round";
 import { contributorRoot, hash } from "../../src/worker/contributor/config";
+import { base64url } from "../../src/worker/crypto";
 import type { Env } from "../../src/worker/env";
 import { handle } from "../../src/worker/index";
 import { Client } from "./helpers";
@@ -94,10 +95,12 @@ it("starts a TRAIN writing assignment with the same consent and admits no unappr
   expect(result.status).toBe(200);
   const profile = await result.json<{state:string;queues:{kind:string;next:{sheet:string;fields?:unknown}}[]}>();
   expect(profile.state).toBe("ready");
+  expect(profile.queues.map(q => q.kind)).toEqual(["form"]);
   const url = profile.queues[0]!.next.sheet;
+  expect((await request(volunteer,url.replace(formPage,"COPY-01"),undefined,settings)).status).toBe(404);
   expect(new TextDecoder().decode(await (await request(volunteer,url,undefined,settings)).arrayBuffer())).toBe(sheet);
   expect((await request(volunteer,url,undefined,{})).status).toBe(404);
-  const form = profile.queues[1]!;
+  const form = profile.queues[0]!;
   expect(form).toMatchObject({kind:"form",next:{fields:[{id:"id",value:"000000001"}]}});
   const upload = (privacy: string) => handle(new Request(origin+form.next.sheet.replace(/\/sheet$/,"/submit"),{method:"POST",
     headers:{origin,cookie:volunteer.cookie,"x-contributor-reference":referenceSha256,"x-contributor-privacy":privacy},
@@ -119,20 +122,41 @@ it("uses a GitHub state cookie and does not persist profile details",async () =>
   const start = await handle(new Request(host+"/api/auth/github/start"),settings,exec);
   const authorize = new URL(start.headers.get("location")!);
   const state = authorize.searchParams.get("state");
-  const cookie = start.headers.get("set-cookie")!.split(";")[0]!;
+  const setCookie = start.headers.get("set-cookie")!;
+  const cookie = setCookie.split(";")[0]!;
+  expect(setCookie).toContain("Path=/; HttpOnly; Secure; SameSite=Lax");
+  expect(setCookie).not.toMatch(/Domain=/i);
   expect(authorize.searchParams.get("scope")).toBe("");
   expect(authorize.searchParams.get("code_challenge_method")).toBe("S256");
-  const mock = vi.fn(async (input: string) => input.endsWith("access_token") ?
+  const mock = vi.fn(async (input: string, _init: RequestInit) => input.endsWith("access_token") ?
     Response.json({access_token:"fake",scope:""}) : Response.json({id:123456,login:"sample-user",email:"test@example.invalid"}));
   vi.stubGlobal("fetch",mock);
   try {
-    const complete = (nonce: string | null) => handle(new Request(`${host}/api/auth/github/callback?code=fixture&state=${nonce}`,
+    const code = "fixture.+=code";
+    const complete = (nonce: string | null) => handle(new Request(`${host}/api/auth/github/callback?` +
+      new URLSearchParams({code,state:nonce ?? "",iss:"https://github.com/login/oauth"}),
       {headers:{cookie}}),settings,exec);
     expect((await complete("wrong")).status).toBe(401);
     expect(mock).not.toHaveBeenCalled();
     const success = await complete(state);
     expect(success.status).toBe(303);
     expect(success.headers.get("location")).toBe("/app/");
+    const [tokenUrl,tokenRequest] = mock.mock.calls[0]!;
+    const [profileUrl,profileRequest] = mock.mock.calls[1]!;
+    expect(tokenUrl).toBe("https://github.com/login/oauth/access_token");
+    expect(new Request(tokenUrl,tokenRequest).redirect).toBe("manual");
+    expect(tokenRequest.method).toBe("POST");
+    expect(new Headers(tokenRequest.headers).get("accept")).toBe("application/json");
+    const form = new URLSearchParams(String(tokenRequest.body));
+    expect(form.get("code")).toBe(code);
+    expect(form.get("redirect_uri")).toBe(authorize.searchParams.get("redirect_uri"));
+    const verifier = form.get("code_verifier")!;
+    expect(base64url(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(verifier))))
+      .toBe(authorize.searchParams.get("code_challenge"));
+    expect(profileUrl).toBe("https://api.github.com/user");
+    expect(new Request(profileUrl,profileRequest).redirect).toBe("manual");
+    expect(new Headers(profileRequest.headers).get("authorization")).toBe("Bearer fake");
+    expect(new Headers(profileRequest.headers).get("user-agent")).toBe("HeOCR Review");
     const session = success.headers.getSetCookie().find(c => c.startsWith("__Host-hr_session="))!.split(";")[0]!;
     const me = await handle(new Request(host+"/api/me",{headers:{cookie:session}}),settings,exec);
     const who = await me.json<{reviewerId:string}>();
@@ -140,6 +164,50 @@ it("uses a GitHub state cookie and does not persist profile details",async () =>
     const row = await env.DB.prepare("SELECT * FROM reviewers WHERE id=?").bind(who.reviewerId).first();
     expect(JSON.stringify(row)).not.toMatch(/123456|sample-user|example\.invalid/);
   } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("checks the deployed secret digest and reports only allowlisted exchange errors to the tail",async () => {
+  const host = "https://review.heocr.org", clientSecret = "fixture_secret";
+  const settings = {...env,GITHUB_CLIENT_ID:"fixture_client",GITHUB_CLIENT_SECRET:clientSecret};
+  const start = await handle(new Request(host+"/api/auth/github/start"),settings,exec);
+  const state = new URL(start.headers.get("location")!).searchParams.get("state")!;
+  const cookie = start.headers.get("set-cookie")!.split(";")[0]!;
+  const warn = vi.spyOn(console,"warn").mockImplementation(() => {});
+  const mock = vi.fn(async () => Response.json({error:"bad_verification_code",error_description:"private fixture text"}));
+  vi.stubGlobal("fetch",mock);
+  const callback = (digest: string) => handle(new Request(
+    `${host}/api/auth/github/callback?code=fake-code&state=${state}`,{headers:{cookie}}),
+    {...settings,GITHUB_CLIENT_SECRET_SHA256:digest},exec);
+  try {
+    expect((await callback("0".repeat(64))).status).toBe(401);
+    expect(mock).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenLastCalledWith("github_oauth_failure",expect.objectContaining({
+      stage:"configuration",reason:"secret_digest_mismatch",secretMatches:false,
+    }));
+    const digest = await hash(clientSecret);
+    const rejected = await callback(digest);
+    expect(rejected.status).toBe(401);
+    expect(await rejected.json()).toEqual({error:"invalid_credential"});
+    expect(warn).toHaveBeenLastCalledWith("github_oauth_failure",{
+      stage:"token",reason:"bad_verification_code",status:200,secretMatches:true,
+    });
+    mock.mockResolvedValueOnce(Response.json({error:"private fixture text"}));
+    expect((await callback(digest)).status).toBe(401);
+    expect(warn).toHaveBeenLastCalledWith("github_oauth_failure",expect.objectContaining({reason:"provider_error"}));
+    mock.mockClear();
+    mock.mockResolvedValueOnce(Response.json({access_token:"private fixture text"}, {
+      status:302,headers:{location:"https://example.invalid/redirect"},
+    }));
+    expect((await callback(digest)).status).toBe(401);
+    expect(mock).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenLastCalledWith("github_oauth_failure",expect.objectContaining({
+      reason:"redirect_rejected",status:302,
+    }));
+    expect(JSON.stringify(warn.mock.calls)).not.toMatch(/private fixture text|fixture_secret|fake-code/);
+  } finally {
+    warn.mockRestore();
     vi.unstubAllGlobals();
   }
 });

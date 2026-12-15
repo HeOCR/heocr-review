@@ -125,11 +125,19 @@ export async function handle(request: Request, env: Env, exec: ExecutionContext)
       "referrer-policy": "no-referrer",
     } });
   }
-  if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/write/notebook" &&
+  if ((request.method === "GET" || request.method === "HEAD") && ["/write/notebook", "/write/print", "/write"].includes(url.pathname) &&
       openContributionEnabled(env, url)) {
     const language = url.searchParams.get("lang") === "en" ? "en" : "he";
-    return new Response(null, {status:302, headers:{location:`/app/?lang=${language}#notebook`,
+    const size = url.searchParams.get("size");
+    const suffix = size && /^(2|5|10|15|20|30)$/.test(size) ? "/" + size : "";
+    const target = url.pathname === "/write/notebook" ? "notebook" : "print-handwriting" + suffix;
+    return new Response(null, {status:302, headers:{location:`/app/?lang=${language}#${target}`,
       "cache-control":"private, no-store", "referrer-policy":"no-referrer"}});
+  }
+  if (openContributionEnabled(env, url) && (
+      (url.pathname === "/api/contribute/upload" && request.headers.get("x-contrib-package")?.startsWith("W-")) ||
+      (["/contribute", "/contribute/"].includes(url.pathname) && url.searchParams.get("package")?.startsWith("W-")))) {
+    return json({ error:"issue_closed" }, 410);
   }
   const capture = isCapturePath(url.pathname), privateHandwriting = isHandwritingPath(url.pathname);
   const ph1 = isPh1Path(url.pathname), ph2 = isPh2Path(url.pathname), contribute = isContributePath(url.pathname);

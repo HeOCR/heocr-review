@@ -56,6 +56,7 @@ function restoreTarget(): void {
     /* nothing kept */
   }
 }
+const printRoute = (hash: string) => /^print-handwriting(?:\/(?:2|5|10|15|20|30))?$/.test(hash);
 const hwRoute = (hash: string) => hash === "hw" || hash.startsWith("hw/");
 const contributorRoute = (hash = currentHash()) =>
   hash === "contributor" || hash === "contributor/settings" || me?.contributorWriter === true;
@@ -175,7 +176,7 @@ function signedOut(): void {
   me = null;
   renderNav();
   const mode = contributorRoute() ? "contributor" : config.openContribution &&
-    (currentHash() === "open" || currentHash() === "notebook") ? "open" : "review";
+    (currentHash() === "open" || currentHash() === "notebook" || printRoute(currentHash())) ? "open" : "review";
   show("doc", signInView(config, signedIn, mode));
 }
 
@@ -200,7 +201,8 @@ function openConsentView(notebook = false): HTMLElement {
 
 function openTaskPicker(): Node[] {
   const tasks = [h("a",{href:"#hw",class:"card pick"},t("hw_title"))];
-  if (config.notebook) tasks.push(h("a",{href:"#notebook",class:"card pick"},NOTEBOOK_COPY[lang()].title));
+  if (config.notebook) tasks.push(h("a",{href:"#notebook",class:"card pick"},NOTEBOOK_COPY[lang()].title),
+    h("a",{href:"#print-handwriting",class:"card pick"},NOTEBOOK_COPY[lang()].printTitle));
   const notice = h("p",{role:"status"});
   const enroll = h("button",{class:"act",type:"button",onclick:async () => {
     enroll.disabled = true;
@@ -251,10 +253,10 @@ async function route(): Promise<void> {
     changed: (next) => ((me = next), renderNav()), prefsChanged: (next) => setPrefs(next, false), signedOut,
   }, contributor));
   if (contributor) return show("doc", contributorView(me.reviewerId, config.contributorEnabled === true, signedOut));
-  if (hash === "notebook") {
+  if (hash === "notebook" || printRoute(hash)) {
     if (!config.notebook || me.isAdmin) return show("doc", h("p", { role: "status" }, NOTEBOOK_COPY[lang()].unavailable));
     if (!me.openConsentCurrent) return show("doc", openConsentView(true));
-    const view = notebookView(signedOut);
+    const view = notebookView(signedOut, printRoute(hash) ? Number(hash.split("/")[1] ?? 1) : 0);
     show("doc", view.el);
     dispose = view.dispose;
     return;

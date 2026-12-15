@@ -132,6 +132,13 @@ function main(): void {
   const secrets: Record<string, string> = existsSync(secretsPath) ? (JSON.parse(readFileSync(secretsPath, "utf8")) as Record<string, string>) : {};
   assertPublicHwLaunch(configText, secrets, readFileSync(join(ROOT, "src", "shared", "public-handwriting.he.json")));
   const github = githubCredentials(join(homedir(),".config","heocr","heocr-review-github.json"));
+  const compareExistingGithub = flags["compare-existing-github-secret"] === true;
+  if (compareExistingGithub && (!github.GITHUB_CLIENT_SECRET || secrets.GITHUB_CLIENT_ID || secrets.GITHUB_CLIENT_SECRET)) {
+    throw new Error("GitHub comparison needs the separate credential file and must preserve the deployed GitHub credentials");
+  }
+  const githubDigest = github.GITHUB_CLIENT_SECRET
+    ? {GITHUB_CLIENT_SECRET_SHA256:createHash("sha256").update(github.GITHUB_CLIENT_SECRET).digest("hex")}
+    : {};
   let changed = configureOpenContribution(configText,secrets,flags["open-contribution-approved-copy-sha256"]);
 
   // D1 database
@@ -176,7 +183,11 @@ function main(): void {
   const staging = github.GITHUB_CLIENT_ID ? mkdtempSync(join(tmpdir(),"review-deploy-")) : null;
   try {
     const deploySecrets = staging ? join(staging,"secrets.json") : secretsPath;
-    if (staging) writeFileSync(deploySecrets,JSON.stringify({...secrets,...github}),{mode:0o600});
+    // Cloudflare preserves omitted secret bindings. Comparison uploads only the local digest, so the
+    // callback can check the previous deployment's secret and report a boolean to a filtered tail.
+    if (staging) writeFileSync(deploySecrets,JSON.stringify({
+      ...secrets,...(compareExistingGithub ? {} : github),...githubDigest,
+    }),{mode:0o600});
     wrangler(["deploy", ...envFlags, ...(clientId ? ["--var", `GOOGLE_CLIENT_ID:${clientId}`] : []), "--secrets-file", deploySecrets], {
       remote: true,
     });

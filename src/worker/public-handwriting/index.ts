@@ -5,7 +5,7 @@ import { availability, download, issue, sheetCount, upload } from "./contributio
 import { operatorPage, operatorScript, volunteerPage, volunteerScript } from "./page";
 import { operator, sweep } from "./operator";
 import { fail, role, textResponse } from "./policy";
-import { notebookConfigured } from "../open-contribution";
+import { notebookConfigured, openContributionEnabled } from "../open-contribution";
 
 export { hasPublicHwOperator } from "./policy";
 
@@ -31,6 +31,8 @@ export async function publicHw(ctx: Ctx) {
   if (request.method === "GET" && path === "/write/public-hw-operator.js" && !url.search) {
     return textResponse(operatorScript, "application/javascript; charset=utf-8");
   }
+  // Keep operator, purge and receipt handling for historical contributions.
+  if (openContributionEnabled(env, url)) return fail(410, "issue_closed");
   const key = env.PUBLIC_HW_KEY;
   if (env.PUBLIC_HW_ENABLED !== "1" || !key || key.length < 32 || url.search) return fail(404, "not_found");
   if (request.method === "GET") {
