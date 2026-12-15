@@ -213,6 +213,8 @@ export function parseManifest(raw: unknown, publicRound = false): HwManifest {
 
 /** One answer row joined with its trial, as the export query returns it. */
 export interface HwExportRow {
+  receipt?: {consent_version:string;owner_dedication:string|null};
+  noteReceipt?: {consent_version:string;owner_dedication:string|null};
   trial_id: string;
   position: number;
   kind: HwKind;
@@ -304,11 +306,12 @@ export function hwExport(session: ExportSession, rows: HwExportRow[], items: Exp
       assigned_at: new Date(b.assigned_at).toISOString(), answered: b.answered })),
     items: exportItems(items),
     ...(includeNotes ? { notes: rows.flatMap((r) => r.note == null ? [] :
-      [{ trial_id: r.trial_id, position: r.position, rater: r.rater_id, note: r.note }]) } : {}),
+      [{ trial_id: r.trial_id, position: r.position, rater: r.rater_id, note: r.note, ...r.noteReceipt }]) } : {}),
     answers: answered.map((r) => {
       const pair = r.kind === "pair";
       const outcome = !pair || r.value === null ? null : r.value === 2 ? "tie" : r.value === 0 ? "a" : "b";
       return {
+        ...r.receipt,
         trial_id: r.trial_id,
         position: r.position,
         kind: r.kind,

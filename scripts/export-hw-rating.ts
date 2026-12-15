@@ -44,29 +44,30 @@ function main() {
     LEFT JOIN hw_rater_drops d ON d.rater_id=a.rater_id
     WHERE a.session_id=${lit(session)} AND (a.answered_at IS NOT NULL OR a.note IS NOT NULL) ORDER BY a.rater_id,a.position`);
   const evidence=new Map(qualityRows?.map(row=>[row.rater_id+":"+row.position,row]));
-  const label=(id:string,position:number,note=false)=>{
+  const label=(id:string)=>({owner_answer:ownerIds.has(id),allowed_use:meta.review_split==="dev"?"labels_only":"train"});
+  const receipt=(id:string,position:number,note=false)=>{
     const row=evidence.get(id+":"+position);
-    return {owner_answer:ownerIds.has(id),owner_dedication:row?.dedication??null,
-      consent_version:(note?row?.note_consent_version:row?.consent_version)??"pending-consent",
-      allowed_use:meta.review_split==="dev"?"labels_only":"train"};
+    return {owner_dedication:row?.dedication??null,
+      consent_version:(note?row?.note_consent_version:row?.consent_version)??"pending-consent"};
   };
   const rater_quality = raterQuality(qualityRows ?? []);
   const dropped = new Set(rater_quality.filter(row => row.dropped).map(row => row.rater));
   if (meta.mode === "rating") {
     const includeNotes = meta.notes_enabled === 1;
-    const [rows] = d1Query<HwExportRow>(t, inline(includeNotes ? HW_EXPORT_WITH_NOTES_SQL : HW_EXPORT_SQL, session));
+    const [records] = d1Query<HwExportRow>(t, inline(includeNotes ? HW_EXPORT_WITH_NOTES_SQL : HW_EXPORT_SQL, session));
+    const rows=records?.map(r=>({...r,receipt:receipt(r.rater_id,r.position),noteReceipt:receipt(r.rater_id,r.position,true)}));
     const [batches] = d1Query<HwBatchRow>(t, inline(HW_BATCHES_SQL, session));
     const ratings = hwExport(meta, rows ?? [], items ?? [], exportedAt, batches ?? [], includeNotes);
-    writePrivate(out,{...ratings,rater_quality,answers:ratings.answers.map(a => ({...a,...label(a.rater,a.position),rater_dropped:dropped.has(a.rater)})),
-      ...(ratings.notes ? {notes:ratings.notes.map(n => ({...n,...label(n.rater,n.position,true),rater_dropped:dropped.has(n.rater)}))} : {})});
+    writePrivate(out,{...ratings,rater_quality,answers:ratings.answers.map(a => ({...a,...label(a.rater),rater_dropped:dropped.has(a.rater)})),
+      ...(ratings.notes ? {notes:ratings.notes.map(n => ({...n,...label(n.rater),rater_dropped:dropped.has(n.rater)}))} : {})});
     console.log(`${out}: ${ratings.answers.length} answers by ${ratings.raters.length} rater(s) on ${meta.trials} trials`);
     return;
   }
   const [rows] = d1Query<OcrExportRow>(t, inline(OCR_EXPORT_SQL, session));
   const data = ocrReviewExport(meta.mode, meta, rows ?? [], items ?? [], exportedAt);
   if (correctionsOut) writePrivate(correctionsOut, devReferenceCorrections(meta, rows ?? [], items ?? [], exportedAt));
-  writePrivate(out,{...data,rater_quality,judgments:data.judgments.map(a => ({...a,...label(a.reviewer,a.position),rater_dropped:dropped.has(a.reviewer)})),
-    notes:data.notes.map(n => ({...n,...label(n.reviewer,n.position,true),rater_dropped:dropped.has(n.reviewer)}))});
+  writePrivate(out,{...data,rater_quality,judgments:data.judgments.map(a => ({...a,...label(a.reviewer),...receipt(a.reviewer,a.position),rater_dropped:dropped.has(a.reviewer)})),
+    notes:data.notes.map(n => ({...n,...label(n.reviewer),...receipt(n.reviewer,n.position,true),rater_dropped:dropped.has(n.reviewer)}))});
   console.log(`${out}: ${data.judgments.length} judgments, ${data.skipped} skips and ${data.notes.length} notes on ${meta.trials} trials`);
 }
 

@@ -1,5 +1,7 @@
 /* HeOCR Review: the app's own glue around the design's stylesheet (design/review/css/review.css, copied unchanged).
    Only what the app's markup needs and the mockups don't: in the app, #app is the <main> that holds a task screen. */
+.task-dedication { flex: none; padding: 4px 12px; text-align: center; font-size: .82rem; color: var(--muted); }
+@media print { .task-dedication { display: none; } }
 body.rv.task main#app.task { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 main#app.task > .taskroot { display: contents; }
 main#app.task > .batchhead { padding: 8px 16px 0; }
@@ -481,6 +483,3 @@ main#app.task .state { padding-inline: 16px; }
 .stream-item .rc-row { min-width: 0; }
 .stream-item .rc-row textarea { box-sizing: border-box; font-size: 1.3rem; }
 .stream-item [role=status]:empty { display: none; }
-
-.task-dedication { flex: none; padding: 4px 12px; text-align: center; font-size: .82rem; color: var(--muted); }
-@media print { .task-dedication { display: none; } }
