@@ -470,3 +470,14 @@ main#app.task .state { padding-inline: 16px; }
   .rc-image { position: sticky; top: 0; z-index: 2; background: var(--bg); }
   .rc-scroller { max-height: 42vh; }
 }
+
+/* Public tasks use the reading width of the document view, including on a phone. */
+.stream-list:not([hidden]), .stream-task, .stream-item, .stream-option { display: grid; gap: 12px; min-width: 0; }
+.rv .stream-list a.pick { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px; }
+.stream-task .stream-item img { display: block; max-width: 100%; max-height: 34vh; object-fit: contain; margin: auto; }
+.stream-task .stream-prompt { font-size: 1.4rem; text-align: center; overflow-wrap: anywhere; }
+.stream-choices { display: flex; flex-wrap: wrap; gap: 8px; }
+.stream-choices button { flex: 1 1 8em; }
+.stream-item .rc-row { min-width: 0; }
+.stream-item .rc-row textarea { box-sizing: border-box; font-size: 1.3rem; }
+.stream-item [role=status]:empty { display: none; }

@@ -11,6 +11,7 @@ import { isCapturePath, registeredCaptures } from "./registered-captures";
 import { blockedAssetPath, RESTRICTED_MEDIA_PATH } from "./restricted_reference";
 import * as api from "./api";
 import { startGithub } from "./auth/github";
+import * as tasks from "./public-tasks";
 import * as hw from "./hw-rating";
 import * as rc from "./ref-correct";
 import { board } from "./private-board";
@@ -32,6 +33,9 @@ const ROUTES: [string, RegExp, Handler][] = [
   ["GET", /^\/api\/auth\/github\/start$/, (c) => startGithub(c)],
   ["GET", /^\/api\/auth\/github\/callback$/, (c) => api.githubCallback(c)],
   ["POST", /^\/api\/auth\/([a-z]+)$/, (c, p) => api.signIn(c, p!)],
+  ["GET", /^\/api\/public-tasks$/, (c) => tasks.catalogue(c)],
+  ["GET", /^\/api\/public-tasks\/([a-z]+)\/next$/, (c,kind) => tasks.next(c,kind!)],
+  ["POST", /^\/api\/public-tasks\/([a-f0-9]{64})\/answer$/, (c,id) => tasks.answer(c,id!)],
   ["GET", /^\/api\/me$/, (c) => api.getMe(c)],
   ["POST", /^\/api\/me\/terms$/, (c) => api.acceptTerms(c)],
   ["POST", /^\/api\/me\/open-consent$/, (c) => api.acceptOpenConsent(c)],
@@ -187,5 +191,8 @@ export async function handle(request: Request, env: Env, exec: ExecutionContext)
 
 export default {
   fetch: handle,
-  scheduled: (_event, env, ctx) => ctx.waitUntil(publicHwMaintenance(env, Date.now())),
+  scheduled: (event, env, ctx) => {
+    ctx.waitUntil(publicHwMaintenance(env, Date.now()));
+    if (new Date(event.scheduledTime).getUTCMinutes()===0) ctx.waitUntil(tasks.checkReserve(env));
+  },
 } satisfies ExportedHandler<Env>;

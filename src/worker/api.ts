@@ -148,8 +148,9 @@ export async function signOut(ctx: Ctx): Promise<Response> {
 async function meFor(ctx: Ctx, reviewer: ReviewerRow): Promise<MeResponse> {
   const result = me(ctx.env, reviewer);
   if (await isContributorWriter(ctx, reviewer.id)) return {...result,contributorWriter:true,displayName:null,isAdmin:false};
-  if (!result.isAdmin && openContributionEnabled(ctx.env,ctx.url)) {
+  if (openContributionEnabled(ctx.env,ctx.url)) {
     const openConsentCurrent = await hasOpenConsent(ctx.env.DB,reviewer.id);
+    if (result.isAdmin) return {...result,openConsentCurrent};
     return {...result,openConsentCurrent,displayName:null,termsCurrent:result.termsCurrent || openConsentCurrent};
   }
   return result;
@@ -163,7 +164,7 @@ export async function acceptOpenConsent(ctx: Ctx): Promise<Response> {
   if (!openContributionEnabled(ctx.env,ctx.url)) throw new HttpError(404,"not_found");
   assertSameOrigin(ctx.request);
   const reviewer = await requireReviewer(ctx);
-  if (isAdmin(ctx.env,reviewer.id) || await isContributorWriter(ctx,reviewer.id)) throw new HttpError(404,"not_found");
+  if (await isContributorWriter(ctx,reviewer.id)) throw new HttpError(404,"not_found");
   enforce(LIMITS.writeMinute,reviewer.id,ctx.now);
   const {version,language,copySha256,accept} = await readJson(ctx.request);
   if (accept !== true || (language !== "he" && language !== "en")) throw new HttpError(400,"consent_required");

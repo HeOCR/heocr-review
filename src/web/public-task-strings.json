@@ -1,0 +1,21 @@
+{
+  "stream_handwriting":["דירוג כתב יד שנוצר במחשב","Rate synthetic handwriting"],
+  "stream_glyph":["דירוג אותיות בכתב יד","Rate handwritten letters"],
+  "stream_pair":["השוואה בין שתי גרסאות של כתב יד","Compare two handwriting samples"],
+  "stream_niqqud":["תיקון ניקוד","Correct niqqud"],
+  "stream_transcribe":["תמלול שורות","Transcribe lines"],
+  "stream_verify":["בדיקת התאמה לתמונה","Check text against a scan"],
+  "stream_time":["{count} פריטים · כ־{minutes} דקות","{count} items · about {minutes} min"],
+  "stream_verify_q":["האם הטקסט מתאים בדיוק לתמונה?","Does the text match the image exactly?"],
+  "stream_copy":["הקלידו בדיוק מה שרואים בתמונה. אם קשה לקרוא, אפשר לדלג.","Type exactly what you see. Skip anything you cannot read."],
+  "stream_fix":["בחרו גרסה או תקנו את הטקסט כך שיתאים לתמונה.","Choose a reading or edit the text to match the image."],
+  "stream_yes":["כן","Yes"],
+  "stream_no":["לא","No"],
+  "stream_reference":["טקסט הייחוס","Reference"],
+  "stream_image":["תמונה {n}","Image {n}"],
+  "stream_done":["תודה! סיימתם את הסבב.","Thank you! This set is complete."],
+  "stream_more":["עוד סבב","Another set"],
+  "stream_progress":["פריט {n} מתוך {total}","Item {n} of {total}"],
+  "stream_invalid":["הקלידו טקסט בעברית בלבד, עד 300 תווים.","Enter Hebrew text only, up to 300 characters."],
+  "stream_checks":["מדי פעם תופיע בדיקת התאמה קצרה.","Occasionally you’ll see a short text check."]
+}

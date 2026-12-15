@@ -1,3 +1,5 @@
+import { publicTaskList, publicTaskView } from "./views/public-tasks";
+import { taskKind } from "../shared/public-tasks";
 import { contributorTitle, contributorView } from "./views/contributor";
 import { PAGE_SWEEP_BATCHES } from "../shared/page-sweep";
 import { pageSweepView } from "./views/page-sweep";
@@ -57,6 +59,7 @@ function restoreTarget(): void {
   }
 }
 const printRoute = (hash: string) => /^print-handwriting(?:\/(?:2|5|10|15|20|30))?$/.test(hash);
+const publicRoute = (hash:string) => hash==="open" || hash==="tasks" || hash.startsWith("task/");
 const hwRoute = (hash: string) => hash === "hw" || hash.startsWith("hw/");
 const contributorRoute = (hash = currentHash()) =>
   hash === "contributor" || hash === "contributor/settings" || me?.contributorWriter === true;
@@ -176,8 +179,9 @@ function signedOut(): void {
   me = null;
   renderNav();
   const mode = contributorRoute() ? "contributor" : config.openContribution &&
-    (currentHash() === "open" || currentHash() === "notebook" || printRoute(currentHash())) ? "open" : "review";
-  show("doc", signInView(config, signedIn, mode));
+    (publicRoute(currentHash()) || currentHash() === "notebook" || printRoute(currentHash())) ? "open" : "review";
+  show("doc", signInView(config, signedIn, mode), ...(mode==="open" && publicRoute(currentHash()) ?
+    [h("h2",{},t("tasks")),publicTaskList()] : []));
 }
 
 function openConsentView(notebook = false): HTMLElement {
@@ -200,8 +204,9 @@ function openConsentView(notebook = false): HTMLElement {
 }
 
 function openTaskPicker(): Node[] {
-  const tasks = [h("a",{href:"#hw",class:"card pick"},t("hw_title"))];
-  if (config.notebook) tasks.push(h("a",{href:"#notebook",class:"card pick"},NOTEBOOK_COPY[lang()].title),
+  const tasks:Node[] = [publicTaskList()];
+  if (me?.isAdmin) tasks.push(h("a",{href:"#hw",class:"card pick"},t("hw_title")));
+  if (config.notebook && !me?.isAdmin) tasks.push(h("a",{href:"#notebook",class:"card pick"},NOTEBOOK_COPY[lang()].title),
     h("a",{href:"#print-handwriting",class:"card pick"},NOTEBOOK_COPY[lang()].printTitle));
   const notice = h("p",{role:"status"});
   const enroll = h("button",{class:"act",type:"button",onclick:async () => {
@@ -215,7 +220,7 @@ function openTaskPicker(): Node[] {
       enroll.disabled = false;
     }
   }},contributorTitle());
-  return [h("h1",{},t("tasks")),...tasks,...(config.openIntake ? [enroll,notice] : [])];
+  return [h("h1",{},t("tasks")),...tasks,...(config.openIntake && !me?.isAdmin ? [enroll,notice] : [])];
 }
 
 /** The terms changed mid-session: show them over the review, then put the review back as it was. */
@@ -253,6 +258,18 @@ async function route(): Promise<void> {
     changed: (next) => ((me = next), renderNav()), prefsChanged: (next) => setPrefs(next, false), signedOut,
   }, contributor));
   if (contributor) return show("doc", contributorView(me.reviewerId, config.contributorEnabled === true, signedOut));
+  if (config.openContribution && publicRoute(hash)) {
+    const kind=hash.slice(5);
+    if (hash.startsWith("task/") && taskKind(kind)) {
+      if (!me.openConsentCurrent) return show("doc",openConsentView());
+      const view=publicTaskView(kind,signedOut);
+      show("doc",view.el);
+      dispose=view.dispose;
+      return;
+    }
+    if (me.hwOnly && !me.openConsentCurrent) return show("doc",openConsentView(),publicTaskList());
+    if (hash==="open" || me.hwOnly) return show("doc",...openTaskPicker());
+  }
   if (hash === "notebook" || printRoute(hash)) {
     if (!config.notebook || me.isAdmin) return show("doc", h("p", { role: "status" }, NOTEBOOK_COPY[lang()].unavailable));
     if (!me.openConsentCurrent) return show("doc", openConsentView(true));
@@ -316,6 +333,9 @@ async function route(): Promise<void> {
     } else if (chosen) batch = batches.find((b) => b.id === chosen[1]);
     else if (batches.length === 1 && hash !== "tasks") batch = batches[0];
     if (!batch) {
+      if (config.openContribution) {
+        return show("doc",...openTaskPicker(),...(batches.length?[picker(batches,me.reviewerId)]:[]));
+      }
       if (!batches.length) return show("doc", stateScreen("tasks", t("empty_h"), t("empty_p")));
       return show("doc", picker(batches, me.reviewerId));
     }
