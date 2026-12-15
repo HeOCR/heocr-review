@@ -259,10 +259,10 @@ async function route(): Promise<void> {
   }, contributor));
   if (contributor) return show("doc", contributorView(me.reviewerId, config.contributorEnabled === true, signedOut));
   if (config.openContribution && publicRoute(hash)) {
-    const kind=hash.slice(5);
+    const [kind="",round]=hash.slice(5).split("/");
     if (hash.startsWith("task/") && taskKind(kind)) {
       if (!me.openConsentCurrent) return show("doc",openConsentView());
-      const view=publicTaskView(kind,signedOut);
+      const view=publicTaskView(kind,signedOut,round);
       show("doc",view.el);
       dispose=view.dispose;
       return;

@@ -26,10 +26,15 @@ export async function catalogue(ctx: Ctx) {
   enabled(ctx);
   const rows = await ctx.env.DB.prepare("SELECT kind,COUNT(*) AS n FROM public_task_due WHERE gold IS NULL GROUP BY kind")
     .all<{kind:TaskKind;n:number}>();
-  return json({tasks:rows.results.map(({kind,n}) => ({kind,queued:Math.min(n,TASK_WINDOW),reserve:Math.max(0,n-TASK_WINDOW)}))});
+  const linked=await ctx.env.DB.prepare(`SELECT round_id AS id,kind,COUNT(*) AS n FROM public_task_due
+    WHERE rating_manifest_sha256 IS NOT NULL AND gold IS NULL GROUP BY round_id,kind ORDER BY round_id DESC`)
+    .all<{id:string;kind:TaskKind;n:number}>();
+  const native=await ctx.env.DB.prepare(`SELECT COUNT(*) AS n FROM hw_rating_sessions WHERE status='open'
+    AND public=1 AND public_admission_sha256 IS NOT NULL AND mode<>'paint'`).first<number>("n");
+  return json({...(linked.results.length?{rounds:linked.results}:{}),...(native?{ratings:true}:{}),tasks:rows.results.map(({kind,n}) => ({kind,queued:Math.min(n,TASK_WINDOW),reserve:Math.max(0,n-TASK_WINDOW)}))});
 }
 
-type Item = {id:string;kind:TaskKind;bundle_sha256:string;media:string;prompt:string|null;variant:string|null};
+type Item = {attribution:string|null;id:string;kind:TaskKind;bundle_sha256:string;media:string;prompt:string|null;variant:string|null};
 async function image(ctx: Ctx, pin: string, slice: MediaSlice) {
   const {offset,length,sha256} = slice;
   if (!/^[0-9a-f]{64}$/.test(pin) || !Number.isSafeInteger(offset) || offset<0 ||
@@ -56,11 +61,12 @@ export async function next(ctx: Ctx, kind: string) {
   const seed = await seal(ctx,id,"draw/"+n);
   // One concealed verification control in each ten draws, including for subjective rating tasks.
   const control = parseInt((await seal(ctx,id,"control/"+Math.floor(n/10))).slice(0,8),16)%10 === n%10;
-  const pick = (gold: boolean) => db.prepare(`SELECT id,kind,media,bundle_sha256,prompt,variant FROM (
-    SELECT * FROM public_task_due i WHERE ${gold ? "gold IS NOT NULL" : "gold IS NULL AND kind=?3"}
+  const round=ctx.url.searchParams.get("round");
+  const pick = (gold: boolean) => db.prepare(`SELECT id,kind,media,bundle_sha256,prompt,variant,attribution FROM (
+    SELECT * FROM public_task_due i WHERE ${gold ? "gold IS NOT NULL" : "gold IS NULL AND kind=?3 AND (?4 IS NULL OR (round_id=?4 AND rating_manifest_sha256 IS NOT NULL))"}
       AND NOT EXISTS (SELECT 1 FROM public_task_votes v WHERE v.item=i.id AND v.rater_id=?1)
     ORDER BY votes DESC,id LIMIT ${TASK_WINDOW})
-    ORDER BY id<?2,id LIMIT 1`).bind(id,seed,...(gold?[]:[kind])).first<Item>();
+    ORDER BY id<?2,id LIMIT 1`).bind(id,seed,...(gold?[]:[kind,round])).first<Item>();
   const regular = await pick(false);
   if (!regular) return json({task:null});
   const item = control ? (await pick(true) ?? regular) : regular;
@@ -68,7 +74,7 @@ export async function next(ctx: Ctx, kind: string) {
   const slices: MediaSlice[] = JSON.parse(item.media);
   if (item.kind==="pair" && reverse(ticket)) slices.reverse();
   const images = await Promise.all(slices.map(slice => image(ctx,item.bundle_sha256,slice)));
-  const task:TaskCard = {id:item.id,ticket,kind:item.kind,images,prompt:item.prompt,variant:item.variant};
+  const task:TaskCard = {id:item.id,ticket,kind:item.kind,images,prompt:item.prompt,variant:item.variant,...(item.attribution?{attribution:item.attribution}:{})};
   return json({task});
 }
 

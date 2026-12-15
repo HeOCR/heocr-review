@@ -118,12 +118,13 @@ async function swapped(session: string, reviewer: string, position: number): Pro
 interface TrialRow {
   position: number; kind: "pair" | "score"; unit: "glyph" | "line"; prompt: string | null;
   mode: HwMode; reference_text: string | null; note: string | null; fix_text: string | null; notes_enabled: number;
-  paint_width: number | null; paint_height: number | null;
+  public_credit: string | null; paint_width: number | null; paint_height: number | null;
 }
 
 function trialView(session: string, row: TrialRow, revision: number): HwTrial {
   const base = `/api/hw-rating/s/${session}/t/${row.position}/image`;
   return {
+    ...(row.public_credit?{attribution:row.public_credit}:{}),
     position: row.position, revision, kind: row.kind, unit: row.unit, prompt: row.prompt,
     ...(row.mode === "pointed" || row.mode === "error_triage" ? { review: { mode: row.mode, reference: row.reference_text, note: row.note } } : {}),
     ...(row.mode === "draft_check" || row.mode === "pointed_compare"
@@ -143,7 +144,7 @@ export async function hwState(db: D1Database, session: string, reviewer: string,
       completed: number; previous_revision: number | null; current_revision: number; next_revision: number;
     }>())!;
   const first = range.lo + head.completed;
-  const { results } = await db.prepare(`SELECT t.position, t.kind, t.unit, t.prompt, t.reference_text, s.mode, s.notes_enabled, a.note, a.fix_text,
+  const { results } = await db.prepare(`SELECT t.position, t.kind, t.unit, t.prompt, t.reference_text, s.mode, s.notes_enabled, s.public_credit, a.note, a.fix_text,
       CASE WHEN s.mode='paint' THEN json_extract(i.meta_json, '$.width') END AS paint_width,
       CASE WHEN s.mode='paint' THEN json_extract(i.meta_json, '$.height') END AS paint_height
     FROM hw_rating_trials t JOIN hw_rating_sessions s ON s.id=t.session_id

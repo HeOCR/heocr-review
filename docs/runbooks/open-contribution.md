@@ -10,7 +10,7 @@ After the lead gives the production go, run `npx tsx scripts/deploy.ts productio
 
 ## Admit a rating or OCR-review round
 
-The default is private. Obtain eval's approval for the exact manifest and every input before adding a public round. Only synthetic, CC0 TRAIN and public-domain TRAIN inputs qualify. Keep protected storage, private-source data, DEV and test out of the public import. Check prompts, labels and any context on the same manifest for release as well.
+Review rounds are public by default after exact admission, including owner rounds. Check pixels and context for personal details. Exclude benchmarks, sealed material, and anything whose licence forbids redistribution. Mask or skip unsafe items. Use [screened public tasks](public-tasks.md) to offer a safe subset of an existing round without exposing the originals. DEV contributions are labels only and must never be used for selection.
 
 Give eval the existing manifest and exact digest. Ask for a UTF-8 admission record of this shape and record its separate SHA-256:
 
@@ -23,9 +23,9 @@ Give eval the existing manifest and exact digest. Ask for a UTF-8 admission reco
 }
 ```
 
-The permitted origins are `synthetic`, `train_cc0` and `train_pd`. `items` must cover the whole imported manifest. After receiving eval's receipt from the lead, pass `--public-admission <file> --public-admission-sha256 <sha>` to `scripts/import-hw-rating.ts` with the ordinary bundle, manifest pin and target options. Dry-run first. Public ingest uses only the dedicated `public-contribution/rating/` namespace in TRAIN storage. It enables the per-round flag after the complete import. A round stays staged until opened by an admin or imported with `--open`. The app rechecks the bytes against their pinned image hashes and has no protected-storage fallback for admitted rounds.
+Use `synthetic`, `train_cc0`, `train_pd`, `dev_cc0`, `dev_pd`, or `cc_by`. For CC BY include visible `attribution` with the author, source, licence URL and any modifications in each applicable receipt entry. `items` must cover the whole imported manifest. After receiving eval's receipt from the lead, pass `--public-admission <file> --public-admission-sha256 <sha>` to `scripts/import-hw-rating.ts` with the ordinary bundle, manifest pin and target options. Dry-run first. Public ingest uses only the dedicated `public-contribution/rating/` namespace in TRAIN storage. It enables the per-round flag after the complete import. Use `--stage` to defer launch. Use `--private` only for an exception. The app rechecks the bytes against their pinned image hashes and has no protected-storage fallback for admitted rounds.
 
-Start with an admitted rating, TRAIN `draft_check` for doubtful lines, or TRAIN `error_triage` round. Keep the comparable repeats within a batch where possible and count no more than 5% repeats per round. The export includes per-rater agreement on completed, unskipped repeats and the number of pairs behind each score. A rater's answers remain in the export with the rater's pseudonym and exclusion flag after an admin drops them. Assignment and answer endpoints use the existing per-user limits; consent and drop writes are idempotent, and there are no D1 counter writes per request. Check the available D1 budget before importing or launching a large cohort.
+Start with an admitted rating, TRAIN `draft_check` for doubtful lines, or DEV `error_triage` round. Keep the comparable repeats within a batch where possible and count no more than 5% repeats per round. The export includes per-rater agreement on completed, unskipped repeats and the number of pairs behind each score. A rater's answers remain in the export with the rater's pseudonym and exclusion flag after an admin drops them. Assignment and answer endpoints use the existing per-user limits; consent and drop writes are idempotent, and there are no D1 counter writes per request. Check the available D1 budget before importing or launching a large cohort.
 
 ## Admit writing and form assignments
 

@@ -357,7 +357,7 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
     }
 
     status.textContent = t("loading");
-    mount(root, bar, heading, ...(prompt ? [prompt] : []), stage, ...(evidence && !pointed ? [evidence] : []),
+    mount(root, bar, heading, ...(trial.attribution?[h("small",{dir:"auto"},trial.attribution)]:[]), ...(prompt ? [prompt] : []), stage, ...(evidence && !pointed ? [evidence] : []),
       answers, ...(fixes ? [fixes] : []), extras, ...(notes ? [notes] : []), status, ...(hint ? [hint] : []));
     const images = prefetch(trial);
     if (next) {

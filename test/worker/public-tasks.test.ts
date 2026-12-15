@@ -28,7 +28,7 @@ async function seed() {
     env.DB.prepare("INSERT INTO public_task_items(id,round_id,kind,media,prompt) VALUES (?,'invented','verify',?,'עץ')").bind(id,media),
     env.DB.prepare("INSERT INTO public_task_items(id,round_id,kind,media,prompt,gold) VALUES (?,'invented','verify',?,'גן','yes')").bind(key,media),
   ]);
-  await env.DB.prepare("UPDATE public_task_rounds SET admission_sha256=?").bind(key).run();
+  await env.DB.prepare("UPDATE public_task_rounds SET public=0,admission_sha256=?").bind(key).run();
 }
 async function person(name:string) {
   const c=new Client(), who=await c.signIn(name);
@@ -101,4 +101,32 @@ it("does not count skips, and leaves a three-way disagreement unresolved",async(
   expect(await env.DB.prepare("SELECT consensus,votes FROM public_task_results WHERE item=?").bind(id).first())
     .toEqual({votes:3,consensus:null});
   expect(await (await request(a.c,path)).json()).toEqual({tasks:[]});
+});
+
+it("publishes only the screened positions of an owner round, credits the item, and keeps DEV labels separate",async()=>{
+  const digest=await hash("ink"), source="c".repeat(64), taskId="d".repeat(64);
+  const media=JSON.stringify([{offset:2,length:3,sha256:digest}]);
+  await env.TRAIN_CAPTURE_MEDIA!.put(taskObject(key),"--ink--");
+  const r=await person("owner-demo");
+  await env.DB.batch([
+    env.DB.prepare("UPDATE public_task_rounds SET public=0"),
+    env.DB.prepare("INSERT INTO review_owner_accounts VALUES (?)").bind(r.who),
+    env.DB.prepare("INSERT INTO hw_rating_sessions(id,title,manifest_sha256,status,trials,imported_at,review_split) VALUES ('hw-r15-demo','demo',?,'open',2,'today','dev')").bind(source),
+    env.DB.prepare("INSERT INTO hw_rating_items(session_id,item_id,unit,r2_key,content_type,sha256) VALUES ('hw-r15-demo','ok','line','unused','image/png',?)").bind(digest),
+    env.DB.prepare("INSERT INTO hw_rating_trials(session_id,position,trial_id,kind,unit,item_a) VALUES ('hw-r15-demo',1,'one','score','line','ok'),('hw-r15-demo',2,'two','score','line','excluded')"),
+    env.DB.prepare("INSERT INTO public_task_rounds(id,manifest_sha256,bundle_sha256,total,split,rating_manifest_sha256) VALUES ('hw-r15-demo',?,?,1,'dev',?)").bind(taskId,key,source),
+    env.DB.prepare("INSERT INTO public_task_items(id,round_id,kind,media,positions,attribution) VALUES (?,'hw-r15-demo','handwriting',?,'[1]','sample credit')").bind(taskId,media),
+  ]);
+  expect((await (await request(r.c,path)).json())).toEqual({tasks:[]});
+  await env.DB.prepare("UPDATE public_task_rounds SET admission_sha256=? WHERE id='hw-r15-demo'").bind(key).run();
+  expect(await (await request(r.c,path)).json()).toMatchObject({rounds:[{id:"hw-r15-demo",n:1,kind:"handwriting"}]});
+  const url=path+"/handwriting/next?round=";
+  expect(await (await request(r.c,url+"no-such-round")).json()).toEqual({task:null});
+  const {task}=await (await request(r.c,url+"hw-r15-demo")).json<{task:TaskCard}>();
+  expect(task.attribution).toBe("sample credit");
+  expect((await vote(r.c,task,"4")).status).toBe(200);
+  expect(await env.DB.prepare("SELECT positions,owner_answer,allowed_use FROM public_task_export WHERE item=?").bind(taskId).first())
+    .toEqual({positions:"[1]",owner_answer:1,allowed_use:"labels_only"});
+  await env.DB.prepare("UPDATE hw_rating_sessions SET status='closed' WHERE id='hw-r15-demo'").run();
+  expect(await (await request(r.c,path)).json()).toEqual({tasks:[]});
 });

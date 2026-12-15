@@ -13,7 +13,7 @@ export function publicTaskList() {
   const root=h("div",{class:"stream-list","aria-live":"polite"},t("loading"));
   async function load() {
     try {
-      const {tasks}=await get<{tasks:TaskSummary[]}>(api);
+      const {tasks,rounds,ratings}=await get<{tasks:TaskSummary[];rounds?:{id:string;kind:TaskKind;n:number}[];ratings?:boolean}>(api);
       const links=TASK_KINDS.flatMap(kind => {
         const entry=tasks.find(item => item.kind===kind);
         if (!entry?.queued) return [];
@@ -21,6 +21,13 @@ export function publicTaskList() {
         return [h("a",{class:"card pick",href:"#task/"+kind},h("strong",{},title(kind)),
           h("span",{class:"small"},t("stream_time",{count,minutes:Math.ceil(minutes[kind]*count/TASK_SET)})))];
       });
+      for (const {id,kind,n} of rounds??[]) {
+        const count=Math.min(TASK_SET,n);
+        const label=id.match(/^hw-(r[0-9]+)-/)?.[1]?.toUpperCase()??id;
+        links.push(h("a",{class:"card pick",href:"#task/"+kind+"/"+id},h("strong",{},title(kind)," · ",bdi(label,"ltr")),
+          h("span",{class:"small"},t("stream_time",{count,minutes:Math.ceil(minutes[kind]*count/TASK_SET)}))));
+      }
+      if (ratings) links.push(h("a",{class:"card pick",href:"#hw"},t("hw_title")));
       mount(root,...links);
       root.hidden=!links.length;
     } catch {
@@ -31,7 +38,7 @@ export function publicTaskList() {
   return root;
 }
 
-export function publicTaskView(kind: TaskKind, signedOut: () => void): ReviewScreen {
+export function publicTaskView(kind: TaskKind, signedOut: () => void, round?:string): ReviewScreen {
   const root=h("section",{class:"rc stream-task"});
   let disposed=false, busy=false, done=0;
   const back=()=>h("a",{href:"#open"},t("all_tasks"));
@@ -42,7 +49,7 @@ export function publicTaskView(kind: TaskKind, signedOut: () => void): ReviewScr
   async function load() {
     mount(root,h("p",{role:"status"},t("loading")));
     try {
-      const {task}=await get<{task:TaskCard|null}>(api+"/"+kind+"/next");
+      const {task}=await get<{task:TaskCard|null}>(api+"/"+kind+"/next"+(round?"?round="+encodeURIComponent(round):""));
       if (disposed) return;
       if (!task) return finish(false);
       draw(task);
@@ -103,6 +110,7 @@ export function publicTaskView(kind: TaskKind, signedOut: () => void): ReviewScr
         box.append(row);
       }
     }
+    if (task.attribution) box.append(h("p",{class:"small",dir:"auto"},task.attribution));
     box.append(button(t("hw_skip"),null),notice);
     mount(root,h("h1",{},title(kind)),h("span",{class:"small"},t("stream_progress",{n:done+1,total:TASK_SET})),
       box,h("p",{class:"small"},t("stream_checks")),back());

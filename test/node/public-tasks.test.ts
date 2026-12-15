@@ -36,6 +36,9 @@ it("binds each image, origin and task to the exact independently pinned TRAIN ma
     expect(ok.statements.join("")).not.toContain("public=1");
     manifest.split="dev";
     proof.manifest_sha256=sha(JSON.stringify(manifest));
+    expect((await prepare()).statements[0]).toContain("'dev'");
+    manifest.split="test";
+    proof.manifest_sha256=sha(JSON.stringify(manifest));
     await expect(prepare()).rejects.toThrow("TRAIN");
     manifest.split="train";
     await expect(prepare()).rejects.toThrow("TRAIN");

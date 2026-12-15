@@ -67,8 +67,9 @@ export function manifestProblems(raw: unknown, publicRound = false): string[] {
 
   const mode = raw.mode as HwManifest["mode"];
   if (mode !== undefined && mode !== "paint" && !OCR_REVIEW_MODES.includes(mode)) return ["invalid review mode"];
-  if (publicRound && (mode === "paint" || raw.split === "dev")) problems.push("DEV and paint rounds cannot be public");
-  if (mode === "draft_check" ? raw.split !== "dev" && raw.split !== "train" : raw.split !== undefined) {
+  if (publicRound && mode === "paint") problems.push("use a screened public subset for a paint round");
+  if (publicRound && raw.split !== undefined && raw.split !== "train" && raw.split !== "dev") problems.push("invalid public split");
+  if (mode === "draft_check" ? raw.split !== "dev" && raw.split !== "train" : !publicRound && raw.split !== undefined) {
     problems.push(mode === "draft_check" ? "draft_check needs split dev or train" : "split is for draft_check rounds only");
   }
   if (mode === "paint" && (typeof raw.cohort_sha256 !== "string" || !SHA.test(raw.cohort_sha256))) {
@@ -92,10 +93,11 @@ export function manifestProblems(raw: unknown, publicRound = false): string[] {
     if (item.meta !== undefined && !isObject(item.meta)) problems.push(`${at}.meta must be an object`);
     if (item.meta !== undefined && JSON.stringify(item.meta).length > 4000) problems.push(`${at}.meta is over 4,000 characters`);
     if (mode !== undefined) {
-      const split = mode === "error_triage" && !publicRound ? "dev" : mode === "draft_check" ? String(raw.split) : "train";
+      const split = publicRound ? raw.split ?? (mode === "error_triage" ? "dev" : "train") :
+        mode === "error_triage" ? "dev" : mode === "draft_check" ? String(raw.split) : "train";
       const meta = isObject(item.meta) ? item.meta : {};
       if (item.unit !== "line" || meta.split !== split || typeof meta.source_id !== "string" || !meta.source_id.trim()) {
-        problems.push(`${at} needs a ${split.toUpperCase()} line and a source_id`);
+        problems.push(`${at} needs a ${String(split).toUpperCase()} line and a source_id`);
       } else if (mode !== "paint" && sourceIds.has(meta.source_id)) {
         problems.push(`${at} repeats a source_id`);
       } else sourceIds.add(meta.source_id);
@@ -104,8 +106,8 @@ export function manifestProblems(raw: unknown, publicRound = false): string[] {
         problems.push(`${at} needs a native-size synthetic gen6/gen7 PNG`);
       }
     }
-    if (publicRound && isObject(item.meta) && item.meta.split !== undefined && item.meta.split !== "train") {
-      problems.push(`${at} is outside TRAIN`);
+    if (publicRound && isObject(item.meta) && item.meta.split !== undefined && item.meta.split !== (raw.split ?? (mode === "error_triage" ? "dev" : "train"))) {
+      problems.push(`${at} has a different public split`);
     }
     units.set(item.item_id, isUnit(item.unit) ? item.unit : "glyph");
   });

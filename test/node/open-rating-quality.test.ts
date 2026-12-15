@@ -32,3 +32,13 @@ it("compares logical choices on repeated pairs and preserves a dropped rater",()
   ]);
   expect(raterQuality([result,{...result,skipped:1}])[0]?.consistency).toBeNull();
 });
+
+it("admits DEV labels and requires visible CC BY credit while refusing unsupported licences and splits",async()=>{
+  const {publicOrigin}=await import("../../src/shared/public-round");
+  expect(publicOrigin("dev_pd","dev",undefined)).toBe(true);
+  expect(publicOrigin("train_pd","dev",undefined)).toBe(false);
+  expect(publicOrigin("synthetic","test",undefined)).toBe(false);
+  expect(publicOrigin("cc_by_nc","train",undefined)).toBe(false);
+  expect(publicOrigin("cc_by","train",undefined)).toBe(false);
+  expect(publicOrigin("cc_by","dev","Example artist · https://creativecommons.org/licenses/by/4.0/")).toBe(true);
+});

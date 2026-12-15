@@ -23,12 +23,15 @@ function main() {
   const out = str(flags, "out");
   const correctionsOut = str(flags, "reference-corrections-out", "");
   const [[meta] = []] = d1Query<{ id: string; title: string; manifest_sha256: string; trials: number; mode: HwMode;
-    notes_enabled?: number }>(t, `SELECT * FROM hw_rating_sessions WHERE id=${lit(session)}`);
+    review_split:"train"|"dev"; notes_enabled?: number }>(t, `SELECT * FROM hw_rating_sessions WHERE id=${lit(session)}`);
   if (!meta) throw new Error(`no round ${session}`);
   if (meta.mode === "paint") throw new Error("Use scripts/export-hw-paint.ts for paint rounds");
   if (correctionsOut && (meta.mode !== "error_triage" || resolve(out) === resolve(correctionsOut))) {
     throw new Error("--reference-corrections-out needs an error-triage round and a separate file");
   }
+  const [owners]=d1Query<{reviewer_id:string}>(t,"SELECT reviewer_id FROM review_owner_accounts");
+  const ownerIds=new Set(owners?.map(row=>row.reviewer_id));
+  const label=(id:string)=>({owner_answer:ownerIds.has(id),allowed_use:meta.review_split==="dev"?"labels_only":"train"});
   const [items] = d1Query<{ item_id: string; unit: "glyph" | "line"; sha256: string; meta_json: string }>(t,
     `SELECT item_id, unit, sha256, meta_json FROM hw_rating_items WHERE session_id=${lit(session)} ORDER BY item_id`);
   const exportedAt = new Date().toISOString();
@@ -44,16 +47,16 @@ function main() {
     const [rows] = d1Query<HwExportRow>(t, inline(includeNotes ? HW_EXPORT_WITH_NOTES_SQL : HW_EXPORT_SQL, session));
     const [batches] = d1Query<HwBatchRow>(t, inline(HW_BATCHES_SQL, session));
     const ratings = hwExport(meta, rows ?? [], items ?? [], exportedAt, batches ?? [], includeNotes);
-    writePrivate(out,{...ratings,rater_quality,answers:ratings.answers.map(a => ({...a,rater_dropped:dropped.has(a.rater)})),
-      ...(ratings.notes ? {notes:ratings.notes.map(n => ({...n,rater_dropped:dropped.has(n.rater)}))} : {})});
+    writePrivate(out,{...ratings,rater_quality,answers:ratings.answers.map(a => ({...a,...label(a.rater),rater_dropped:dropped.has(a.rater)})),
+      ...(ratings.notes ? {notes:ratings.notes.map(n => ({...n,...label(n.rater),rater_dropped:dropped.has(n.rater)}))} : {})});
     console.log(`${out}: ${ratings.answers.length} answers by ${ratings.raters.length} rater(s) on ${meta.trials} trials`);
     return;
   }
   const [rows] = d1Query<OcrExportRow>(t, inline(OCR_EXPORT_SQL, session));
   const data = ocrReviewExport(meta.mode, meta, rows ?? [], items ?? [], exportedAt);
   if (correctionsOut) writePrivate(correctionsOut, devReferenceCorrections(meta, rows ?? [], items ?? [], exportedAt));
-  writePrivate(out,{...data,rater_quality,judgments:data.judgments.map(a => ({...a,rater_dropped:dropped.has(a.reviewer)})),
-    notes:data.notes.map(n => ({...n,rater_dropped:dropped.has(n.reviewer)}))});
+  writePrivate(out,{...data,rater_quality,judgments:data.judgments.map(a => ({...a,...label(a.reviewer),rater_dropped:dropped.has(a.reviewer)})),
+    notes:data.notes.map(n => ({...n,...label(n.reviewer),rater_dropped:dropped.has(n.reviewer)}))});
   console.log(`${out}: ${data.judgments.length} judgments, ${data.skipped} skips and ${data.notes.length} notes on ${meta.trials} trials`);
 }
 

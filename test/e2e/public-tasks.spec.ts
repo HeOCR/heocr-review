@@ -8,15 +8,16 @@ for (const lang of ["he","en"]) test("public task discovery and correction in "+
     const r=await route.fetch();
     await route.fulfill({response:r,json:{...await r.json(),openContribution:true}});
   });
-  await page.route("**/api/public-tasks",route=>route.fulfill({json:{tasks:TASK_KINDS.map(kind=>({kind,queued:200,reserve:50}))}}));
+  await page.route("**/api/public-tasks",route=>route.fulfill({json:{rounds:[{kind:"handwriting",id:"hw-r13-demo",n:75}],tasks:TASK_KINDS.map(kind=>({kind,queued:200,reserve:50}))}}));
   await page.goto("/app/#tasks");
-  await expect(page.locator(".stream-list a")).toHaveCount(7);
+  await expect(page.locator(".stream-list a")).toHaveCount(8);
+  await expect(page.locator('.stream-list a[href="#task/handwriting/hw-r13-demo"]')).toContainText("R13");
   await expect(page.locator(".stream-list a").first()).toContainText(lang==="he"?"דקות":"min");
   await page.locator('.stream-list a[href="#task/correct"]').click();
   await expect.poll(()=>page.evaluate(()=>sessionStorage.getItem("heocr-review.after-sign-in"))).toBe("task/correct");
   await page.route("**/api/me",route=>route.fulfill({json:{reviewerId:"rv_00000002",termsCurrent:true,isAdmin:false,hwOnly:true,openConsentCurrent:true}}));
   const id="a".repeat(64),ticket="b".repeat(64);
-  const task={kind:"correct",prompt:"עלה",variant:"עץ",ticket,id,
+  const task={attribution:"Example credit · CC BY 4.0",kind:"correct",prompt:"עלה",variant:"עץ",ticket,id,
     images:["data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="]};
   let sent:unknown;
   await page.route("**/api/public-tasks/correct/next",route=>route.fulfill({json:{task:sent?null:task}}));
@@ -25,6 +26,7 @@ for (const lang of ["he","en"]) test("public task discovery and correction in "+
     return route.fulfill({json:{ok:true}});
   });
   await page.reload();
+  await expect(page.getByText("Example credit · CC BY 4.0")).toBeVisible();
   await expect(page.locator(".stream-task textarea")).toHaveValue("עלה");
   await page.locator(".stream-task .rc-chip").last().click();
   await expect(page.locator(".stream-task textarea")).toHaveValue("עץ");

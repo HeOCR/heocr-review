@@ -1,6 +1,6 @@
 # Handwriting rating
 
-A private rating app for generated handwriting at `https://review.heocr.org/app/#hw`. Raters judge glyph and
+A public rating app for generated handwriting at `https://review.heocr.org/app/#hw`. Raters judge glyph and
 line images in rounds. A round mixes two trial kinds:
 
 - **pair**: which of two samples looks more like real handwriting, or about the same (a tie);
@@ -32,8 +32,7 @@ from future work. Their previous answers stay in the export with the exclusion f
 A round's own link is `https://review.heocr.org/app/#hw/s/<session_id>`. A link from the root
 (`https://review.heocr.org/#hw/s/<session_id>`) forwards to it, and the target survives sign-in.
 
-With `RATERS_HW_ONLY=1` (wrangler.jsonc, on since 2026-12-09) everyone but the admins gets only the handwriting rating:
-the other review batches are hidden and their API answers 404. Set it to `"0"` and deploy to give them back.
+With `RATERS_HW_ONLY=1`, ordinary contributors can access admitted public tasks and their rating batches. Legacy administrative review remains restricted.
 
 ## Batches
 
@@ -85,17 +84,11 @@ The rules:
 Test on a local Worker first (`npm run dev` with `.dev.vars`). There is no preview environment.
 
 ```bash
-npx tsx scripts/import-hw-rating.ts --bundle <dir> --manifest-sha256 <sha256 of manifest.json> --dry-run
-npx tsx scripts/import-hw-rating.ts --bundle <dir> --manifest-sha256 <sha256> --target local --open
-npx tsx scripts/import-hw-rating.ts --bundle <dir> --manifest-sha256 <sha256> --target production --yes-production --open
+npx tsx scripts/import-hw-rating.ts --bundle "$DIR" --manifest-sha256 "$MANIFEST_SHA" \
+  --public-admission "$RECEIPT" --public-admission-sha256 "$RECEIPT_SHA" --dry-run
 ```
 
-The import checks every image's hash and type and refuses an existing round id. In production it also checks the D1
-daily write budget, which is about two writes per item and per trial. It puts each image in the private
-`heocr-review-protected` bucket at `hw-rating/<session_id>/<sha256>.<ext>`, which the Worker serves only to raters.
-It then writes the round and reads the counts back.
-
-Without `--open`, the round is staged and invisible. An admin can open or close a round on the `#hw` page.
+Use the [open contribution admission procedure](open-contribution.md) for owner and volunteer rounds. Run locally before the authorized production import. Replace `--dry-run` with `--target production --yes-production` for launch. Public is the default. Use `--stage` to delay opening or `--private` for a protected exception. Production checks the D1 write budget. The importer verifies every image hash, type and receipt, rejects an existing round ID, and reads back counts. To open a subset of an older round, use the [public task importer](public-tasks.md).
 
 ## Export
 

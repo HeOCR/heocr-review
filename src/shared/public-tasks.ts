@@ -7,7 +7,7 @@ export const TASK_WINDOW = 200;
 export const TASK_SET = 10;
 export interface TaskSummary { kind: TaskKind; queued: number; reserve: number }
 export interface TaskCard {
-  id: string; ticket: string; kind: TaskKind; images: string[];
+  attribution?: string; id: string; ticket: string; kind: TaskKind; images: string[];
   prompt: string | null; variant: string | null;
 }
 export interface MediaSlice { offset: number; length: number; sha256: string }
