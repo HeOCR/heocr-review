@@ -216,6 +216,7 @@ async function profile(a: Access): Promise<ContributorProfile> {
     const done=await completed(a);
     const assigned = new Map<ContributorKind, Task[]>();
     for (const task of a.writer.tasks) {
+      if (task.kind === "handwriting" && openContributionEnabled(a.ctx.env, a.ctx.url)) continue;
       const tasks = assigned.get(task.kind);
       if (tasks) tasks.push(task);
       else assigned.set(task.kind, [task]);
@@ -300,7 +301,7 @@ async function withdraw(a: Access) {
 async function taskFor(a: Access, id: string) {
   requireReady(a);
   const task=a.writer.tasks.find(t=>t.id===id);
-  if (!task) throw gone();
+  if (!task || (task.kind === "handwriting" && openContributionEnabled(a.ctx.env, a.ctx.url))) throw gone();
   const done=await completed(a);
   if (!done.has(id)) {
     if (optionalPrintTask(task)) {
