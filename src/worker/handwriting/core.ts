@@ -1,3 +1,4 @@
+import { OPEN_CONSENT, OPEN_CONSENT_VERSION } from "../../shared/open-contribution";
 import type { Env } from "../env";
 import { hex, hmacSha256, randomId } from "../crypto";
 import { HttpError, readBytes } from "../http";
@@ -104,6 +105,10 @@ export async function wording(c: Intake, target: "writerConsent" | "readerConsen
   const record = c.config[target]?.[lang];
   if (!record?.text || !idPattern.test(record.version) || !digestPattern.test(record.sha256) ||
     await sha(record.text) !== record.sha256 || !c.config.retentionNotice?.[lang]) throw notFound();
+  if (target === "readerConsent") {
+    const text = OPEN_CONSENT[lang].body + "\n\n" + record.text;
+    return {version: OPEN_CONSENT_VERSION, text, sha256: await sha(text)};
+  }
   return record;
 }
 

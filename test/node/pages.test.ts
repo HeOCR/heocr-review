@@ -7,9 +7,9 @@ import { CONTRIBUTION_LICENCES } from "../../src/tasks/export";
 const page = (name: string) => readFileSync(`public/${name}`, "utf8");
 
 describe("public pages (Google branding URLs)", () => {
-  it("versions are pinned: terms 2026-11-18-v1, privacy 2026-12-15-v12", () => {
-    expect(TERMS_VERSION).toBe("2026-11-18-v1");
-    expect(PRIVACY_VERSION).toBe("2026-12-15-v12");
+  it("versions are pinned: terms 2026-12-15-v2, privacy 2026-12-15-v13", () => {
+    expect(TERMS_VERSION).toBe("2026-12-15-v2");
+    expect(PRIVACY_VERSION).toBe("2026-12-15-v13");
   });
 
   it("home says what it is, who runs it, the contact and the repo, without sign-in or scripts", () => {
@@ -74,7 +74,7 @@ describe("public pages (Google branding URLs)", () => {
     expect(readFileSync("public/index.html", "utf8")).toContain(PRIVACY_VERSION);
   });
 
-  it("the check-lines item says what is compared, who sees it and what stops counting, in both languages (2026-11-18-v3)", () => {
+  it("the check-lines item says what is compared, who sees it and what stops counting, in both languages (2026-12-15-v3)", () => {
     const html = page("privacy.html");
     for (const fact of [
       "חלק מהשורות הן שורות שהתשובה עליהן ידועה",

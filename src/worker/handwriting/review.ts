@@ -135,10 +135,11 @@ export async function adjudicate(c: Intake, id: string, lineId: string, post: bo
   const form = await body(c);
   if (form.reason !== undefined && (!isString(form.reason) || !exclusion.includes(form.reason) || form.reference != null)) throw invalid();
   const reference = form.reason === undefined ? normalizeHandwriting(literal(form.reference, false)) : null;
+  const agreement = (await reader(c, id)).agreement;
   const [write] = await c.db.batch([
-    c.db.prepare(`INSERT INTO hw_resolution(line,reference,reason)
-      SELECT id,?,? FROM hw_active_lines WHERE id=? AND EXISTS(SELECT 1 FROM hw_reads WHERE line=? AND pass=3 AND reviewer=?)
-      ON CONFLICT DO NOTHING`).bind(reference, form.reason ?? null, line.id, line.id, id),
+    c.db.prepare(`INSERT INTO hw_resolution(line,reference,reason,consent_version)
+      SELECT id,?,?,? FROM hw_active_lines WHERE id=? AND EXISTS(SELECT 1 FROM hw_reads WHERE line=? AND pass=3 AND reviewer=?)
+      ON CONFLICT DO NOTHING`).bind(reference, form.reason ?? null, agreement.version, line.id, line.id, id),
     c.db.prepare(`UPDATE hw_versions SET state='quarantined',split='pending' WHERE id=? AND geometry=?
       AND EXISTS(SELECT 1 FROM hw_resolution WHERE line=? AND reason='privacy')`).bind(line.version, line.geometry, line.id),
     c.db.prepare(`UPDATE hw_candidates SET invalid=1 WHERE sha IN (SELECT candidate FROM hw_candidate_pages WHERE page=?)

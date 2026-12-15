@@ -124,10 +124,15 @@ async function main() {
   if (!publicAdmission && flags.private!==true && !dry) throw new Error("public by default: supply the release receipt or explicitly mark --private");
   if (publicAdmission && flags.private) throw new Error("conflicting publication flags");
   let credit:string|null=null;
+  let ownerBasis:string|undefined;
   const manifest = parseManifest(JSON.parse(bytes.toString("utf8")),publicAdmission !== null);
   const items = prepare(bundle, manifest);
   if (publicAdmission !== null) {
-    credit=readPublicAdmission(readFileSync(str(flags,"public-admission")),publicAdmission,manifest,pin);
+    const receipt=readFileSync(str(flags,"public-admission"));
+    credit=readPublicAdmission(receipt,publicAdmission,manifest,pin);
+    const origins=new Set(Object.values(JSON.parse(receipt.toString("utf8")).items as Record<string,{origin:string}>).map(i=>i.origin));
+    // Mixed rights need a separate operator record. CC BY is never covered by the owner dedication.
+    if (origins.size===1) ownerBasis=origins.has("synthetic")?"own":origins.has("train_pd")?"pd":origins.has("train_cc0")?"cc0":undefined;
     for (const item of items) item.key = publicRatingKey(manifest.session_id,item.sha256,item.contentType)!;
   }
   const painter = flags["paint-reviewer"] === undefined ? undefined : str(flags, "paint-reviewer");
@@ -139,6 +144,9 @@ async function main() {
     status=${lit(launch ? "open" : "staged")} WHERE id=${lit(manifest.session_id)} AND manifest_sha256=${lit(pin)}
     AND (SELECT COUNT(*) FROM hw_rating_items WHERE session_id=${lit(manifest.session_id)})=${items.length}
     AND (SELECT COUNT(*) FROM hw_rating_trials WHERE session_id=${lit(manifest.session_id)})=${manifest.trials.length};`);
+  if (manifest.mode==="paint") ownerBasis="own";
+  if (split==="train" && ownerBasis) sql.push(`INSERT OR IGNORE INTO owner_cc0_material(manifest_sha256,basis)
+    SELECT manifest_sha256,${lit(ownerBasis)} FROM hw_rating_sessions WHERE id=${lit(manifest.session_id)} AND manifest_sha256=${lit(pin)};`);
   const writes = 2 * sql.length + 10;
   const kinds = { pair: manifest.trials.filter((x) => x.kind === "pair").length, score: manifest.trials.filter((x) => x.kind === "score").length };
   console.log(JSON.stringify({ session: manifest.session_id, items: items.length, trials: manifest.trials.length, ...kinds, estimated_writes: writes, target: t, dry_run: dry }));

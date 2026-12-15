@@ -481,3 +481,6 @@ main#app.task .state { padding-inline: 16px; }
 .stream-item .rc-row { min-width: 0; }
 .stream-item .rc-row textarea { box-sizing: border-box; font-size: 1.3rem; }
 .stream-item [role=status]:empty { display: none; }
+
+.task-dedication { flex: none; padding: 4px 12px; text-align: center; font-size: .82rem; color: var(--muted); }
+@media print { .task-dedication { display: none; } }

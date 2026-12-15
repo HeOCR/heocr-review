@@ -1,3 +1,4 @@
+import { OPEN_CONSENT_VERSION } from "../shared/open-contribution";
 import { TASK_WINDOW, taskKind, taskObject, type MediaSlice, type TaskCard, type TaskKind } from "../shared/public-tasks";
 import { normalize } from "../shared/ref-correct";
 import { requireReviewer, type Ctx } from "./api";
@@ -103,11 +104,11 @@ export async function answer(ctx: Ctx, item: string) {
   if (!kind) throw new HttpError(409,"already_done");
   const choice=validAnswer(kind,answer,ticket);
   // The same atomic statement checks for a concurrent tie-break, withdrawal and replay.
-  const result = await db.prepare(`INSERT OR IGNORE INTO public_task_votes(item,rater_id,answer,answered_at)
-    SELECT id,?1,?2,?3 FROM public_task_due WHERE id=?4
+  const result = await db.prepare(`INSERT OR IGNORE INTO public_task_votes(item,rater_id,answer,answered_at,consent_version)
+    SELECT id,?1,?2,?3,?7 FROM public_task_due WHERE id=?4
       AND NOT EXISTS(SELECT 1 FROM hw_rater_drops WHERE rater_id=?1)
       AND (SELECT COUNT(*) FROM public_task_votes WHERE rater_id=?1 AND answered_at>=?5)<?6`)
-    .bind(id,choice,ctx.now,item,ctx.now-86400000,LIMITS.writeDay.max).run();
+    .bind(id,choice,ctx.now,item,ctx.now-86400000,LIMITS.writeDay.max,OPEN_CONSENT_VERSION).run();
   if (!result.meta.changes) throw new HttpError(409,"already_done");
   return json({ok:true});
 }

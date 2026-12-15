@@ -1,3 +1,4 @@
+import { TERMS_VERSION } from "../shared/terms";
 import { RANKING_MAPPING_VERSION, RANKING_TIE, type RankingPair, type RankingQueue, type Side } from "../shared/synth_realism";
 import { RANKING_EXPORT_FILE, RANKING_EXPORT_SQL, rankingExport, type RankingRow } from "../tasks/synth_realism/ranking-export";
 import type { BatchRecord } from "../tasks/types";
@@ -59,14 +60,14 @@ export async function rankChoice(db: D1Database, batch: string, reviewer: string
   const swapped = (await rankingSwap(batch, reviewer, position)) ^ Number(body.left_asset === assetOrder[1]);
   const tieAvailable = choice === RANKING_TIE || body.tie_available === true ? 1 : 0;
   // The prefix and revision predicates are in the write, so a retry or stale tab cannot answer a different pair.
-  await db.prepare(`INSERT INTO synth_ranking_answers (batch_id,reviewer_id,position,revision,choice,swapped,latency_ms,chosen_at,tie_available,mapping_version)
-    SELECT ?1,?2,?3,?4+1,?5,?6,?7,?8,?9,?10
+  await db.prepare(`INSERT INTO synth_ranking_answers (batch_id,reviewer_id,position,revision,choice,swapped,latency_ms,chosen_at,tie_available,mapping_version,consent_version)
+    SELECT ?1,?2,?3,?4+1,?5,?6,?7,?8,?9,?10,'${TERMS_VERSION}'
     WHERE ?3=(${completedSql})+1 AND ?4=COALESCE((${revisionSql} ?3),0)
       AND EXISTS (SELECT 1 FROM synth_ranking_pairs WHERE batch_id=?1 AND position=?3)
       AND EXISTS (SELECT 1 FROM batches WHERE id=?1 AND status='open')
     ON CONFLICT(batch_id,reviewer_id,position) DO UPDATE SET revision=excluded.revision, choice=excluded.choice,
       latency_ms=excluded.latency_ms, chosen_at=excluded.chosen_at, swapped=excluded.swapped,
-      tie_available=excluded.tie_available, mapping_version=excluded.mapping_version`)
+      tie_available=excluded.tie_available, mapping_version=excluded.mapping_version, consent_version=excluded.consent_version`)
     .bind(batch, reviewer, position, revision, choice, swapped, latency_ms, now, tieAvailable, mapping).run();
   return rankingState(db, batch, reviewer);
 }

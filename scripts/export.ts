@@ -24,15 +24,17 @@ import { TRIAGE_PLANTS_SQL, toTriagePlant } from "../src/tasks/line_verify/triag
 import { ADDED_LINES_SQL, PAGE_CHECKS_SQL, TRIAGE_PAGES_SQL, toTriagePages, type AddedLineRow, type PageCheckRow, type TriagePageRow } from "../src/tasks/line_verify/pagerecords";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { buildExport, formatJson } from "../src/tasks/export";
-import { goldProposalIds, publicFiles } from "../src/tasks/public_export";
+import { createHash } from "node:crypto";
+import { buildExport, formatJson, type ExportInput } from "../src/tasks/export";
+import { assertPublicTrain, goldProposalIds, publicFiles } from "../src/tasks/public_export";
 import { CONSENSUS_EXPORT_SQL, EXPORT_SQL, PHIST_GOLD_EXPORT_SQL, POINTED_DROPS_SQL, VERIFY_VOTES_SQL, toPointedDrop, type PointedDropRow, toBatch, toCredit, toDecision, toProposal, toVerifyVote, type BatchRow, type CreditRow, type DecisionRow, type ProposalRow, type VerifyVoteRow } from "../src/tasks/rows";
 import { parseArgs, str, target } from "./lib/args";
-import { inline } from "./lib/sql";
+import { inline, lit } from "./lib/sql";
 import { d1Query } from "./lib/wrangler";
 
 function main(): void {
   const { flags } = parseArgs(process.argv.slice(2));
+  if (flags.public!==undefined && flags.public!==true) throw new Error("Use --public without a value");
   const batchId = str(flags, "batch");
   const t = target(flags);
   const out = resolve(str(flags, "out", "out"));
@@ -42,6 +44,7 @@ function main(): void {
   if (batchRow.restricted_reference === 1 || restrictedStaticDirectory(batchId)) {
     throw new Error("protected reference exports require the authenticated Admin route");
   }
+  if (flags.public === true) assertPublicTrain(JSON.parse(batchRow.source_json));
   if (batchRow.task_type === PAGE_PASTE_TRAIN) {
     if (flags.public === true) throw new Error("page-paste training exports require the private export path");
     const batch = toBatch(batchRow);
@@ -67,11 +70,12 @@ function main(): void {
     return;
   }
   const proposals = one<ProposalRow>(EXPORT_SQL.proposals).map(toProposal);
-  const result = buildExport({
+  const decisions = one<DecisionRow>(EXPORT_SQL.decisions).map(toDecision);
+  const input:ExportInput = {
     batch: toBatch(batchRow),
     proposals,
-    decisions: one<DecisionRow>(EXPORT_SQL.decisions).map(toDecision),
-    credits: one<CreditRow>(EXPORT_SQL.credits).map(toCredit),
+    decisions,
+    credits: flags.public === true ? [] : one<CreditRow>(EXPORT_SQL.credits).map(toCredit),
     ...(batchRow.task_type === "line_verify"
       ? {
           pointedDrops: one<PointedDropRow>(POINTED_DROPS_SQL).map(toPointedDrop),
@@ -98,10 +102,25 @@ function main(): void {
           }
         : {}),
     exportedAt: new Date().toISOString(),
-  });
+  };
+  const receipts=new Map<string,string>();
+  if (flags.public === true) {
+    assertPublicTrain(proposals);
+    const [versions]=d1Query<{id:string;consent_version:string}>(t,`SELECT c.id,c.consent_version FROM decision_consent c
+      JOIN decisions d ON d.id=c.id JOIN proposals p ON p.id=d.proposal_id WHERE p.batch_id=${lit(batchId)} ORDER BY c.id`);
+    for (const row of versions??[]) receipts.set(row.id,row.consent_version);
+    if (decisions.some(d=>!receipts.has(d.id) || receipts.get(d.id)==="pending-consent"))
+      throw new Error("Unconfirmed CC0 decision in batch");
+    const snapshot = createHash("sha256").update(JSON.stringify([{...input,exportedAt:null},versions])).digest("hex");
+    if (!d1Query(t,`SELECT 1 FROM public_batch_clearances WHERE batch_id=${lit(batchId)}
+        AND snapshot_sha256=${lit(snapshot)} AND split='train' AND privacy='no_identities' AND material='public'`)[0]?.length) {
+      throw new Error("No public TRAIN and privacy clearance for snapshot " + snapshot);
+    }
+  }
+  const result=buildExport(input);
   if (result.problems.length) throw new Error(`the export does not validate:\n  ${result.problems.slice(0, 20).join("\n  ")}`);
   mkdirSync(out, { recursive: true });
-  const files = flags.public === true ? publicFiles(result.decisionsFile, result.ledgerFile, goldProposalIds(proposals)) : [result.decisionsFile, result.ledgerFile, ...result.extraFiles];
+  const files = flags.public === true ? publicFiles(result.decisionsFile, result.ledgerFile, goldProposalIds(proposals),receipts) : [result.decisionsFile, result.ledgerFile, ...result.extraFiles];
   for (const f of files) writeFileSync(join(out, f.fileName), formatJson(f.content));
   console.log(JSON.stringify({ batch: batchId, target: t, out, public: flags.public === true, files: files.map((f) => f.fileName), counts: result.counts }, null, 2));
 }

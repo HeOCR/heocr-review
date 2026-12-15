@@ -1,3 +1,4 @@
+import { TERMS_VERSION } from "../shared/terms";
 import { MACHINE_ACCEPTED } from "./reference-consensus";
 import { ALLOWED_REFERENCE_PROPOSAL, allowedReferencePage, isRestrictedDraftVerification, protectedReferenceBatchSql } from "../tasks/restricted_reference";
 import { referenceImage, RESTRICTED_MEDIA_PATH } from "./restricted_reference";
@@ -127,8 +128,8 @@ export async function pageItem(db: D1Database, batchId: string, itemId: number):
 /** Record the first check only if the same page-readiness predicate used by the queue still holds. */
 export async function recordInitialPageCheck(db: D1Database, batch: BatchRecord, itemId: number, reviewerId: string, answer: "complete" | "missing_lines", nowIso: string): Promise<boolean> {
   const res = await db
-    .prepare(`INSERT INTO page_checks (id, batch_id, item_id, reviewer_id, answer, created_at, decided_on)
-      SELECT ?4, ?1, i.id, ?2, ?5, ?6, ?7 ${toCheck(isRestrictedDraftVerification(batch))} AND i.id = ?3`)
+    .prepare(`INSERT INTO page_checks (id, batch_id, item_id, reviewer_id, answer, created_at, decided_on, consent_version)
+      SELECT ?4, ?1, i.id, ?2, ?5, ?6, ?7, '${TERMS_VERSION}' ${toCheck(isRestrictedDraftVerification(batch))} AND i.id = ?3`)
     .bind(batch.id, reviewerId, itemId, randomId("pc-"), answer, nowIso, nowIso.slice(0, 10))
     .run();
   return (res.meta.changes ?? 0) > 0;
@@ -142,8 +143,8 @@ export async function recordPageCheck(db: D1Database, batchId: string, itemId: n
         AND (NOT ${protectedReferenceBatchSql("?1")} OR EXISTS (SELECT 1 FROM page_added_lines a
           WHERE a.batch_id=?1 AND a.item_id=?2 AND a.reviewer_id=?3 AND a.removed_at IS NULL))`)
       .bind(batchId, itemId, reviewerId, nowIso),
-    db.prepare(`INSERT INTO page_checks (id, batch_id, item_id, reviewer_id, answer, created_at, decided_on)
-      SELECT ?6, ?1, ?2, ?3, 'lines_added', ?4, ?5 FROM page_checks prev
+    db.prepare(`INSERT INTO page_checks (id, batch_id, item_id, reviewer_id, answer, created_at, decided_on, consent_version)
+      SELECT ?6, ?1, ?2, ?3, 'lines_added', ?4, ?5, '${TERMS_VERSION}' FROM page_checks prev
       WHERE prev.batch_id=?1 AND prev.item_id=?2 AND prev.reviewer_id=?3
         AND prev.answer='missing_lines' AND prev.superseded_at=?4
         AND NOT EXISTS (SELECT 1 FROM page_checks current
@@ -178,8 +179,8 @@ export function normalizeAdded(value: unknown, text: unknown): { ok: true; value
 export async function addLine(db: D1Database, batchId: string, itemId: number, reviewerId: string, box: number[], value: "typed" | "unreadable", text: string | null, nowIso: string): Promise<string | null> {
   const id = randomId("pl-");
   const result = await db
-    .prepare(`INSERT INTO page_added_lines (id, batch_id, item_id, reviewer_id, box_json, text, value, created_at, decided_on)
-      SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9 WHERE EXISTS (
+    .prepare(`INSERT INTO page_added_lines (id, batch_id, item_id, reviewer_id, box_json, text, value, created_at, decided_on, consent_version)
+      SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, '${TERMS_VERSION}' WHERE EXISTS (
         SELECT 1 FROM page_checks c WHERE c.batch_id=?2 AND c.item_id=?3 AND c.reviewer_id=?4
           AND c.superseded_at IS NULL AND c.answer='missing_lines')`)
     .bind(id, batchId, itemId, reviewerId, JSON.stringify(box), text, value, nowIso, nowIso.slice(0, 10))

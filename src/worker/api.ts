@@ -169,10 +169,18 @@ export async function acceptOpenConsent(ctx: Ctx): Promise<Response> {
   const {version,language,copySha256,accept} = await readJson(ctx.request);
   if (accept !== true || (language !== "he" && language !== "en")) throw new HttpError(400,"consent_required");
   if (version !== OPEN_CONSENT_VERSION || copySha256 !== openConsentHash(language)) throw new HttpError(409,"terms_changed");
-  await ctx.env.DB.prepare(`INSERT INTO open_contribution_consents (reviewer_id,version,language,copy_sha256,accepted_at)
+  // The same explicit dedication covers the ordinary review and public task routes.
+  await ctx.env.DB.batch([
+    ctx.env.DB.prepare(`INSERT INTO open_contribution_consents (reviewer_id,version,language,copy_sha256,accepted_at)
     VALUES (?1,?2,?3,?4,?5) ON CONFLICT(reviewer_id,version) DO NOTHING`)
-    .bind(reviewer.id,version,language,copySha256,ctx.now).run();
-  return json(await meFor(ctx,reviewer));
+      .bind(reviewer.id,version,language,copySha256,ctx.now),
+    ctx.env.DB.prepare(`UPDATE reviewers SET terms_version=?2, terms_accepted_at=?3
+      WHERE id=?1 AND terms_version IS NOT ?2`).bind(reviewer.id,TERMS_VERSION,iso(ctx.now)),
+    ctx.env.DB.prepare(`UPDATE contributor_enrolments SET assent_version=?2,assent_sha256=?3,assent_at=?4
+      WHERE writer_account=?1 AND open_contribution=1 AND withdrawn_at IS NULL AND assent_version IS NOT ?2`)
+      .bind(reviewer.id,version+":cc0_open",copySha256,iso(ctx.now)),
+  ]);
+  return json(await meFor(ctx,(await getReviewer(ctx.env.DB,reviewer.id))!));
 }
 
 /** Accept the contribution terms (and optionally opt in to a credit name). */

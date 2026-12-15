@@ -27,6 +27,8 @@ for (const lang of ["he","en"]) test("public task discovery and correction in "+
   });
   await page.reload();
   await expect(page.getByText("Example credit · CC BY 4.0")).toBeVisible();
+  await expect(page.locator(".task-dedication")).toHaveText(lang==="he" ?
+    "התשובות שלך משוחררות לנחלת הכלל (CC0)" : "Your answers are dedicated to the public domain (CC0)");
   await expect(page.locator(".stream-task textarea")).toHaveValue("עלה");
   await page.locator(".stream-task .rc-chip").last().click();
   await expect(page.locator(".stream-task textarea")).toHaveValue("עץ");

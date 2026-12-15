@@ -31,15 +31,25 @@ function main() {
   }
   const [owners]=d1Query<{reviewer_id:string}>(t,"SELECT reviewer_id FROM review_owner_accounts");
   const ownerIds=new Set(owners?.map(row=>row.reviewer_id));
-  const label=(id:string)=>({owner_answer:ownerIds.has(id),allowed_use:meta.review_split==="dev"?"labels_only":"train"});
+
   const [items] = d1Query<{ item_id: string; unit: "glyph" | "line"; sha256: string; meta_json: string }>(t,
     `SELECT item_id, unit, sha256, meta_json FROM hw_rating_items WHERE session_id=${lit(session)} ORDER BY item_id`);
   const exportedAt = new Date().toISOString();
-  const [qualityRows] = d1Query<QualityAnswer>(t, `SELECT a.rater_id,t.item_a,t.item_b,t.prompt,t.reference_text,
+  type Evidence=QualityAnswer & {position:number;consent_version:string;note_consent_version:string;dedication:string|null};
+  const [qualityRows] = d1Query<Evidence>(t, `SELECT a.rater_id,t.item_a,t.item_b,t.prompt,t.reference_text,
+    a.position,a.consent_version,a.note_consent_version,o.dedication,
     a.value,a.reference_wrong,a.skipped,a.answered_at,d.dropped_at FROM hw_rating_answers a
     JOIN hw_rating_trials t ON t.session_id=a.session_id AND t.position=a.position
+    LEFT JOIN owner_cc0_ratings o ON o.session_id=a.session_id AND o.position=a.position AND o.rater_id=a.rater_id
     LEFT JOIN hw_rater_drops d ON d.rater_id=a.rater_id
     WHERE a.session_id=${lit(session)} AND (a.answered_at IS NOT NULL OR a.note IS NOT NULL) ORDER BY a.rater_id,a.position`);
+  const evidence=new Map(qualityRows?.map(row=>[row.rater_id+":"+row.position,row]));
+  const label=(id:string,position:number,note=false)=>{
+    const row=evidence.get(id+":"+position);
+    return {owner_answer:ownerIds.has(id),owner_dedication:row?.dedication??null,
+      consent_version:(note?row?.note_consent_version:row?.consent_version)??"pending-consent",
+      allowed_use:meta.review_split==="dev"?"labels_only":"train"};
+  };
   const rater_quality = raterQuality(qualityRows ?? []);
   const dropped = new Set(rater_quality.filter(row => row.dropped).map(row => row.rater));
   if (meta.mode === "rating") {
@@ -47,16 +57,16 @@ function main() {
     const [rows] = d1Query<HwExportRow>(t, inline(includeNotes ? HW_EXPORT_WITH_NOTES_SQL : HW_EXPORT_SQL, session));
     const [batches] = d1Query<HwBatchRow>(t, inline(HW_BATCHES_SQL, session));
     const ratings = hwExport(meta, rows ?? [], items ?? [], exportedAt, batches ?? [], includeNotes);
-    writePrivate(out,{...ratings,rater_quality,answers:ratings.answers.map(a => ({...a,...label(a.rater),rater_dropped:dropped.has(a.rater)})),
-      ...(ratings.notes ? {notes:ratings.notes.map(n => ({...n,...label(n.rater),rater_dropped:dropped.has(n.rater)}))} : {})});
+    writePrivate(out,{...ratings,rater_quality,answers:ratings.answers.map(a => ({...a,...label(a.rater,a.position),rater_dropped:dropped.has(a.rater)})),
+      ...(ratings.notes ? {notes:ratings.notes.map(n => ({...n,...label(n.rater,n.position,true),rater_dropped:dropped.has(n.rater)}))} : {})});
     console.log(`${out}: ${ratings.answers.length} answers by ${ratings.raters.length} rater(s) on ${meta.trials} trials`);
     return;
   }
   const [rows] = d1Query<OcrExportRow>(t, inline(OCR_EXPORT_SQL, session));
   const data = ocrReviewExport(meta.mode, meta, rows ?? [], items ?? [], exportedAt);
   if (correctionsOut) writePrivate(correctionsOut, devReferenceCorrections(meta, rows ?? [], items ?? [], exportedAt));
-  writePrivate(out,{...data,rater_quality,judgments:data.judgments.map(a => ({...a,...label(a.reviewer),rater_dropped:dropped.has(a.reviewer)})),
-    notes:data.notes.map(n => ({...n,...label(n.reviewer),rater_dropped:dropped.has(n.reviewer)}))});
+  writePrivate(out,{...data,rater_quality,judgments:data.judgments.map(a => ({...a,...label(a.reviewer,a.position),rater_dropped:dropped.has(a.reviewer)})),
+    notes:data.notes.map(n => ({...n,...label(n.reviewer,n.position,true),rater_dropped:dropped.has(n.reviewer)}))});
   console.log(`${out}: ${data.judgments.length} judgments, ${data.skipped} skips and ${data.notes.length} notes on ${meta.trials} trials`);
 }
 

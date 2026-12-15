@@ -25,7 +25,7 @@ async function seed() {
   }
   await env.DB.batch([
     env.DB.prepare("INSERT INTO public_task_rounds(id,manifest_sha256,bundle_sha256,total) VALUES ('invented',?,?,2)").bind(id,key),
-    env.DB.prepare("INSERT INTO public_task_items(id,round_id,kind,media,prompt) VALUES (?,'invented','verify',?,'עץ')").bind(id,media),
+    env.DB.prepare("INSERT INTO public_task_items(id,round_id,kind,media,prompt,origin) VALUES (?,'invented','verify',?,'עץ','synthetic')").bind(id,media),
     env.DB.prepare("INSERT INTO public_task_items(id,round_id,kind,media,prompt,gold) VALUES (?,'invented','verify',?,'גן','yes')").bind(key,media),
   ]);
   await env.DB.prepare("UPDATE public_task_rounds SET public=0,admission_sha256=?").bind(key).run();
@@ -96,7 +96,7 @@ it("does not count skips, and leaves a three-way disagreement unresolved",async(
   expect((await vote(a.c,await ordinary(a.c),null)).status).toBe(200);
   expect(await draw(a.c)).toBeNull();
   for (const [who,text] of [["one","א"],["two","ב"],["three","ג"]] as const) {
-    await env.DB.prepare("INSERT INTO public_task_votes VALUES (?,?,?,1)").bind(id,who,text).run();
+    await env.DB.prepare("INSERT INTO public_task_votes(item,rater_id,answer,answered_at) VALUES (?,?,?,1)").bind(id,who,text).run();
   }
   expect(await env.DB.prepare("SELECT consensus,votes FROM public_task_results WHERE item=?").bind(id).first())
     .toEqual({votes:3,consensus:null});
@@ -126,7 +126,30 @@ it("publishes only the screened positions of an owner round, credits the item, a
   expect(task.attribution).toBe("sample credit");
   expect((await vote(r.c,task,"4")).status).toBe(200);
   expect(await env.DB.prepare("SELECT positions,owner_answer,allowed_use FROM public_task_export WHERE item=?").bind(taskId).first())
-    .toEqual({positions:"[1]",owner_answer:1,allowed_use:"labels_only"});
+    .toBeNull();
   await env.DB.prepare("UPDATE hw_rating_sessions SET status='closed' WHERE id='hw-r15-demo'").run();
   expect(await (await request(r.c,path)).json()).toEqual({tasks:[]});
+});
+
+it("requires a fresh receipt on the first new answer and never upgrades an old answer",async()=>{
+  await seed();await open();
+  const {c,who}=await person("repeat");
+  const card=await ordinary(c);
+  const old="2026-12-14-v1";
+  const hash="e8e7f74ef49af229d270a2661304a8e9da3ca034f4bb14773077ebc7faaa5731";
+  await env.DB.batch([
+    env.DB.prepare("UPDATE open_contribution_consents SET version=?,copy_sha256=? WHERE reviewer_id=?").bind(old,hash,who),
+    env.DB.prepare("INSERT INTO public_task_votes(item,rater_id,answer,answered_at) VALUES (?,'rv_99999999','no',1)").bind(id),
+    env.DB.prepare("INSERT INTO review_owner_accounts VALUES (?)").bind(who),
+  ]);
+  expect((await vote(c,card,"yes")).status).toBe(404);
+  expect((await request(c,"/api/me/open-consent",{...opt,version:old,copySha256:hash})).status).toBe(409);
+  expect(await env.DB.prepare("SELECT 1 FROM public_task_votes WHERE item=? AND rater_id=?").bind(id,who).first()).toBeNull();
+  expect((await request(c,"/api/me/open-consent",opt)).status).toBe(200);
+  expect((await vote(c,card,"yes")).status).toBe(200);
+  expect(await env.DB.prepare("SELECT consent_version FROM public_task_votes WHERE item=? AND rater_id='rv_99999999'").bind(id).first("consent_version")).toBe("pending-consent");
+  const result=await env.DB.prepare("SELECT consent_version,licence,owner_dedication FROM public_task_export WHERE item=?").bind(id).all();
+  expect(result.results).toEqual([{consent_version:OPEN_CONSENT_VERSION,licence:"CC0-1.0",owner_dedication:"owner-cc0-2026-12-15"}]);
+  await env.DB.prepare("UPDATE public_task_rounds SET public=0").run();
+  expect(await env.DB.prepare("SELECT 1 FROM public_task_export WHERE item=?").bind(id).first()).toBeNull();
 });

@@ -7,7 +7,7 @@ import { PAGE_PASTE_TRAIN } from "../shared/page_paste_train";
 import { SYNTH_REALISM } from "../shared/synth_realism";
 import type { BatchSummary, ConfigResponse, MeResponse, ProposalView } from "../shared/api";
 import { ApiFailure, get, post } from "./api";
-import { OPEN_CONSENT, OPEN_CONSENT_VERSION, openConsentHash } from "../shared/open-contribution";
+import { TASK_DEDICATION, OPEN_CONSENT, OPEN_CONSENT_VERSION, openConsentHash } from "../shared/open-contribution";
 import { h, mount } from "./dom";
 import { lang, t } from "./i18n";
 import { icon, mark, type IconName } from "./icons";
@@ -30,6 +30,8 @@ import { rcHomeView, rcPageView, rcRoundView } from "./views/ref-correct";
 import { termsView } from "./views/terms";
 
 const app = document.getElementById("app")!;
+const dedication = h("div", {class:"task-dedication",hidden:true});
+app.before(dedication);
 const nav = document.getElementById("nav")!;
 const top = document.querySelector<HTMLElement>(".top")!;
 const foot = document.getElementById("foot")!;
@@ -85,6 +87,8 @@ function show(look: Look, ...nodes: Node[]): void {
     app.removeAttribute("dir");
     setWhere(null);
   }
+  dedication.hidden = !me || !(me.termsCurrent || me.openConsentCurrent);
+  dedication.textContent = TASK_DEDICATION[lang()];
   mount(app, ...nodes);
   window.scrollTo(0, 0);
 }
@@ -257,6 +261,8 @@ async function route(): Promise<void> {
   if (hash === "settings" || hash === "contributor/settings") return show("doc", settingsView(me, viewPrefs(), {
     changed: (next) => ((me = next), renderNav()), prefsChanged: (next) => setPrefs(next, false), signedOut,
   }, contributor));
+  if (contributor && config.openContribution && !me.contributorWriter && !me.openConsentCurrent)
+    return show("doc", openConsentView());
   if (contributor) return show("doc", contributorView(me.reviewerId, config.contributorEnabled === true, signedOut));
   if (config.openContribution && publicRoute(hash)) {
     const [kind="",round]=hash.slice(5).split("/");
@@ -284,6 +290,7 @@ async function route(): Promise<void> {
     if (!me.openConsentCurrent) return show("doc", openConsentView());
     return show("doc", ...openTaskPicker());
   }
+  if (config.openContribution && !me.openConsentCurrent) return show("doc", openConsentView());
   if (!me.termsCurrent) {
     return show("doc", termsView(me, (next) => signedIn(next)));
   }

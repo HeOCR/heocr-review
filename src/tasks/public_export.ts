@@ -13,6 +13,7 @@
  *
  * The private export (scripts/export.ts without --public) keeps all of it for eval's restricted ingest.
  */
+import { CONTRIBUTION_LICENCES } from "./export";
 import type { ExportFile, ProposalRecord } from "./types";
 
 /** Keys that never appear, at any depth, in a public file. */
@@ -33,10 +34,28 @@ export const PUBLIC_FORBIDDEN_KEYS = [
   "accuracy",
   "hit",
   "pointed_book_drops",
+  "credits",
+  "display_name",
+  "email",
+  "login",
+  "provider",
+  "identity_tag",
 ] as const;
 const FORBIDDEN = new Set<string>(PUBLIC_FORBIDDEN_KEYS);
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** An operator attestation cannot override an explicit non-TRAIN marker. */
+export function assertPublicTrain(source:unknown):void {
+  if (Array.isArray(source)) return source.forEach(assertPublicTrain);
+  if (!isObj(source)) return;
+  for (const [key,value] of Object.entries(source)) {
+    if ((/^(?:split|partition|dataset_split)$/i.test(key) && value!=="train" && value!=="TRAIN") ||
+        (/^(?:test|dev|held_?out|sealed|protected|private|identities|contains_pii|restricted_reference)$/i.test(key) &&
+          value!==false && value!==0 && value!==null)) throw new Error("Excluded source in public export");
+    assertPublicTrain(value);
+  }
+}
 
 /** The external ids of the gold (check) lines among a batch's proposals. */
 export function goldProposalIds(proposals: ProposalRecord[]): Set<string> {
@@ -62,10 +81,20 @@ export function publicDecisions(content: unknown): unknown {
 }
 
 /** The public copy of a ledger: the gold lines' proposals dropped, then every forbidden key. */
-export function publicLedger(content: unknown, gold: Set<string>): unknown {
+export function publicLedger(content: unknown, gold: Set<string>, receipts?:ReadonlyMap<string,string>): unknown {
   if (!isObj(content)) return strip(content);
   const c: Record<string, unknown> = { ...content };
-  if (Array.isArray(c.proposals)) c.proposals = c.proposals.filter((p) => !(isObj(p) && gold.has(String(p.proposal_id))));
+  c.licence = "CC0-1.0";
+  if (Array.isArray(c.proposals)) c.proposals = c.proposals
+    .filter((p) => !(isObj(p) && gold.has(String(p.proposal_id))))
+    .map(p => isObj(p) && Array.isArray(p.decisions) ? {...p,decisions:p.decisions.map(d => {
+      if (!isObj(d)) throw new Error("Invalid public decision");
+      const version=receipts ? receipts.get(String(d.decision_id)) : d.terms_version;
+      if (typeof version!=="string" || (CONTRIBUTION_LICENCES[version]!=="CC0-1.0" &&
+          !(receipts && ["owner-cc0-2026-11-12","owner-cc0-2026-12-15"].includes(version))))
+        throw new Error("Missing CC0 receipt for public decision");
+      return {...d,licence:"CC0-1.0",consent_version:version};
+    })} : p);
   return strip(c);
 }
 
@@ -95,10 +124,10 @@ export function publicProblems(content: unknown, gold: Set<string> = new Set()):
 }
 
 /** Both public files, checked; throws if anything forbidden is left. Same file names with `.public` before `.json`. */
-export function publicFiles(decisionsFile: ExportFile, ledgerFile: ExportFile, gold: Set<string>): ExportFile[] {
+export function publicFiles(decisionsFile: ExportFile, ledgerFile: ExportFile, gold: Set<string>, receipts?:ReadonlyMap<string,string>): ExportFile[] {
   const files = [
     { fileName: decisionsFile.fileName.replace(/\.json$/, ".public.json"), content: publicDecisions(decisionsFile.content) },
-    { fileName: ledgerFile.fileName.replace(/\.json$/, ".public.json"), content: publicLedger(ledgerFile.content, gold) },
+    { fileName: ledgerFile.fileName.replace(/\.json$/, ".public.json"), content: publicLedger(ledgerFile.content, gold, receipts) },
   ];
   for (const f of files) {
     const problems = publicProblems(f.content, gold);

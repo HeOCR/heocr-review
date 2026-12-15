@@ -94,8 +94,8 @@ export async function prepareTasks(dir:string,pin:string,receipt:string,receiptP
       }
       media.push(slice);
     }
-    const values=[id,round,kind,JSON.stringify(media),prompt,variant,gold,attribution,JSON.stringify(positions)].map(lit).join(",");
-    statements.push(`INSERT INTO public_task_items(id,round_id,kind,media,prompt,variant,gold,attribution,positions) VALUES (${values});`);
+    const values=[id,round,kind,JSON.stringify(media),prompt,variant,gold,attribution,JSON.stringify(positions),origin].map(lit).join(",");
+    statements.push(`INSERT INTO public_task_items(id,round_id,kind,media,prompt,variant,gold,attribution,positions,origin) VALUES (${values});`);
   }
   if (Object.keys(proof.items).length!==slices.size || (!controls && !parent) || controls===manifest.items.length) {
     throw new Error("need exact image coverage, tasks and hidden controls");

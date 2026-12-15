@@ -101,11 +101,28 @@ async function assignedFormWriters(ctx: Ctx, plans: Manifest[], actor: string, r
   return checked.filter(assignment => !assignment.conflict);
 }
 
+// Assigned line checks keep the existing age-appropriate guardian and writer gates.
+// Only the answers are dedicated. The underlying page retains its original rights.
+export async function linePolicy(policy:Manifest["policy"]) {
+  const extend = async (copy:typeof policy.assent) => {
+    const withNotice = async (language:Language) => {
+      const text = copy[language].text + "\n" + (language==="he"
+        ? "כל התשובות לבדיקת שורות, התיוגים, התמלולים והתיקונים משוחררים לנחלת הכלל לפי CC0 1.0."
+        : "All line-check answers, labels, transcriptions and corrections are dedicated to the public domain under CC0 1.0.");
+      return {text,sha256:await hash(text)};
+    };
+    return {he:await withNotice("he"),en:await withNotice("en")};
+  };
+  return {...policy,version:policy.version+"-cc0-2026-12-15-v2",
+    guardian:await extend(policy.guardian),assent:await extend(policy.assent)};
+}
+
 async function writerAccess(ctx: Ctx, actor: string, writer: Writer, manifest: Manifest,
     selfPin: string | null, familyStaff: boolean): Promise<Access> {
   const row = await ctx.env.DB.prepare(`SELECT ${enrollmentFields} FROM contributor_enrolments WHERE writer_id=?`)
     .bind(writer.id).first<Enrolment>();
   if (row ? !owner(row, writer) : selfPin) throw gone();
+  if (writer.tasks.some(t=>t.kind==="line")) manifest={...manifest,policy:await linePolicy(manifest.policy)};
   return {ctx, manifest, actor, writer, role: writer.writerAccount === actor ? "writer" : "guardian", row,
     selfPin, familyStaff};
 }
