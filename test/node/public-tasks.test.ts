@@ -79,6 +79,9 @@ it("requires a screened TRAIN disagreement crop and excludes holdout units befor
       return prepareTasks(dir,sha(body),receipt,sha(proof));
     }
     expect((await check({})).controls).toBe(1);
+    const printed="דּוּ־שיח עם יו״ר הוועדה – סעיף ג׳ — סיכום";
+    const prepared=await check({prompt:printed});
+    expect(prepared.statements.join("")).toContain(printed);
     for(const fields of [{reason:"align"},{reason:"no_box"},{split:"dev"},{unit_split:"test"},{page_split:"dev"},
       {page_split:undefined},{pmod_holdout:true},{pmod_holdout:undefined},{tags:["pmod_holdout"]},{tags:undefined},
       {identity_free:false},{crop_only:false},{kind:"transcribe"}]) {

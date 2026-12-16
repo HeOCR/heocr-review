@@ -45,3 +45,19 @@ Legacy `npm run export -- --batch BATCH --public` retains the consumer schema. T
 Use session IDs starting with `plenary-lines-` for the pilot and subsequent batches of public plenary transcript corrections. The hub links to `/app/#task/correct/plenary` only while the volunteer has outstanding lines. Anonymous discovery shows the aggregate remaining count. The correction screen presents a single cropped line, its transcript and an alternative OCR reading. The volunteer can confirm the transcript, select the reading, edit either or skip. The same consensus and CC0 rules apply as for other corrections.
 
 Use the source custodian’s screened crop archive. Check the unit tags and the page split at source, and screen the image and both suggestions for identifying details. Never include a full page. Preserve the source row mapping privately with the manifest. Each non-control entry needs `kind: correct`, `reason: label_disagrees`, `origin: train_pd`, explicit `train` values for `split`, `unit_split` and `page_split`, `pmod_holdout: false`, a `tags` array free of that tag, and both `identity_free` and `crop_only` set to true. Only separate synthetic verification controls may accompany these entries. The exact admission procedure above covers the entire bundle, controls included.
+
+### Plenary pilot and batch A
+
+Use the corrected transcript archive for every new selection. The original archive supplies the PNGs. Both inputs stay in private storage. With Python 3.11 or later, prepare the source in a new private work directory.
+
+```sh
+umask 077
+python3 -I scripts/prepare-plenary-labels.py \
+  --images "$INPUT/plenary-label-disagrees-crops.tar" \
+  --marks "$INPUT/plenary-label-disagrees-crops-marks.tar" \
+  --output "$WORK/crops.jsonl"
+```
+
+The script checks both archive digests and all row mappings, then writes the corrected JSONL verbatim. Use its `doc_text` as the prompt, `id` as `source_row` and `crop_sha256` to select the original PNG. Keep ־ ״ ׳ – — and any pointing exactly as supplied. Keep this source file out of public bundles. Selection, privacy screening and admission still apply.
+
+To check an existing selection, add `--check-manifest "$DIR/manifest.json"` and use a fresh output path. The check ignores synthetic verification controls and fails on stale prompts or changed crop mappings. It leaves manifests, admissions, task IDs and votes untouched. If a pending selection differs, rebuild it from the corrected input and obtain admission for the new digest before import.
