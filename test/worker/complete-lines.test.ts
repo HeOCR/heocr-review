@@ -58,6 +58,9 @@ it("uses the owner account, not the admin role, for discovery, bytes and CC0 ans
   expect((await request(admin,path+"/answer",answer)).status).toBe(404);
   await env.DB.prepare("UPDATE line_pages SET hints=? WHERE id=?").bind(JSON.stringify({expected:1,sources:[],checkCount:true}),id).run();
   expect((await request(owner,path+"/answer",answer)).status).toBe(400);
+  await env.DB.prepare("UPDATE line_pages SET hints=json_set(hints,'$.recapture',json('true')) WHERE id=?").bind(id).run();
+  expect((await request(owner,path+"/answer",{...answer,countConfirmed:true})).status).toBe(409);
+  await env.DB.prepare("UPDATE line_pages SET hints=json_remove(hints,'$.recapture') WHERE id=?").bind(id).run();
   const image=await request(owner,path+"/image");
   expect(image.status).toBe(200);expect(image.headers.get("cache-control")).toContain("no-store");
   expect((await request(owner,path+"/answer",{...answer,corners:[],countConfirmed:true})).status).toBe(400);

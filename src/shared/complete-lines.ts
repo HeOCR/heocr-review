@@ -3,7 +3,14 @@ export type Point = [number,number];
 export type Quad = [Point,Point,Point,Point];
 export interface PageLine { source:number|null; box:Quad; text:string }
 export interface Revision { corners:Quad; lines:PageLine[] }
-export interface LineHints { expected:number; checkCount:boolean; sources:("extracted"|"proposal"|"projection")[] }
+export interface LineHints {
+  expected:number; checkCount:boolean; sources:("extracted"|"proposal"|"projection")[];
+  /** Owner-only context. These previously accepted boxes never enter the revision. */
+  done?:Quad[];
+  reasons?:("cer"|"ref_order_unresolved"|"off_capture"|"edge_clip")[];
+  outside?:number;
+  recapture?:boolean;
+}
 export interface LinePage extends Revision { id:string; width:number; height:number; hints?:LineHints }
 export const frame = (w:number,h:number):Quad => [[0,0],[w,0],[w,h],[0,h]];
 export const lineObject = (pin:string) => "complete-lines/v1/"+pin;

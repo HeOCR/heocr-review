@@ -6,7 +6,7 @@ for(const lang of ["he","en"]) test("complete a page in "+lang,async({page})=>{
   const mobile=lang==="he";
   const stream=mobile?"owner":"public";
   await page.setViewportSize({width:mobile?360:1150,height:900});
-  const id="a".repeat(64),initial={id,...(mobile?{hints:{expected:2,checkCount:true,sources:["projection"]}}:{}),width:600,height:800,corners:frame(600,800),
+  const id="a".repeat(64),initial={id,...(mobile?{hints:{expected:2,checkCount:true,sources:["projection"],done:[frame(60,30)],outside:2,reasons:["edge_clip"]}}:{}),width:600,height:800,corners:frame(600,800),
     lines:[{source:0,text:"שורה",box:[[80,130],[490,130],[490,170],[80,170]]}]};
   const png=await sharp(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="600" height="800">'+
     '<rect width="600" height="800" fill="#fff"/><path d="M90 150h380 M110 330h320" stroke="#343965" stroke-width="7"/></svg>')).png().toBuffer();
@@ -27,7 +27,14 @@ for(const lang of ["he","en"]) test("complete a page in "+lang,async({page})=>{
   });
   await page.goto("/app/?lang="+lang+"#tasks");
   await page.locator(mobile?'a[href="#task/lines/owner"]':'a[href="#task/lines"]').click();
-  if(mobile)await expect(page.locator(".lc-list")).toContainText("מצילום אחר");
+  if(mobile) {
+    await expect(page.locator(".lc-list")).toContainText("בדיקת קצוות");
+    await expect(page.getByText(/מחוץ לצילום 2/)).toBeVisible();
+    const toggle=page.getByRole("button",{name:"שורות שאושרו"});
+    await expect(toggle).toHaveAttribute("aria-pressed","true");
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-pressed","false");
+  }
   await expect(page.locator(".lc-input textarea")).toHaveValue("שורה");
   await expect(page.locator(".lc-stage canvas")).toBeVisible();
   const action=(he:string,en:string)=>page.getByRole("button",{name:mobile?he:en,exact:true}).click();

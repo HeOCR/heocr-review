@@ -152,6 +152,13 @@ export async function ratingStream(manifest: HwManifest, pin: string, items: Pre
   return {bytes,bundle,statements};
 }
 
+/** Private review remains available for real controls, OCR checks and the assigned mask editor. */
+export function requireRatingAdmission(manifest: HwManifest, admitted: boolean) {
+  if (!manifest.mode && !admitted && manifest.items.every(i => i.meta?.synthetic === true)) {
+    throw new Error("synthetic ratings require an admitted public TRAIN round");
+  }
+}
+
 async function main() {
   const { flags } = parseArgs(process.argv.slice(2));
   const t = target(flags);
@@ -169,6 +176,7 @@ async function main() {
   let credit:string|null=null;
   let ownerBasis:string|undefined;
   const manifest = parseManifest(JSON.parse(bytes.toString("utf8")),publicAdmission !== null);
+  if (!dry) requireRatingAdmission(manifest, publicAdmission !== null);
   const items = prepare(bundle, manifest);
   if (publicAdmission !== null) {
     const receipt=readFileSync(str(flags,"public-admission"));
@@ -176,7 +184,12 @@ async function main() {
     const origins=new Set(Object.values(JSON.parse(receipt.toString("utf8")).items as Record<string,{origin:string}>).map(i=>i.origin));
     // Mixed rights need a separate operator record. CC BY is never covered by the owner dedication.
     if (origins.size===1) ownerBasis=origins.has("synthetic")?"own":origins.has("train_pd")?"pd":origins.has("train_cc0")?"cc0":undefined;
-    for (const item of items) item.key = publicRatingKey(manifest.session_id,item.sha256,item.contentType)!;
+    for (const item of items) {
+      item.key = publicRatingKey(manifest.session_id,item.sha256,item.contentType)!;
+      // Classify native pair/score rounds from the verified receipt too.
+      if (!manifest.mode && ownerBasis==="own")
+        item.meta=JSON.stringify({...JSON.parse(item.meta),synthetic:true});
+    }
   }
   const stream = publicAdmission ? await ratingStream(manifest,pin,items,publicAdmission,credit) : null;
   const painter = flags["paint-reviewer"] === undefined ? undefined : str(flags, "paint-reviewer");

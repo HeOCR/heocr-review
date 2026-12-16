@@ -46,6 +46,12 @@ export function completeLinesView(owner:boolean,signedOut:()=>void):ReviewScreen
       const {page}=await get<{page:LinePage|null}>(api+"/next"+(after?"?after="+after:""));
       if (!active) return;
       if (!page) return mount(root,heading,h("p",{},tr("אין כרגע עמודים נוספים.","No more pages right now.")),home());
+      if (page.hints?.recapture) {
+        return mount(root,heading,h("p",{role:"status"},tr(
+          "הצילום מטושטש מדי. יש לצלם מחדש. אין להקליד מהשערה.",
+          "This page needs a clearer photo. Skip it without guessing the text.")),
+          btn(tr("דילוג","Skip"),()=>void load(page.id)),home());
+      }
       const image=new Image();
       image.src=api+"/"+page.id+"/image";
       await image.decode();
@@ -107,6 +113,13 @@ function editor(root:HTMLElement,heading:HTMLElement,page:LinePage,image:HTMLIma
   });
   const controls=h("div",{class:"lc-bar"},edit,draw,corners,preview,pan,reset,undo,textOverlay,
     btn(tr("הגדלה +","Zoom +"),()=>resize(1.5)),btn(tr("הקטנה −","Zoom −"),()=>resize(1/1.5)));
+  let showDone=true;
+  if(page.hints?.done?.length) {
+    const toggle=btn(tr("שורות שאושרו","Accepted lines"),()=>{
+      showDone=!showDone;toggle.setAttribute("aria-pressed",String(showDone));paint();
+    });
+    toggle.setAttribute("aria-pressed","true");controls.append(toggle);
+  }
   const input=h("div",{class:"lc-input"},index,field,remove);
   const verified=h("input",{type:"checkbox"});
   const count=h("p",{class:"lc-help"});
@@ -137,10 +150,15 @@ function editor(root:HTMLElement,heading:HTMLElement,page:LinePage,image:HTMLIma
     return n===null?"added":page.hints?.sources[n]??"extracted";
   }
   function label(i:number) {
+    const original=data.lines[i]!.source;
+    const reason=original===null?undefined:page.hints?.reasons?.[original];
     const type=source(i);
     const mark=type==="proposal"?tr("הצעה · ","Suggestion · "):type==="projection"?
       tr("מצילום אחר · ","Other capture · "):type==="added"?tr("חדש · ","New · "):"";
-    return (i+1)+" · "+mark+(data.lines[i]!.text||tr("ללא טקסט","No text"));
+    const hint=reason==="edge_clip"?tr("בדיקת קצוות · ","Check edges · "):
+      reason==="ref_order_unresolved"?tr("סדר קריאה · ","Reading order · "):
+      reason==="off_capture"?tr("צילום חלקי · ","Partial line · "):mark;
+    return (i+1)+" · "+hint+(data.lines[i]!.text||tr("ללא טקסט","No text"));
   }
   function resize(factor:number) {
     zoom=Math.max(1,Math.min(5,zoom*factor));stage.style.width=(zoom*100)+"%";paint();
@@ -161,7 +179,13 @@ function editor(root:HTMLElement,heading:HTMLElement,page:LinePage,image:HTMLIma
       tr("בחרו שורה בתמונה או ברשימה. גררו מסגרת להזזה או פינה לשינוי הצורה.","Select a line on the image or list. Drag its outline to move it or a corner to reshape it.");
     if(page.hints) {
       const n=page.hints.expected;
-      count.textContent=tr("צפי של "+n+" שורות. סמנו רק את מה שנראה בתמונה. הצעות מסומנות בקו מקווקו.",
+      const done=page.hints.done;
+      const outside=page.hints.outside??0;
+      count.textContent=done?tr(
+        "לבדיקה "+n+" שורות מקווקוות. בירוק "+done.length+" שורות שכבר אושרו. בדקו את שני קצות השורה. הסירו שורה שאינה קריאה במלואה.",
+        "Review "+n+" dashed lines. "+done.length+" accepted lines have solid green outlines. Check both ends. Remove any line you cannot read in full."
+      )+(outside?tr(" מחוץ לצילום "+outside+" שורות נוספות."," Another "+outside+" lines fall outside the photo."):""):
+        tr("צפי של "+n+" שורות. סמנו רק את מה שנראה בתמונה. הצעות מסומנות בקו מקווקו.",
         "Expected "+n+" lines. Mark only what is visible. Dashed outlines are suggestions.");
     }
     undo.disabled=!history.length;reset.hidden=mode!=="corners";input.hidden=selected<0 || mode!=="edit";
@@ -207,6 +231,10 @@ function editor(root:HTMLElement,heading:HTMLElement,page:LinePage,image:HTMLIma
       }
     };
     if (mode==="corners") return outline(data.corners,true);
+    if (showDone && page.hints?.done) {
+      ctx.lineWidth=ratio;ctx.strokeStyle="#087f5bb0";
+      for (const box of page.hints.done) {trace(box);ctx.stroke();}
+    }
     data.lines.forEach((line,i)=>{if(i!==selected) outline(line.box,false,i+1);});
     if (data.lines[selected]) outline(data.lines[selected]!.box,mode==="edit",selected+1);
     if(pending)outline(pending,true);

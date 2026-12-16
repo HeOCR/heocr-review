@@ -1,5 +1,5 @@
 import {createHash} from "node:crypto";
-import {mkdtempSync,rmSync,writeFileSync} from "node:fs";
+import {mkdtempSync,realpathSync,rmSync,writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import sharp from "sharp";
@@ -8,7 +8,7 @@ import {frame} from "../../src/shared/complete-lines";
 import {prepareLines} from "../../scripts/import-complete-lines";
 
 it("requires exact TRAIN coverage, rights, identity screening and separate public admission",async()=>{
-  const root=mkdtempSync(join(tmpdir(),"lines-"));
+  const root=mkdtempSync(join(realpathSync(tmpdir()),"lines-"));
   try {
     function put(bytes:Buffer,suffix:string,file?:string) {
       const pin=createHash("sha256").update(bytes).digest("hex");
