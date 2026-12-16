@@ -52,7 +52,7 @@ export function completeLinesView(owner:boolean,signedOut:()=>void):ReviewScreen
       if (!active) return;
       if (image.naturalWidth!==page.width || image.naturalHeight!==page.height) throw new Error("image mismatch");
       cleanup=editor(root,heading,page,image,async revision=>{
-        await post(api+"/"+page.id+"/answer",revision);
+        await post(api+"/"+page.id+"/answer",page.hints?{...revision,countConfirmed:true}:revision);
         if (active) await load();
       },()=>void load(page.id));
     } catch(error) {
@@ -92,7 +92,7 @@ function editor(root:HTMLElement,heading:HTMLElement,page:LinePage,image:HTMLIma
   const preview=btn(tr("יישור ותצוגה","Deskew preview"),()=>setMode("preview"));
   const undo=btn(tr("ביטול שינוי","Undo"),()=>{
     const prev=history.pop();if (!prev) return;
-    data=prev;selected=Math.min(selected,data.lines.length-1);setMode("edit");
+    verified.checked=false;data=prev;selected=Math.min(selected,data.lines.length-1);setMode("edit");
   });
   const save=btn(tr("שמירה והמשך","Save and continue"),()=>void finish());
   save.classList.add("primary");
@@ -108,8 +108,13 @@ function editor(root:HTMLElement,heading:HTMLElement,page:LinePage,image:HTMLIma
   const controls=h("div",{class:"lc-bar"},edit,draw,corners,preview,pan,reset,undo,textOverlay,
     btn(tr("הגדלה +","Zoom +"),()=>resize(1.5)),btn(tr("הקטנה −","Zoom −"),()=>resize(1/1.5)));
   const input=h("div",{class:"lc-input"},index,field,remove);
+  const verified=h("input",{type:"checkbox"});
+  const count=h("p",{class:"lc-help"});
+  const confirmCount=h("label",{class:"check"},verified," ",tr(
+    "בדקתי את ההצעות ואת מספר השורות הנראות בצילום.",
+    "I checked the suggestions and the number of lines visible in this image."));
   mount(panel,input,list);
-  mount(root,heading,controls,help,h("div",{class:"lc-work"},viewport,panel),status,h("div",{class:"lc-bar"},save,skipPage));
+  mount(root,heading,controls,help,...(page.hints?[count]:[]),h("div",{class:"lc-work"},viewport,panel),...(page.hints?[confirmCount]:[]),status,h("div",{class:"lc-bar"},save,skipPage));
   let drag:{start:Point;box:Quad;handle:number;pointer:number;prior:Revision}|null=null;
   let pending:Quad|null=null;
   let typing=false,dirty=false;
@@ -117,6 +122,7 @@ function editor(root:HTMLElement,heading:HTMLElement,page:LinePage,image:HTMLIma
     return {corners:data.corners,lines:data.lines.map(line=>({...line}))};
   }
   function remember(before=snapshot()) {
+    verified.checked=false;
     history.push(before);if (history.length>30) history.shift();undo.disabled=false;status.textContent="";
   }
   field.addEventListener("input",()=>{
@@ -126,7 +132,16 @@ function editor(root:HTMLElement,heading:HTMLElement,page:LinePage,image:HTMLIma
     if(captions)paint();
   });
   field.addEventListener("blur",()=>{typing=false;});
-  function label(i:number) { return (i+1)+" · "+(data.lines[i]!.text||tr("ללא טקסט","No text")); }
+  function source(i:number) {
+    const n=data.lines[i]!.source;
+    return n===null?"added":page.hints?.sources[n]??"extracted";
+  }
+  function label(i:number) {
+    const type=source(i);
+    const mark=type==="proposal"?tr("הצעה · ","Suggestion · "):type==="projection"?
+      tr("מצילום אחר · ","Other capture · "):type==="added"?tr("חדש · ","New · "):"";
+    return (i+1)+" · "+mark+(data.lines[i]!.text||tr("ללא טקסט","No text"));
+  }
   function resize(factor:number) {
     zoom=Math.max(1,Math.min(5,zoom*factor));stage.style.width=(zoom*100)+"%";paint();
   }
@@ -144,6 +159,11 @@ function editor(root:HTMLElement,heading:HTMLElement,page:LinePage,image:HTMLIma
       mode==="corners"?tr("גררו את ארבע הפינות לשולי הדף ואז בחרו ביישור.","Drag the four handles to the page edges, then preview."):
       mode==="preview"?tr("התצוגה מיושרת. אפשר לחזור לפינות או לעריכה.","Rectified preview. Return to corners or edit to make changes."):
       tr("בחרו שורה בתמונה או ברשימה. גררו מסגרת להזזה או פינה לשינוי הצורה.","Select a line on the image or list. Drag its outline to move it or a corner to reshape it.");
+    if(page.hints) {
+      const n=page.hints.expected;
+      count.textContent=tr("צפי של "+n+" שורות. סמנו רק את מה שנראה בתמונה. הצעות מסומנות בקו מקווקו.",
+        "Expected "+n+" lines. Mark only what is visible. Dashed outlines are suggestions.");
+    }
     undo.disabled=!history.length;reset.hidden=mode!=="corners";input.hidden=selected<0 || mode!=="edit";
     panel.hidden=mode==="preview" || mode==="corners";
     index.textContent=tr("שורה ","Line ")+(selected+1)+" / "+data.lines.length;
@@ -173,8 +193,10 @@ function editor(root:HTMLElement,heading:HTMLElement,page:LinePage,image:HTMLIma
     canvas.width=pixels;canvas.height=Math.max(1,Math.round(pixels*hgt/w));
     ctx.scale(canvas.width/w,canvas.height/hgt);ctx.drawImage(image,0,0,w,hgt);
     const outline=(q:Quad,chosen:boolean,n?:number)=>{
+      const suggested=n!==undefined && ["proposal","projection"].includes(source(n-1));
+      ctx.setLineDash(suggested?[6*ratio,4*ratio]:[]);
       trace(q);ctx.lineWidth=(chosen?2.5:1.4)*ratio;
-      ctx.strokeStyle=chosen?"#b53800":"#0257ce";ctx.fillStyle=chosen?"#ff960024":"#2783ff10";ctx.fill();ctx.stroke();
+      ctx.strokeStyle=chosen?"#b53800":"#0257ce";ctx.fillStyle=chosen?"#ff960024":"#2783ff10";ctx.fill();ctx.stroke();ctx.setLineDash([]);
       if (n!==undefined && !captions) {
         const x=Math.min(w-24*ratio,q[0][0]),y=Math.max(0,q[0][1]-7*ratio);
         ctx.fillStyle=ctx.strokeStyle;ctx.fillRect(x,y,23*ratio,15*ratio);
@@ -252,6 +274,10 @@ function editor(root:HTMLElement,heading:HTMLElement,page:LinePage,image:HTMLIma
     if (!data.lines.length || invalid>=0) {
       selected=invalid;setMode("edit");status.textContent=tr("הוסיפו טקסט לכל שורה.","Enter text for every line.");
       if(invalid>=0)field.focus();return;
+    }
+    if(page.hints && !verified.checked) {
+      status.textContent=tr("אשרו את מספר השורות לפני השמירה.","Confirm the visible line count before saving.");
+      verified.focus();return;
     }
     save.disabled=true;root.inert=true;
     try {await submit(data);}

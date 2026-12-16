@@ -11,6 +11,8 @@ CREATE TABLE line_pages (
   extraction_sha256 TEXT NOT NULL CHECK(length(extraction_sha256)=64),
   width INTEGER NOT NULL CHECK(width BETWEEN 1 AND 12000),
   height INTEGER NOT NULL CHECK(height BETWEEN 1 AND 12000),
+  hints TEXT CHECK(hints IS NULL OR (stream='owner' AND json_valid(hints))),
+  media_type TEXT NOT NULL DEFAULT 'image/png' CHECK(media_type IN ('image/png','image/jpeg')),
   original_count INTEGER NOT NULL CHECK(original_count BETWEEN 0 AND 500),
   active INTEGER NOT NULL DEFAULT 0 CHECK(active IN (0,1)),
   CHECK(stream='owner' OR (screened=1 AND rights IN ('pd','cc0','own-synthetic')))
@@ -22,6 +24,7 @@ CREATE TABLE line_answers (
   revision TEXT NOT NULL CHECK(json_valid(revision)),
   consent_version TEXT NOT NULL,
   licence TEXT NOT NULL CHECK(licence='CC0-1.0'),
+  count_confirmed INTEGER NOT NULL DEFAULT 0 CHECK(count_confirmed IN (0,1)),
   owner INTEGER NOT NULL CHECK(owner IN (0,1)),
   answered_at TEXT NOT NULL,
   PRIMARY KEY(page_id,reviewer_id)

@@ -18,7 +18,7 @@ export async function lineCounts(ctx:Ctx,id:string|null) {
   const publicPages=await count("public"),privatePages=await owner(ctx,id) ? await count("owner") : 0;
   return {...(publicPages?{publicPages}:{}),...(privatePages?{privatePages}:{})};
 }
-interface Row {id:string; width:number; height:number; original_count:number; extraction_sha256:string}
+interface Row {id:string; hints:string|null; media_type:string; width:number; height:number; original_count:number; extraction_sha256:string}
 
 async function object(ctx:Ctx,pin:string,max:number) {
   if (!isPin(pin)) throw missing();
@@ -40,7 +40,7 @@ export async function completeLines(ctx:Ctx,stream:string,page?:string) {
       (stream!=="public" && (stream!=="owner" || !isOwner)) ||
       !(await hasOpenConsent(db,id)) ||
       await db.prepare("SELECT 1 FROM hw_rater_drops WHERE rater_id=?").bind(id).first()) throw missing();
-  const query="SELECT id,width,height,original_count,extraction_sha256"+due;
+  const query="SELECT id,width,height,original_count,extraction_sha256,hints,media_type"+due;
   if (!page) {
     const skip=ctx.url.searchParams.get("after");
     if (skip && !isPin(skip)) throw missing();
@@ -52,20 +52,21 @@ export async function completeLines(ctx:Ctx,stream:string,page?:string) {
     if (!row) return json({page:null});
     const data=JSON.parse(new TextDecoder().decode(await object(ctx,row.extraction_sha256,MAX_PAGE_BODY_BYTES)));
     if (!revision(data,row.width,row.height) || data.lines.length!==row.original_count) throw missing();
-    return json({page:{id:row.id,width:row.width,height:row.height,...data}});
+    return json({page:{id:row.id,width:row.width,height:row.height,...data,...(row.hints?{hints:JSON.parse(row.hints)}:{})}});
   }
   const row=await db.prepare(query+" AND id=?3").bind(stream,id,page).first<Row>();
   if (!row) throw missing();
   if (!write) return new Response(await object(ctx,row.id,12*1024*1024),{headers:{
-    "content-type":"image/png","cache-control":"private, no-store","x-content-type-options":"nosniff",
+    "content-type":row.media_type,"cache-control":"private, no-store","x-content-type-options":"nosniff",
     "cross-origin-resource-policy":"same-origin","referrer-policy":"no-referrer"}});
-  const data=await readJson(ctx.request,MAX_PAGE_BODY_BYTES);
+  const {countConfirmed,...data}=await readJson(ctx.request,MAX_PAGE_BODY_BYTES);
+  if (row.hints && countConfirmed!==true) throw new HttpError(400,"count_required");
   if (!revision(data,row.width,row.height,row.original_count)) throw new HttpError(400,"invalid_revision");
   const saved=await db.prepare(`INSERT OR IGNORE INTO line_answers
-    (page_id,reviewer_id,revision,consent_version,licence,owner,answered_at)
-    SELECT id,?2,?4,?5,'CC0-1.0',?6,?7 ${due} AND id=?3 AND extraction_sha256=?8`)
+    (page_id,reviewer_id,revision,consent_version,licence,owner,answered_at,count_confirmed)
+    SELECT id,?2,?4,?5,'CC0-1.0',?6,?7,?9 ${due} AND id=?3 AND extraction_sha256=?8`)
     .bind(stream,id,page,JSON.stringify(data),OPEN_CONSENT_VERSION,Number(isOwner),
-      new Date(ctx.now).toISOString(),row.extraction_sha256).run();
+      new Date(ctx.now).toISOString(),row.extraction_sha256,Number(!!row.hints)).run();
   if (!saved.meta.changes) throw new HttpError(409,"already_completed");
   return json({ok:true});
 }

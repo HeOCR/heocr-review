@@ -56,10 +56,12 @@ it("uses the owner account, not the admin role, for discovery, bytes and CC0 ans
     expect((await request(admin,api+route)).status).toBe(404);
   const path=api+"owner/"+id;
   expect((await request(admin,path+"/answer",answer)).status).toBe(404);
+  await env.DB.prepare("UPDATE line_pages SET hints=? WHERE id=?").bind(JSON.stringify({expected:1,sources:[],checkCount:true}),id).run();
+  expect((await request(owner,path+"/answer",answer)).status).toBe(400);
   const image=await request(owner,path+"/image");
   expect(image.status).toBe(200);expect(image.headers.get("cache-control")).toContain("no-store");
-  expect((await request(owner,path+"/answer",{...answer,corners:[]})).status).toBe(400);
-  expect((await request(owner,path+"/answer",answer)).status).toBe(200);
+  expect((await request(owner,path+"/answer",{...answer,corners:[],countConfirmed:true})).status).toBe(400);
+  expect((await request(owner,path+"/answer",{...answer,countConfirmed:true})).status).toBe(200);
   expect((await request(owner,path+"/answer",answer)).status).toBe(404);
   expect(await env.DB.prepare("SELECT owner,licence,consent_version FROM line_answers WHERE page_id=?").bind(id).first())
     .toEqual({owner:1,licence:"CC0-1.0",consent_version:OPEN_CONSENT_VERSION});

@@ -36,3 +36,9 @@ The live import uses `--target production --yes-production` instead of `--dry-ru
 ## Answer contract
 
 `line_answers` holds the reviewer pseudonym, answer time, consent version, CC0-1.0 licence, owner flag and complete revision. A revision stores the four page corners and resulting lines in the original upright coordinates. A new line has a null source. Omitted original indices indicate removal. The browser deskews a preview locally. The source image remains unchanged. Join through `page_id` to the private input pins when preparing downstream alignment. Retain answers privately pending screening. Do not export owner-only content through public label dumps.
+
+## Owner handwriting handoff
+
+For the custodian's private bundle, supply `--owner-handwriting` with the pinned `TRAIN.jsonl` and `rights.json` hashes. The importer checks each page against the custodian's review-only scope, preserves the upright JPEG without another rotation, and rejects image metadata. Line order is existing extractions, suggested crops, then cross-capture projections. The archived manifest maps each source index to the exact original polygon, capture identifier, source hash and slot. The editor starts from the bounds of each polygon. Suggestions have dashed outlines and separate labels. The reviewer must confirm the visible count, even where the expected count differs. This route never authorizes publication of the images or automatic training on the edits.
+
+Use `--stage-only` to store the content-addressed objects privately and check the full readback before deployment. This leaves D1 untouched. After deployment, repeat with `--from-stage` to verify every object against the pinned local bundle again before registering it in D1.
