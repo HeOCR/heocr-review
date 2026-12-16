@@ -211,3 +211,32 @@ it("keeps DEV out even with admission hashes, owner access and a public default"
   expect(await (await request(c,path,undefined,who)).json()).toEqual({tasks:[]});
   expect(await draw(c)).toBeNull();
 });
+
+it("rotates the two newest admitted synthetic ratings on activation without losing history",async()=>{
+  const db=env.DB;
+  // Worker tests in this file share the local database, including the blind-letter fixture.
+  await db.prepare("UPDATE hw_rating_sessions SET status='closed' WHERE id IN (SELECT id FROM open_synthetic_ratings)").run();
+  const create=async (n:number,synthetic=true,staged=false)=>{
+    const name="rotation-"+n, digest=await hash(name);
+    await db.batch([
+      db.prepare("INSERT INTO hw_rating_sessions(id,title,manifest_sha256,status,trials,imported_at,public) VALUES (?,'fixture',?,'staged',1,?,0)").bind(name,digest,"2026-12-0"+n),
+      db.prepare(`INSERT INTO hw_rating_items(session_id,item_id,unit,r2_key,content_type,sha256,meta_json)
+        VALUES (?,'x','line',?,'image/png',?,?)`).bind(name,`public-contribution/rating/${name}/${digest}.png`,digest,JSON.stringify({synthetic})),
+      db.prepare("INSERT INTO hw_rating_trials(session_id,position,trial_id,kind,unit,item_a) VALUES (?,1,'a','score','line','x')").bind(name),
+      db.prepare("UPDATE hw_rating_sessions SET public=1,public_admission_sha256=?,status=? WHERE id=?").bind(digest,staged?"staged":"open",name),
+    ]);
+  };
+  const status=(n:number)=>db.prepare("SELECT status FROM hw_rating_sessions WHERE id=?").bind("rotation-"+n).first("status");
+  await create(1);
+  const {who}=await person("rotation-user");
+  await db.prepare(`INSERT INTO hw_rating_answers(session_id,rater_id,position,revision,value,skipped,flagged,swapped,latency_ms,answered_at)
+    VALUES ('rotation-1',?,1,1,4,0,0,0,400,1)`).bind(who).run();
+  await create(2);await create(3,false);await create(4,true,true);
+  expect(await status(1)).toBe("open");
+  await db.prepare("UPDATE hw_rating_sessions SET status='open' WHERE id='rotation-4'").run();
+  expect(await status(1)).toBe("closed");
+  for(const n of [2,3,4])expect(await status(n)).toBe("open");
+  await db.prepare("UPDATE hw_rating_sessions SET status='open' WHERE id='rotation-1'").run();
+  expect(await status(1)).toBe("closed");
+  expect(await db.prepare("SELECT value FROM hw_rating_answers WHERE session_id='rotation-1'").first("value")).toBe(4);
+});

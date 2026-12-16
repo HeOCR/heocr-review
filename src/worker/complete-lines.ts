@@ -56,6 +56,7 @@ export async function completeLines(ctx:Ctx,stream:string,page?:string) {
   }
   const row=await db.prepare(query+" AND id=?3").bind(stream,id,page).first<Row>();
   if (!row) throw missing();
+  if (write && row.hints && JSON.parse(row.hints).recapture===true) throw new HttpError(409,"recapture_required");
   if (!write) return new Response(await object(ctx,row.id,12*1024*1024),{headers:{
     "content-type":row.media_type,"cache-control":"private, no-store","x-content-type-options":"nosniff",
     "cross-origin-resource-policy":"same-origin","referrer-policy":"no-referrer"}});

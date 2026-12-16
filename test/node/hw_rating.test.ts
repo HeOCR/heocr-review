@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { importSql, type PreparedItem } from "../../scripts/import-hw-rating";
+import { importSql, requireRatingAdmission, type PreparedItem } from "../../scripts/import-hw-rating";
 import { hwExport, manifestProblems, parseManifest } from "../../src/tasks/hw_rating/schema";
 
 const sha = (n: number) => n.toString(16).padStart(64, "0");
@@ -21,6 +21,15 @@ const manifest = (): { schema: string; session_id: string; title: string; items:
 });
 
 describe("hw_rating_manifest.v1", () => {
+  it("requires admission for fully synthetic ratings and keeps mixed controls separate",()=>{
+    const m=parseManifest(manifest());
+    for(const i of m.items) i.meta={synthetic:true};
+    expect(()=>requireRatingAdmission(m,false)).toThrow(/admitted public TRAIN/);
+    expect(()=>requireRatingAdmission(m,true)).not.toThrow();
+    m.items[0]!.meta={synthetic:false};
+    expect(()=>requireRatingAdmission(m,false)).not.toThrow();
+  });
+
   it("accepts a well-formed round", () => {
     expect(manifestProblems(manifest())).toEqual([]);
     expect(parseManifest(manifest()).session_id).toBe("round-1");

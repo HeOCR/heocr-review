@@ -457,5 +457,8 @@ export async function setStatus(ctx: HwCtx, session: string): Promise<Response> 
   const res = await ctx.env.DB.prepare("UPDATE hw_rating_sessions SET status=?2 WHERE id=?1 AND (mode<>'paint' OR paint_reviewer_id=?3)")
     .bind(session, status, reviewer).run();
   if (!res.meta.changes) throw new HttpError(404, "not_found");
+  // Opening an older round can immediately close it again under the two-round rule.
+  const actual=await ctx.env.DB.prepare("SELECT status FROM hw_rating_sessions WHERE id=?").bind(session).first<string>("status");
+  if (actual!==status) throw new HttpError(409,"rating_window_closed");
   return json({ ok: true, status });
 }
