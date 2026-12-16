@@ -1,0 +1,77 @@
+import { test, expect } from "@playwright/test";
+import sharp from "sharp";
+import { frame, type Revision } from "../../src/shared/complete-lines";
+
+for(const lang of ["he","en"]) test("complete a page in "+lang,async({page})=>{
+  const mobile=lang==="he";
+  const stream=mobile?"owner":"public";
+  await page.setViewportSize({width:mobile?360:1150,height:900});
+  const id="a".repeat(64),initial={id,...(mobile?{hints:{expected:2,checkCount:true,sources:["projection"]}}:{}),width:600,height:800,corners:frame(600,800),
+    lines:[{source:0,text:"שורה",box:[[80,130],[490,130],[490,170],[80,170]]}]};
+  const png=await sharp(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="600" height="800">'+
+    '<rect width="600" height="800" fill="#fff"/><path d="M90 150h380 M110 330h320" stroke="#343965" stroke-width="7"/></svg>')).png().toBuffer();
+  let saved:Revision|undefined;
+  await page.route("**/api/config",async route=>{
+    const response=await route.fetch();
+    await route.fulfill({response,json:{...await response.json(),openContribution:true}});
+  });
+  await page.route("**/api/batches",r=>r.fulfill({json:{batches:[]}}));
+  await page.route("**/api/hw-rating",r=>r.fulfill({json:{sessions:[]}}));
+  await page.route("**/api/me",r=>r.fulfill({json:{reviewerId:"rv_00000002",isAdmin:mobile,hwOnly:!mobile,termsCurrent:true,openConsentCurrent:true}}));
+  await page.route("**/api/public-tasks",r=>r.fulfill({json:{tasks:[],publicPages:1,...(mobile?{privatePages:1}:{})}}));
+  await page.route("**/api/complete-lines/"+stream+"/next",r=>r.fulfill({json:{page:saved?null:initial}}));
+  await page.route("**/api/complete-lines/"+stream+"/"+id+"/image",r=>r.fulfill({body:png,contentType:"image/png"}));
+  await page.route("**/api/complete-lines/"+stream+"/"+id+"/answer",r=>{
+    saved=r.request().postDataJSON();
+    return r.fulfill({json:{ok:true}});
+  });
+  await page.goto("/app/?lang="+lang+"#tasks");
+  await page.locator(mobile?'a[href="#task/lines/owner"]':'a[href="#task/lines"]').click();
+  if(mobile)await expect(page.locator(".lc-list")).toContainText("מצילום אחר");
+  await expect(page.locator(".lc-input textarea")).toHaveValue("שורה");
+  await expect(page.locator(".lc-stage canvas")).toBeVisible();
+  const action=(he:string,en:string)=>page.getByRole("button",{name:mobile?he:en,exact:true}).click();
+  const drag=async(x:number,y:number,endX:number,endY:number)=>{
+    const box=(await page.locator(".lc-stage canvas").boundingBox())!;
+    if(mobile){
+      const cdp=await page.context().newCDPSession(page);
+      for(const [type,u,v] of [["touchStart",x,y],["touchMove",endX,endY],["touchEnd",endX,endY]] as const)
+        await cdp.send("Input.dispatchTouchEvent",{type,touchPoints:type==="touchEnd"?[]:[{x:box.x+box.width*u,y:box.y+box.height*v}]});
+      await cdp.detach();
+      return;
+    }
+    await page.mouse.move(box.x+box.width*x,box.y+box.height*y);
+    await page.mouse.down();
+    await page.mouse.move(box.x+box.width*endX,box.y+box.height*endY,{steps:5});
+    await page.mouse.up();
+  };
+  await drag(80/600,130/800,.09,.13);
+  await page.locator(".lc-input textarea").fill("שורה מתוקנת");
+  await action("הוספת שורה","Add line");
+  await drag(.14,.38,.8,.44);
+  await page.locator(".lc-input textarea").fill("עוד שורה");
+  await expect(page.locator(".lc-list button")).toHaveCount(2);
+  await action("פינות העמוד","Page corners");
+  await drag(.006,.006,.05,.06);
+  await action("יישור ותצוגה","Deskew preview");
+  const view=page.locator(".lc-stage canvas");
+  await expect(view).toHaveAttribute("aria-label",mobile?"תצוגה מיושרת":"Rectified preview");
+  expect(await view.evaluate(el=>(el as HTMLCanvasElement).getContext("2d")!.getImageData(300,400,1,1).data[3])).toBe(255);
+  await action("עריכה","Edit");
+  await action("טקסט על הדף","Overlay text");
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  if(process.env.LINES_SHOTS)await page.screenshot({path:process.env.LINES_SHOTS+"/"+lang+".png",fullPage:true});
+  if(mobile) {
+    await action("שמירה והמשך","Save and continue");
+    await expect(page.locator(".lc-status")).toContainText("אשרו");
+    expect(saved).toBeUndefined();
+    await page.getByRole("checkbox").check();
+  }
+  await action("שמירה והמשך","Save and continue");
+  await expect.poll(()=>saved?.lines.length).toBe(2);
+  expect(saved!.lines.map(l=>l.text)).toEqual(["שורה מתוקנת","עוד שורה"]);
+  expect(saved!.lines[1]!.source).toBeNull();
+  expect(saved!.lines[0]!.box[0][0]).toBeLessThan(70);
+  expect(saved!.corners[0][0]).toBeGreaterThan(20);
+  await expect(page.locator(".lc-stage")).toHaveCount(0);
+});

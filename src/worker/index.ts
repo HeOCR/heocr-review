@@ -1,3 +1,4 @@
+import { completeLines } from "./complete-lines";
 import { hasPublicHwOperator, isPublicHw, publicHw, publicHwMaintenance } from "./public-handwriting";
 import { addPublicHwPrivacy } from "./public-handwriting/page";
 import { hasPh1OperatorBearer, isPh1Path, ph1Intake } from "./ph1";
@@ -33,6 +34,9 @@ const ROUTES: [string, RegExp, Handler][] = [
   ["GET", /^\/api\/auth\/github\/start$/, (c) => startGithub(c)],
   ["GET", /^\/api\/auth\/github\/callback$/, (c) => api.githubCallback(c)],
   ["POST", /^\/api\/auth\/([a-z]+)$/, (c, p) => api.signIn(c, p!)],
+  ["GET", /^\/api\/complete-lines\/(owner|public)\/next$/, (c,s)=>completeLines(c,s!)],
+  ["GET", /^\/api\/complete-lines\/(owner|public)\/([a-f0-9]{64})\/image$/, (c,s,p)=>completeLines(c,s!,p!)],
+  ["POST", /^\/api\/complete-lines\/(owner|public)\/([a-f0-9]{64})\/answer$/, (c,s,p)=>completeLines(c,s!,p!)],
   ["GET", /^\/api\/public-tasks$/, (c) => tasks.catalogue(c)],
   ["GET", /^\/api\/public-tasks\/([a-z]+)\/next$/, (c,kind) => tasks.next(c,kind!)],
   ["POST", /^\/api\/public-tasks\/([a-f0-9]{64})\/answer$/, (c,id) => tasks.answer(c,id!)],

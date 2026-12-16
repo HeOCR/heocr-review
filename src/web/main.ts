@@ -1,3 +1,4 @@
+import { completeLinesView } from "./views/complete-lines";
 import { assignedCards, duration, hubCard, publicTaskList, publicTaskView } from "./views/public-tasks";
 import { TASK_SET, taskKind } from "../shared/public-tasks";
 import { contributorTitle, contributorView } from "./views/contributor";
@@ -350,6 +351,13 @@ async function route(): Promise<void> {
     return show("doc",...openTaskPicker());
   if (config.openContribution && publicRoute(hash)) {
     if (hash==="uploads") return show("doc",...(me.openConsentCurrent ? uploads() : [openConsentView()]));
+    if (hash==="task/lines" || hash==="task/lines/owner") {
+      if (!me.openConsentCurrent) return show("doc",openConsentView());
+      const view=completeLinesView(hash.endsWith("/owner"),signedOut);
+      show("doc",view.el);
+      dispose=view.dispose;
+      return;
+    }
     const [kind="",round]=hash.slice(5).split("/");
     if (hash.startsWith("task/") && taskKind(kind)) {
       if (!me.openConsentCurrent) return show("doc",openConsentView());
