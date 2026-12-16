@@ -1,4 +1,5 @@
 {
+  "stream_plenary":["בדיקה ותיקון של שורה","Verify or correct a line"],
   "stream_letter":["זיהוי אותיות וספרות","Identify letters and digits"],
   "stream_handwriting":["דירוג כתב יד","Rate handwriting"],
   "stream_glyph":["דירוג אותיות","Rate letters"],

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import sharp from "sharp";
 import { publicOrigin } from "../src/shared/public-round";
-import { taskKind, taskObject, type MediaSlice, type TaskKind } from "../src/shared/public-tasks";
+import { PLENARY_PREFIX, taskKind, taskObject, type MediaSlice, type TaskKind } from "../src/shared/public-tasks";
 import { parseArgs, str, target } from "./lib/args";
 import { restrictedPath } from "../src/tasks/synth_realism/schema";
 import { assertOpenSource } from "./lib/guard";
@@ -19,6 +19,13 @@ const safeText = (s: unknown) => typeof s==="string" && s.length<=300 && /[א-ת
   && /^[\u0591-\u05f4 .,;:!?()"'…–—-]+$/u.test(s);
 interface Entry {
   split?:string;
+  reason?:string;
+  unit_split?:string;
+  page_split?:string;
+  pmod_holdout?:boolean;
+  tags?:string[];
+  identity_free?:boolean;
+  crop_only?:boolean;
   kind: TaskKind;
   origin: string;
   attribution?:string;
@@ -61,7 +68,16 @@ export async function prepareTasks(dir:string,pin:string,receipt:string,receiptP
 
   const data:Buffer[]=[], slices=new Map<string,MediaSlice>(), statements:string[]=[], ids=new Set<string>();
   let length=0, controls=0;
-  for (const {kind,origin,images,prompt,variant,gold,attribution,positions,split} of manifest.items) {
+  for (const item of manifest.items) {
+    const {kind,origin,images,prompt,variant,gold,attribution,positions,split}=item;
+    if (round.startsWith(PLENARY_PREFIX)) {
+      const control=gold!==undefined && kind==="verify" && origin==="synthetic";
+      if (parent || (!control && (kind!=="correct" || origin!=="train_pd" || item.reason!=="label_disagrees" ||
+          split!=="train" || item.unit_split!=="train" || item.page_split!=="train" ||
+          item.pmod_holdout!==false || !Array.isArray(item.tags) ||
+          item.tags.some(tag=>typeof tag!=="string" || /pmod_holdout/i.test(tag)) ||
+          item.crop_only!==true || item.identity_free!==true))) throw new Error("ineligible plenary line");
+    }
     if (split!==undefined && split!=="train") throw new Error("public items require TRAIN");
     const fix = kind==="correct" || kind==="niqqud";
     if (!taskKind(kind) || kind==="letter" || !publicOrigin(origin,manifest.split,attribution) ||

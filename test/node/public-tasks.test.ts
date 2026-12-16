@@ -56,3 +56,33 @@ it("binds each image, origin and task to the exact independently pinned TRAIN ma
     await expect(prepare()).rejects.toThrow("digest");
   } finally { rmSync(dir,{recursive:true}); }
 });
+
+it("requires a screened TRAIN disagreement crop and excludes holdout units before publication",async()=>{
+  const dir=mkdtempSync(join(tmpdir(),"public-plenary-"));
+  try {
+    mkdirSync(join(dir,"images"));
+    const ids=await Promise.all(["white","black"].map(async background=>{
+      const png=await sharp({create:{width:42,height:14,channels:3,background}}).png().toBuffer();
+      const id=sha(png);writeFileSync(join(dir,"images",id+".png"),png);return id;
+    }));
+    const line={kind:"correct",origin:"train_pd",reason:"label_disagrees",split:"train",page_split:"train",unit_split:"train",
+      pmod_holdout:false,tags:[],crop_only:true,identity_free:true,images:[ids[0]],prompt:"עלה",variant:"עץ"};
+    const control={kind:"verify",origin:"synthetic",images:[ids[1]],prompt:"מילה",gold:"yes"};
+    async function check(changes:Record<string,unknown>) {
+      const session_id="plenary-lines-pilot-01";
+      const body=JSON.stringify({session_id,schema:"heocr.public_tasks.v1",privacy:"no_identities",split:"train",
+        source:"invented",items:[{...line,...changes},control]});
+      const proof=JSON.stringify({session_id,schema:"heocr.public_round_admission.v1",manifest_sha256:sha(body),
+        items:Object.fromEntries(ids.map((id,i)=>[id,{sha256:id,origin:i?"synthetic":"train_pd"}]))});
+      const receipt=join(dir,"admission.json");
+      writeFileSync(join(dir,"manifest.json"),body);writeFileSync(receipt,proof);
+      return prepareTasks(dir,sha(body),receipt,sha(proof));
+    }
+    expect((await check({})).controls).toBe(1);
+    for(const fields of [{reason:"align"},{reason:"no_box"},{split:"dev"},{unit_split:"test"},{page_split:"dev"},
+      {page_split:undefined},{pmod_holdout:true},{pmod_holdout:undefined},{tags:["pmod_holdout"]},{tags:undefined},
+      {identity_free:false},{crop_only:false},{kind:"transcribe"}]) {
+      await expect(check(fields)).rejects.toThrow("ineligible plenary");
+    }
+  } finally { rmSync(dir,{recursive:true}); }
+});

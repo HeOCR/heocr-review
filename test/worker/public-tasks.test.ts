@@ -240,3 +240,36 @@ it("rotates the two newest admitted synthetic ratings on activation without losi
   expect(await status(1)).toBe("closed");
   expect(await db.prepare("SELECT value FROM hw_rating_answers WHERE session_id='rotation-1'").first("value")).toBe(4);
 });
+
+it("isolates admitted plenary crops from ordinary corrections, including skips and withdrawal",async()=>{
+  await seed();
+  const line=await hash("plenary-line"), gold=await hash("plenary-control");
+  const round="plenary-lines-pilot-01";
+  const media=JSON.stringify([{offset:2,length:3,sha256:await hash("ink")}]);
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO public_task_rounds(id,manifest_sha256,bundle_sha256,total,public) VALUES (?,?,?,2,0)").bind(round,line,key),
+    env.DB.prepare("INSERT INTO public_task_items(id,round_id,kind,media,prompt,variant,origin) VALUES (?,?,'correct',?,'עץ','עלה','train_pd')").bind(line,round,media),
+    env.DB.prepare("INSERT INTO public_task_items(id,round_id,kind,media,prompt,gold,origin,synthetic) VALUES (?,?,'verify',?,'עלה','yes','synthetic',1)").bind(gold,round,media),
+  ]);
+  const visitor=new Client(), {c}=await person("plenary-volunteer");
+  const route=path+"/correct/next?round=plenary";
+  const catalogue=async(client:Client)=>(await request(client,path)).json();
+  expect(await catalogue(visitor)).not.toHaveProperty("plenaryLines");
+  expect(await (await request(c,route)).json()).toEqual({task:null});
+  await env.DB.prepare("UPDATE public_task_rounds SET admission_sha256=?,public=1 WHERE id=?").bind(line,round).run();
+  expect(await catalogue(visitor)).toMatchObject({tasks:[],plenaryLines:1});
+  expect((await request(visitor,route)).status).toBe(401);
+  expect(await (await request(c,path+"/correct/next")).json()).toEqual({task:null});
+  const next=async()=>(await (await request(c,route)).json<{task:TaskCard}>()).task;
+  let card=await next();
+  if(card.kind==="verify") {
+    expect((await vote(c,card,"yes")).status).toBe(200);
+    card=await next();
+  }
+  expect(card.id).toBe(line);
+  expect((await vote(c,card,null)).status).toBe(200);
+  expect(await catalogue(c)).not.toHaveProperty("plenaryLines");
+  expect(await catalogue(visitor)).toHaveProperty("plenaryLines",1);
+  await env.DB.prepare("UPDATE public_task_rounds SET public=0 WHERE id=?").bind(round).run();
+  expect(await catalogue(visitor)).not.toHaveProperty("plenaryLines");
+});
