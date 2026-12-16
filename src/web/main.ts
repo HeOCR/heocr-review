@@ -75,7 +75,8 @@ const publicRoute = (hash:string) => hash==="open" || hash==="tasks" || hash==="
 const hwRoute = (hash: string) => hash === "hw" || hash.startsWith("hw/");
 const contributorRoute = (hash = currentHash()) =>
   hash === "contributor" || hash === "contributor/settings" || me?.contributorWriter === true;
-const viewPrefs = () => contributorRoute() ? { ...prefs, lang: writerLanguage } : prefs;
+const writerPrefs = () => contributorRoute() && (!config?.openContribution || me?.contributorWriter);
+const viewPrefs = () => writerPrefs() ? { ...prefs, lang: writerLanguage } : prefs;
 
 /**
  * Screens adopted to the design render in main.doc (general pages) or main.task with body.task (task screens: line
@@ -178,7 +179,7 @@ function renderFoot(): void {
 
 /** A preference changed in settings: apply it, keep it, and redraw what depends on the language. */
 function setPrefs(next: Prefs, redraw = true): void {
-  const contributor = contributorRoute();
+  const contributor = writerPrefs();
   if (contributor) {
     writerLanguage = next.lang;
     saveContributorLanguage(writerLanguage);
@@ -218,31 +219,54 @@ function signedOut(): void {
     [h("h2",{},t("tasks")),publicTaskList()] : []));
 }
 
-function openConsentView(notebook = false): HTMLElement {
+function guardianChoice(returning = false): HTMLButtonElement {
+  const label = returning
+    ? (lang() === "he" ? "אישור הורה או אפוטרופוס" : "Guardian consent")
+    : (lang() === "he" ? "אני מתחת לגיל 18 ויש לי אישור מהורה או מאפוטרופוס" : "I am under 18 and my parent/guardian approves");
+  return h("button", {type:"button", class:"act guardian-choice", onclick:() => {
+    if (!me) return;
+    show("doc", contributorView(me.reviewerId, true, signedOut, {guardian:true, back:()=>void route()}));
+  }}, label);
+}
+
+function openConsentView(resume?: () => void): HTMLElement {
   const language = lang(), copy = OPEN_CONSENT[language];
   const notice = h("p", {role:"status"});
-  const button = h("button", {type:"submit",class:"act primary",disabled:notebook},copy.accept);
+  const button = h("button", {type:"submit",class:"act primary",disabled:true},copy.accept);
   const check = h("input", {type:"checkbox",required:true,onchange:() => { button.disabled = !check.checked; }});
-  return h("form", {class:"card",onsubmit:async (event:Event) => {
+  return h("form", {class:"card open-consent",onsubmit:async (event:Event) => {
     event.preventDefault();
+    if (!check.checked || button.disabled) return;
     button.disabled = true;
+    check.disabled = true;
     try {
-      signedIn(await post<MeResponse>("/api/me/open-consent", {version:OPEN_CONSENT_VERSION, language,
-        copySha256:openConsentHash(language),accept:true}));
+      const next = await post<MeResponse>("/api/me/open-consent", {version:OPEN_CONSENT_VERSION, language,
+        copySha256:openConsentHash(language),accept:true});
+      if (!button.isConnected) return;
+      if (resume && next.openConsentCurrent) {
+        me = next;
+        renderNav();
+        resume();
+      } else signedIn(next);
     } catch (error) {
       if (error instanceof ApiFailure && error.status === 401) return signedOut();
       notice.textContent = t("sr_retry");
-      button.disabled = false;
+      check.disabled = button.disabled = false;
     }
-  }},h("h1",{},copy.title),notebook ? h("label",{},check," ",copy.body) : h("p",{},copy.body),button,notice);
+  }},h("h1",{},copy.title),h("p",{class:"small muted"},copy.body),
+    h("label",{class:"check"},check," ",language === "he"
+      ? "אני מסכים/ה לשחרר את התשובות שלי לנחלת הכלל (CC0) ואני בן/בת 18 לפחות"
+      : "I agree to release my answers to the public domain (CC0) and I am 18 or older"),
+    h("div",{class:"stack"},button,config.contributorEnabled ? guardianChoice() : null),notice);
 }
 
-function openTaskPicker(): Node[] {
+function openTaskPicker(unassigned = false): Node[] {
   return [h("h1",{class:"hub-title"},t("tasks")),
     h("p",{class:"muted"},t("hub_intro",{n:TASK_SET})),publicTaskList(me),
-    ...(me && (me.refCorrect || me.isAdmin) ? [assignedCards(me)] : []),
+    ...(me?.openConsentCurrent && (me.refCorrect || me.isAdmin) ? [assignedCards(me)] : []),
     h("div",{class:"stream-list hub-contribute"},
-      hubCard("#uploads",t("hub_pages"),"page",null,10),...contributionCard())];
+      hubCard("#uploads",t("hub_pages"),"page",null,10),...(unassigned ? [] : contributionCard())),
+    ...(unassigned && config.contributorEnabled ? [guardianChoice(true)] : [])];
 
 }
 
@@ -260,18 +284,24 @@ function contributionCard(): HTMLElement[] {
     return config.contributorEnabled && !me?.hwOnly ? [hubCard("#contributor",contributorTitle(),"tasks",null,5)] : [];
   }
   const notice = h("p",{role:"status"});
-  const enroll = h("button",{class:"hub-card",type:"button",onclick:async () => {
-    enroll.disabled = true;
+  const join = async () => {
+    const retry = h("button",{type:"button",class:"act",hidden:true,onclick:()=>void join()},t("retry"));
+    show("doc",notice,retry);
+    notice.textContent = t("loading");
     try {
       await post("/api/contributor/v1/open-intake");
-      location.hash = "contributor";
+      if (notice.isConnected) location.hash = "contributor";
     } catch (error) {
       if (error instanceof ApiFailure && error.status === 401) return signedOut();
       notice.textContent = t("sr_retry");
-      enroll.disabled = false;
+      retry.hidden = false;
     }
+  };
+  const enroll = h("button",{class:"hub-card",type:"button",onclick:() => {
+    if (!me?.openConsentCurrent) return show("doc",openConsentView(join));
+    void join();
   }},h("span",{class:"hub-symbol"},icon("tasks")),h("strong",{},contributorTitle()),duration(5));
-  return [enroll,notice];
+  return [enroll];
 }
 
 /** The terms changed mid-session: show them over the review, then put the review back as it was. */
@@ -314,7 +344,10 @@ async function route(): Promise<void> {
   }, contributor));
   if (contributor && config.openContribution && !me.contributorWriter && !me.openConsentCurrent)
     return show("doc", openConsentView());
-  if (contributor) return show("doc", contributorView(me.reviewerId, config.contributorEnabled === true, signedOut));
+  if (contributor) return show("doc", contributorView(me.reviewerId, config.contributorEnabled === true, signedOut,
+    config.openContribution && !me.contributorWriter ? {unassigned:()=>show("doc",...openTaskPicker(true))} : undefined));
+  if (config.openContribution && !me.openConsentCurrent && (!hash || hash==="tasks" || hash==="open"))
+    return show("doc",...openTaskPicker());
   if (config.openContribution && publicRoute(hash)) {
     if (hash==="uploads") return show("doc",...(me.openConsentCurrent ? uploads() : [openConsentView()]));
     const [kind="",round]=hash.slice(5).split("/");
@@ -325,12 +358,11 @@ async function route(): Promise<void> {
       dispose=view.dispose;
       return;
     }
-    if (me.hwOnly && !me.openConsentCurrent) return show("doc",openConsentView(),publicTaskList());
     if (me.hwOnly) return show("doc",...openTaskPicker());
   }
   if (hash === "notebook" || printRoute(hash)) {
     if (!config.notebook || me.isAdmin) return show("doc", h("p", { role: "status" }, NOTEBOOK_COPY[lang()].unavailable));
-    if (!me.openConsentCurrent) return show("doc", openConsentView(true));
+    if (!me.openConsentCurrent) return show("doc", openConsentView());
     const view = notebookView(signedOut, printRoute(hash) ? Number(hash.split("/")[1] ?? 1) : 0);
     show("doc", view.el);
     dispose = view.dispose;

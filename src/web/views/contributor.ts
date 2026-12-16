@@ -39,7 +39,8 @@ function fictionalPersona(fields: FormField[]) {
     h("dl",{},...fields.flatMap(({label,value})=>[h("dt",{},bdi(label)),h("dd",{},bdi(value))])));
 }
 
-export function contributorView(account: string, enabled: boolean, signedOut: () => void) {
+export function contributorView(account: string, enabled: boolean, signedOut: () => void,
+  entry?: { guardian: true; back: () => void } | { unassigned: () => void }) {
   const root=h("section",{class:"contributor"});
   const notices=h("p",{class:"contributor-notice",role:"status"});
   let p: ContributorProfile | null=null;
@@ -266,7 +267,11 @@ export function contributorView(account: string, enabled: boolean, signedOut: ()
     if (!signup) return;
     notice("");
     root.replaceChildren(h("h1",{},contributorTitle()),notices);
-    if (!showGuardian && !signup.guardianOnly) {
+    if (!showGuardian && signup.guardianOnly) {
+      root.append(btn(text("אישור הורה או אפוטרופוס","Guardian consent"),()=>signupView(true)));
+      return;
+    }
+    if (!showGuardian) {
       const heading=h("h2",{},text("הרשמה לכתיבה ביד","Handwriting enrolment"));
       if (choice) {
         const {offer,inviteCode,ageBand}=choice;
@@ -317,17 +322,27 @@ export function contributorView(account: string, enabled: boolean, signedOut: ()
         text("האישור נשמר.","Agreement saved."));
     }},
       h("h2",{},text("אישור הורה או אפוטרופוס","Guardian consent")),
+      h("p",{},text("הורה או אפוטרופוס צריכים לאשר מהחשבון שלהם באמצעות הקוד של הכותב או הכותבת.",
+        "A parent or guardian must sign in with their own account and enter the writer’s code.")),
       h("p",{class:"contributor-copy"},wording.text),
       h("label",{},text("קוד לאישור הורה או אפוטרופוס","Guardian pairing code"), " ",code),
       h("label",{class:"check"},checkbox," ",text("קראתי ואני מאשר/ת כהורה או כאפוטרופוס.","I have read this and agree as the guardian.")),
-      accept),btn(text("חזרה","Back"),()=>void load()));
+      accept),btn(text("חזרה","Back"),()=>entry && "back" in entry ? entry.back() : void load()));
   }
   async function load() {
     root.replaceChildren(h("h1",{},contributorTitle()),notices);
     notice(t("loading"));
     try {
       const data=await get<{enrolments:{writer:string;role:string;ageBand:ContributorProfile["ageBand"]}[];signup?:HandwritingSignup}>(CONTRIBUTOR_API+"/enrolments");
+      if (!root.isConnected) return;
       signup=data.signup;
+      if (entry && "guardian" in entry) {
+        if (signup) return signupView(true);
+        notice(text("אישור הורה אינו זמין לחשבון הזה.","Guardian approval is unavailable for this account."));
+        root.append(btn(text("חזרה","Back"),entry.back));
+        return;
+      }
+      if (!data.enrolments.length && entry) return entry.unassigned();
       if (!data.enrolments.length && signup) return signupView();
       if (!data.enrolments.length) {
         notice(t("empty_p"));
