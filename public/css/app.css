@@ -565,3 +565,30 @@ main.doc .hub-title { margin: 0; }
 
 .stream-list [role=status]:empty { display: none; }
 button.hub-card { text-align: start; cursor: pointer; font: inherit; }
+
+/* The bitmap stays in source order in both writing directions. */
+main.doc:has(.line-completion) { max-width: 1280px; padding-block-start: 16px; }
+.line-completion { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.line-completion h1 { font-size: 1.35rem; margin: 0; }
+.lc-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.rv .line-completion .act { min-height: 44px; font-size: .94rem; padding: 6px 10px; white-space: normal; }
+.lc-work { display: grid; grid-template-columns: minmax(0, 1fr) minmax(230px, 31%); gap: 14px; }
+.lc-work:has(.lc-panel[hidden]) { grid-template-columns: minmax(0, 1fr); }
+.lc-scroll { overflow: auto; max-height: 67vh; background: var(--tag); border: 1px solid var(--line); padding: 10px; }
+.lc-stage canvas { display: block; width: 100%; cursor: crosshair; }
+.lc-panel, .lc-input { display: grid; min-width: 0; gap: 8px; align-content: start; }
+.line-completion [hidden] { display: none; }
+.lc-input textarea { width: 100%; min-width: 0; resize: vertical; font: inherit; line-height: 1.45;
+  background: var(--surface); color: var(--text); border: 1px solid var(--control-line); padding: 8px; }
+.lc-list { display: grid; gap: 4px; overflow: auto; max-height: 43vh; }
+.rv .lc-list .act { display: block; text-align: start; overflow-wrap: anywhere; font-weight: 500; }
+.lc-help, .lc-status { font-size: .93rem; margin: 0; }
+.lc-status:empty { display: none; }
+@media (max-width: 740px) {
+  .lc-work { grid-template-columns: minmax(0,1fr); gap: 8px; }
+  .lc-scroll { max-height: 48vh; }
+  .lc-list { max-height: 22vh; }
+  .rv .line-completion .act { font-size: .86rem; padding: 6px 8px; }
+  .lc-input { grid-template-columns: 1fr auto; align-items: center; }
+  .lc-input textarea { grid-column: 1 / -1; grid-row: 2; font-size: 16px; }
+}

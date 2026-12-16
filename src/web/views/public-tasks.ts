@@ -1,3 +1,4 @@
+import { linesTitle } from "./complete-lines";
 import { TASK_KINDS, TASK_SET, type TaskCard, type TaskKind, type TaskSummary } from "../../shared/public-tasks";
 import { ApiFailure, get, post } from "../api";
 import { bdi, h, mount } from "../dom";
@@ -28,12 +29,12 @@ export function hubCard(href:string,name:string,ic:IconName,left:number|null,est
 }
 
 type Round={id:string;kind:TaskKind;n:number};
-type Catalogue={tasks:TaskSummary[];rounds?:Round[];ratingItems?:number};
+type Catalogue={tasks:TaskSummary[];rounds?:Round[];ratingItems?:number;publicPages?:number;privatePages?:number};
 export function publicTaskList(me?:MeResponse|null) {
   const root=h("div",{class:"stream-list","aria-live":"polite"},t("loading"));
   async function load() {
     try {
-      const {tasks,rounds,ratingItems}=await get<Catalogue>(api);
+      const {tasks,rounds,ratingItems,publicPages,privatePages}=await get<Catalogue>(api);
       const links=TASK_KINDS.flatMap<HTMLElement>(kind => {
         const entry=tasks.find(item => item.kind===kind);
         if (!entry?.queued) return [];
@@ -48,6 +49,8 @@ export function publicTaskList(me?:MeResponse|null) {
         return [h("div",{class:"hub-group"},card,more)];
       });
       if (ratingItems && !me?.isAdmin) links.push(hubCard("#hw",t("hub_ratings"),"tasks",ratingItems,2));
+      if (publicPages) links.unshift(hubCard("#task/lines",linesTitle(false),"add-line",publicPages,8));
+      if (privatePages) links.unshift(hubCard("#task/lines/owner",linesTitle(true),"add-line",privatePages,8));
       mount(root,...links);
       if (!links.length) root.hidden=true;
     } catch {

@@ -1,0 +1,46 @@
+/** Original upright image pixels. Clockwise from top left, with +y down. */
+export type Point = [number,number];
+export type Quad = [Point,Point,Point,Point];
+export interface PageLine { source:number|null; box:Quad; text:string }
+export interface Revision { corners:Quad; lines:PageLine[] }
+export interface LinePage extends Revision { id:string; width:number; height:number }
+export const frame = (w:number,h:number):Quad => [[0,0],[w,0],[w,h],[0,h]];
+export const lineObject = (pin:string) => "complete-lines/v1/"+pin;
+export const isPin = (s:unknown):s is string => typeof s==="string" && /^[a-f0-9]{64}$/.test(s);
+
+export function validQuad(q:unknown,w:number,h:number):q is Quad {
+  if (!Array.isArray(q) || q.length!==4 || !q.every(p=>Array.isArray(p) && p.length===2 &&
+    p.every(Number.isFinite) && p[0]>=0 && p[0]<=w && p[1]>=0 && p[1]<=h)) return false;
+  return q.every(([x,y],i)=>{
+    const [u,v]=q[(i+1)%4], [a,b]=q[(i+2)%4];
+    return (u-x)*(b-y)-(v-y)*(a-x)>=1;
+  });
+}
+
+/** Reject malformed geometry, hidden fields, duplicate source associations and blank human additions. */
+export function revision(data:unknown,w:number,h:number,originals?:number):data is Revision {
+  if (!data || typeof data!=="object" || Object.keys(data).sort().join()!=="corners,lines") return false;
+  const {corners,lines}=data as Revision;
+  const seen=new Set<number>();
+  return validQuad(corners,w,h) && Array.isArray(lines) && lines.length<=500 &&
+    (originals===undefined || lines.length>0) && lines.every((line,i)=>{
+      if (!line || Object.keys(line).sort().join()!=="box,source,text" || !validQuad(line.box,w,h) ||
+          typeof line.text!=="string" || line.text.length>2000 || /[\r\n\u2028\u2029]/u.test(line.text)) return false;
+      if (originals===undefined) return line.source===i;
+      if (!line.text.trim()) return false;
+      if (line.source===null) return true;
+      if (!Number.isInteger(line.source) || line.source<0 || line.source>=originals || seen.has(line.source)) return false;
+      seen.add(line.source);
+      return true;
+    });
+}
+
+/** Inverse sampling map from the upright unit rectangle into an arbitrary convex page. */
+export function perspective([[x,y],[a,b],[c,d],[e,f]]:Quad) {
+  const dx=a-c,dy=b-d,ex=e-c,ey=f-d,rx=x-a+c-e,ry=y-b+d-f,det=dx*ey-dy*ex;
+  const g=(rx*ey-ry*ex)/det,h=(dx*ry-dy*rx)/det;
+  return (u:number,v:number):Point=>{
+    const z=1+g*u+h*v;
+    return [(x+(a-x+g*a)*u+(e-x+h*e)*v)/z,(y+(b-y+g*b)*u+(f-y+h*f)*v)/z];
+  };
+}
