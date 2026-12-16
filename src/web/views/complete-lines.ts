@@ -18,7 +18,7 @@ function sample(image:HTMLImageElement,limit:number) {
   return from.getImageData(0,0,src.width,src.height);
 }
 
-function rectify(canvas:HTMLCanvasElement,src:ImageData,page:LinePage,data:Revision,limit:number,showDone:boolean) {
+function rectify(canvas:HTMLCanvasElement,src:ImageData,page:LinePage,data:Revision,limit:number,showDone:boolean,overlay=true) {
   const transform=rectification(data.corners);
   const {width,height}=transform;
   const scale=Math.min(1,limit/Math.max(width,height));
@@ -35,6 +35,7 @@ function rectify(canvas:HTMLCanvasElement,src:ImageData,page:LinePage,data:Revis
     out.data[j]=pixels[i]!;out.data[j+1]=pixels[i+1]!;out.data[j+2]=pixels[i+2]!;out.data[j+3]=255;
   }
   ctx.putImageData(out,0,0);
+  if(!overlay)return;
   const draw=(box:Quad,accepted:boolean,dashed=false)=>{
     const points=projectBox(transform,box);
     if(!points)return;
@@ -94,11 +95,22 @@ export function completeLinesView(owner:boolean,signedOut:()=>void):ReviewScreen
 
 function editor(root:HTMLElement,heading:HTMLElement,page:LinePage,image:HTMLImageElement,
   submit:(r:Revision)=>Promise<void>,skip:()=>void) {
-  const {width:w,height:hgt}=page;
+  let w=page.width,hgt=page.height;
+  let applied:ReturnType<typeof rectification>|null=null;
+  let inverse:ReturnType<typeof perspective>|null=null;
+  function onScreen(box:Quad) {
+    return applied?projectBox(applied,box):box;
+  }
+  function toSource(box:Quad) {
+    const map=inverse;
+    const q=map?box.map(([x,y])=>map(x/w,y/hgt)) as Quad:box;
+    return validQuad(q,page.width,page.height)?q:null;
+  }
   let data:Revision={corners:page.corners,lines:page.lines};
-  let mode:"edit"|"draw"|"corners"|"preview"|"pan"="edit",selected=data.lines.length?0:-1,zoom=1;
+  let mode:"edit"|"draw"|"corners"|"pan"="edit",selected=data.lines.length?0:-1,zoom=1;
   const history:Revision[]=[];
   const stage=h("div",{class:"lc-stage",dir:"ltr"});
+  stage.style.setProperty("--lc-aspect",String(page.width/page.height));
   const viewport=h("div",{class:"lc-scroll",dir:"ltr"},stage);
   const canvas=h("canvas",{"aria-label":tr("עמוד עם מסגרות שורה","Page with line outlines")});
   const ctx=canvas.getContext("2d")!;
@@ -134,11 +146,25 @@ function editor(root:HTMLElement,heading:HTMLElement,page:LinePage,image:HTMLIma
   });
   const edit=btn(tr("עריכה","Edit"),()=>setMode("edit"));
   const draw=btn(tr("הוספת שורה","Add line"),()=>setMode("draw"));
-  const corners=btn(tr("פינות העמוד","Page corners"),()=>setMode("corners"));
-  const preview=btn(tr("יישור ותצוגה","Deskew preview"),()=>setMode("preview"));
+  const corners=btn(tr("יישור ותצוגה","Deskew preview"),()=>setMode("corners"));
+  const apply=btn(tr("החל יישור","Apply deskew"),()=>{
+    warp();setMode("edit");viewport.scrollTo(0,0);
+  });
+  corners.classList.add("lc-deskew");
+  apply.classList.add("primary");
+  function warp(){
+    applied=rectification(data.corners);
+    inverse=perspective(data.corners);
+    w=applied.width;hgt=applied.height;
+    rectify(full,fullPixels??=sample(image,2600),page,data,2400,false,false);
+    canvas.setAttribute("aria-label",tr("תצוגה מיושרת","Rectified preview"));
+  }
   const undo=btn(tr("ביטול שינוי","Undo"),()=>{
     const prev=history.pop();if (!prev) return;
-    verified.checked=false;data=prev;selected=Math.min(selected,data.lines.length-1);setMode("edit");
+    const rewarp=applied && prev.corners!==data.corners;
+    verified.checked=false;data=prev;selected=Math.min(selected,data.lines.length-1);
+    if(rewarp)warp();
+    setMode(mode==="corners"?"corners":"edit");
   });
   const save=btn(tr("שמירה והמשך","Save and continue"),()=>void finish());
   save.classList.add("primary");
@@ -151,16 +177,36 @@ function editor(root:HTMLElement,heading:HTMLElement,page:LinePage,image:HTMLIma
   const textOverlay=btn(tr("טקסט על הדף","Overlay text"),()=>{
     captions=!captions;textOverlay.setAttribute("aria-pressed",String(captions));paint();
   });
-  const controls=h("div",{class:"lc-bar"},edit,draw,corners,preview,pan,reset,undo,textOverlay,
-    btn(tr("הגדלה +","Zoom +"),()=>resize(1.5)),btn(tr("הקטנה −","Zoom −"),()=>resize(1/1.5)));
+  const zoomIn=btn(tr("הגדלה +","Zoom +"),()=>resize(1.5));
+  const zoomOut=btn(tr("הקטנה −","Zoom −"),()=>resize(1/1.5));
+  const controls=h("div",{class:"lc-bar"},corners,apply,reset,edit,draw,pan,undo,textOverlay,zoomIn,zoomOut);
   let showDone=true;
+  let acceptedToggle:HTMLButtonElement|undefined;
   if(page.hints?.done?.length) {
     const toggle=btn(tr("שורות שאושרו","Accepted lines"),()=>{
       showDone=!showDone;toggle.setAttribute("aria-pressed",String(showDone));paint();
     });
-    toggle.setAttribute("aria-pressed","true");controls.append(toggle);
+    acceptedToggle=toggle;toggle.setAttribute("aria-pressed","true");controls.append(toggle);
   }
-  const input=h("div",{class:"lc-input"},index,field,remove);
+  function rotateLine(degrees:number) {
+    const line=data.lines[selected];
+    if(!line)return;
+    const q=onScreen(line.box);
+    if(!q)return;
+    const cx=q.reduce((n,p)=>n+p[0]/4,0),cy=q.reduce((n,p)=>n+p[1]/4,0);
+    const a=degrees*Math.PI/180,c=Math.cos(a),s=Math.sin(a);
+    const rotated=q.map(([x,y])=>[cx+(x-cx)*c-(y-cy)*s,cy+(x-cx)*s+(y-cy)*c]) as Quad;
+    const result=toSource(rotated);
+    if(!result) {
+      status.textContent=tr("הסיבוב חורג מהצילום. הזיזו את המסגרת פנימה.","Move the box inward to rotate it within the capture.");
+      return;
+    }
+    remember();line.box=result;paint();
+  }
+  const rotation=h("div",{class:"lc-bar lc-rotation"},
+    btn(tr("סיבוב שמאלה 1°","Rotate left 1°"),()=>rotateLine(-1)),
+    btn(tr("סיבוב ימינה 1°","Rotate right 1°"),()=>rotateLine(1)));
+  const input=h("div",{class:"lc-input"},index,field,rotation,remove);
   const verified=h("input",{type:"checkbox"});
   const count=h("p",{class:"lc-help"});
   const confirmCount=h("label",{class:"check"},verified," ",tr(
@@ -209,19 +255,24 @@ function editor(root:HTMLElement,heading:HTMLElement,page:LinePage,image:HTMLIma
     live.hidden=next!=="corners";
     stage.classList.toggle("lc-corners",next==="corners");
     if(next==="corners"){
+      applied=null;inverse=null;w=page.width;hgt=page.height;
+      canvas.setAttribute("aria-label",tr("התאמת ארבע פינות העמוד","Adjust four page corners"));
       zoom=1;stage.style.width="100%";viewport.scrollTo(0,0);
       stage.replaceChildren(canvas,...knobs);
-    } else stage.replaceChildren(next==="preview"?full:canvas);
+    } else stage.replaceChildren(canvas);
     refresh();
   }
   function refresh() {
-    for (const [i,b] of [edit,draw,corners,preview,pan].entries())
-      b.setAttribute("aria-pressed",String(mode===["edit","draw","corners","preview","pan"][i]));
-    textOverlay.hidden=mode==="preview" || mode==="corners";
+    for (const [i,b] of [edit,draw,corners,pan].entries())
+      b.setAttribute("aria-pressed",String(mode===["edit","draw","corners","pan"][i]));
+    const adjusting=mode==="corners";
+    for(const el of [edit,draw,pan,corners,zoomIn,zoomOut,textOverlay,save,confirmCount,count])el.hidden=adjusting;
+    if(acceptedToggle)acceptedToggle.hidden=adjusting;
+    apply.hidden=!adjusting;
+    rotation.hidden=mode!=="edit" || selected<0;
     help.textContent=mode==="pan"?tr("גררו כדי לעבור בין חלקי הדף.","Drag to move around the page."):mode==="draw"?tr("גררו מסגרת סביב שורה חסרה והקלידו את הטקסט.","Drag a box around a missing line and type its text."):
-      mode==="corners"?tr("גררו את הפינות לשולי הדף. השורות מתיישרות בתצוגה החיה.","Drag the corners to the page edges. The preview updates the line outlines as you move."):
-      mode==="preview"?tr("התצוגה מיושרת. אפשר לחזור לפינות או לעריכה.","Rectified preview. Return to corners or edit to make changes."):
-      tr("בחרו שורה בתמונה או ברשימה. גררו מסגרת להזזה או פינה לשינוי הצורה.","Select a line on the image or list. Drag its outline to move it or a corner to reshape it.");
+      mode==="corners"?tr("גררו את ארבע הפינות לשולי הדף ולחצו על ״החל יישור״.","Drag the four handles to the page edges, then choose Apply deskew."):
+      tr("בחרו שורה וסובבו אותה בעזרת כפתורי הסיבוב. גררו כל פינה בנפרד להתאמת המסגרת.","Select a line to rotate it. Drag the outline to move it or each corner to reshape it.");
     if(page.hints) {
       const n=page.hints.expected;
       const done=page.hints.done;
@@ -234,13 +285,13 @@ function editor(root:HTMLElement,heading:HTMLElement,page:LinePage,image:HTMLIma
         "Expected "+n+" lines. Mark only what is visible. Dashed outlines are suggestions.");
     }
     undo.disabled=!history.length;reset.hidden=mode!=="corners";input.hidden=selected<0 || mode!=="edit";
-    panel.hidden=mode==="preview" || mode==="corners";
+    panel.hidden=adjusting;
     index.textContent=tr("שורה ","Line ")+(selected+1)+" / "+data.lines.length;
     field.value=data.lines[selected]?.text??"";typing=false;
     list.replaceChildren(...data.lines.map((_,i)=>{
       const b=btn(label(i),()=>{
         selected=i;setMode("edit");
-        const q=data.lines[i]!.box;
+        const q=onScreen(data.lines[i]!.box);if(!q)return;
         viewport.scrollTop=(q[0][1]+q[2][1])/2*canvas.clientHeight/hgt-viewport.clientHeight/2;
         viewport.scrollLeft=(q[0][0]+q[2][0])/2*canvas.clientWidth/w-viewport.clientWidth/2;
         field.focus({preventScroll:true});
@@ -256,15 +307,11 @@ function editor(root:HTMLElement,heading:HTMLElement,page:LinePage,image:HTMLIma
     ctx.beginPath();for (const [x,y] of q) ctx.lineTo(x,y);ctx.closePath();
   }
   function paint() {
-    if(mode==="preview"){
-      rectify(full,fullPixels??=sample(image,2600),page,data,1600,showDone);
-      return;
-    }
     if (!canvas.clientWidth) return;
     const ratio=w/canvas.clientWidth;
     const pixels=Math.max(1,Math.min(3200,Math.floor(4600*w/hgt),Math.round(canvas.clientWidth*Math.max(2,devicePixelRatio))));
     canvas.width=pixels;canvas.height=Math.max(1,Math.round(pixels*hgt/w));
-    ctx.scale(canvas.width/w,canvas.height/hgt);ctx.drawImage(image,0,0,w,hgt);
+    ctx.scale(canvas.width/w,canvas.height/hgt);ctx.drawImage(applied?full:image,0,0,w,hgt);
     const outline=(q:Quad,chosen:boolean,n?:number)=>{
       const suggested=n!==undefined && ["proposal","projection"].includes(source(n-1));
       ctx.setLineDash(suggested?[6*ratio,4*ratio]:[]);
@@ -292,12 +339,15 @@ function editor(root:HTMLElement,heading:HTMLElement,page:LinePage,image:HTMLIma
     }
     if (showDone && page.hints?.done) {
       ctx.lineWidth=ratio;ctx.strokeStyle="#087f5bb0";
-      for (const box of page.hints.done) {trace(box);ctx.stroke();}
+      for (const box of page.hints.done) {const q=onScreen(box);if(q){trace(q);ctx.stroke();}}
     }
-    data.lines.forEach((line,i)=>{if(i!==selected) outline(line.box,false,i+1);});
-    if (data.lines[selected]) outline(data.lines[selected]!.box,mode==="edit",selected+1);
+    const boxes=data.lines.map(line=>onScreen(line.box));
+    boxes.forEach((box,i)=>{if(box && i!==selected) outline(box,false,i+1);});
+    const chosen=boxes[selected];
+    if(chosen)outline(chosen,mode==="edit",selected+1);
     if(pending)outline(pending,true);
-    if(captions)for(const {text,box} of data.lines) {
+    if(captions)for(const [i,{text}] of data.lines.entries()) {
+      const box=boxes[i];if(!box)continue;
       const left=Math.min(...box.map(p=>p[0])),top=Math.min(...box.map(p=>p[1]));
       const width=Math.max(...box.map(p=>p[0]))-left;
       const size=Math.min(17*ratio,Math.max(10*ratio,(box[3][1]-top)*.8));
@@ -311,9 +361,10 @@ function editor(root:HTMLElement,heading:HTMLElement,page:LinePage,image:HTMLIma
     return [Math.max(0,Math.min(w,(e.clientX-r.left)*w/r.width)),Math.max(0,Math.min(hgt,(e.clientY-r.top)*hgt/r.height))];
   }
   stage.onpointerdown=e=>{
-    if (mode==="preview" || mode==="pan" || drag || !e.isPrimary || e.button!==0) return;
+    if (mode==="pan" || drag || !e.isPrimary || e.button!==0) return;
     const p=point(e);
-    let q=mode==="corners"?data.corners:data.lines[selected]?.box;
+    const activeLine=data.lines[selected];
+    let q=mode==="corners"?data.corners:activeLine?onScreen(activeLine.box):null;
     let handle=-1;
     if (q && mode!=="draw") {
       const near=q.map(v=>dist(v,p));const min=Math.min(...near);
@@ -322,9 +373,9 @@ function editor(root:HTMLElement,heading:HTMLElement,page:LinePage,image:HTMLIma
       else if(min<19*w/canvas.clientWidth) handle=near.indexOf(min);
     }
     if(mode==="edit" && handle<0) {
-      const i=data.lines.findIndex(l=>{trace(l.box);return ctx.isPointInPath(p[0]*canvas.width/w,p[1]*canvas.height/hgt);});
+      const i=data.lines.findIndex(l=>{const box=onScreen(l.box);if(!box)return false;trace(box);return ctx.isPointInPath(p[0]*canvas.width/w,p[1]*canvas.height/hgt);});
       if(i<0)return;
-      selected=i;q=data.lines[i]!.box;refresh();
+      selected=i;q=onScreen(data.lines[i]!.box);refresh();
     }
     if(mode==="corners" && handle<0)return;
     stage.setPointerCapture(e.pointerId);
@@ -337,9 +388,15 @@ function editor(root:HTMLElement,heading:HTMLElement,page:LinePage,image:HTMLIma
     if(mode==="draw") {
       pending=[[Math.min(x,a),Math.min(y,b)],[Math.max(x,a),Math.min(y,b)],[Math.max(x,a),Math.max(y,b)],[Math.min(x,a),Math.max(y,b)]];
     } else {
-      const q=drag.box.map(([u,v],i)=>drag!.handle===i?[x,y]:drag!.handle<0?[u+x-a,v+y-b]:[u,v]) as Quad;
+      const shift=drag.handle<0;
+      const q=drag.box.map(([u,v],i)=>shift?[u+x-a,v+y-b]:drag!.handle===i?
+        [Math.max(0,Math.min(w,u+x-a)),Math.max(0,Math.min(hgt,v+y-b))]:[u,v]) as Quad;
       if(!validQuad(q,w,hgt))return;
-      if(mode==="corners")data.corners=q;else data.lines[selected]!.box=q;
+      if(mode==="corners")data.corners=q;
+      else {
+        const result=toSource(q);if(!result)return;
+        data.lines[selected]!.box=result;
+      }
     }
     dirty=true;paint();
   };
@@ -348,17 +405,18 @@ function editor(root:HTMLElement,heading:HTMLElement,page:LinePage,image:HTMLIma
     if(!drag || e.pointerId!==drag.pointer)return;
     const prior=drag.prior;drag=null;
     if(mode==="draw"){
-      if(!pending || !validQuad(pending,w,hgt) || data.lines.length>=500){
+      const added=pending && validQuad(pending,w,hgt)?toSource(pending):null;
+      if(!added || data.lines.length>=500){
         status.textContent=data.lines.length>=500 ? tr("המגבלה היא 500 שורות לעמוד.","A page can contain up to 500 lines.")
           : tr("גררו מלבן סביב השורה.","Drag a rectangle around the line.");
         pending=null;paint();return;
       }
-      data.lines.push({source:null,box:pending,text:""});selected=data.lines.length-1;
+      data.lines.push({source:null,box:added,text:""});selected=data.lines.length-1;
       remember(prior);setMode("edit");field.focus();
     } else if(dirty)remember(prior);
   };
   async function finish(){
-    if(save.disabled)return;
+    if(save.disabled || mode==="corners")return;
     const invalid=data.lines.findIndex(l=>!l.text.trim());
     if (!data.lines.length || invalid>=0) {
       selected=invalid;setMode("edit");status.textContent=tr("הוסיפו טקסט לכל שורה.","Enter text for every line.");
