@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { expect, it } from "vitest";
 import { OPEN_CONSENT_VERSION, openConsentHash } from "../../src/shared/open-contribution";
-import { lineObject, frame, perspective, revision } from "../../src/shared/complete-lines";
+import { lineObject, frame, perspective, projectBox, projectedRevision, rectification, revision, type Quad } from "../../src/shared/complete-lines";
 import { hash } from "../../src/worker/contributor/config";
 import { handle } from "../../src/worker/index";
 import { Client } from "./helpers";
@@ -23,6 +23,19 @@ it("validates page geometry, associates old lines only once, maps every corner",
   for(const bad of [{...answer,corners:[q[0],q[2],q[1],q[3]]},{...answer,meta:"x"},
     {corners,lines:[{...line,text:" "}]},{corners,lines:[{...line,box:frame(500,30)}]},
     {corners,lines:[{...line,source:0},{...line,source:0}]}])expect(revision(bad,400,600,1)).toBe(false);
+});
+it("maps a skewed crop and its interior lines to full page pixels without drift",()=>{
+  const q:Quad=[[70,15],[340,45],[385,585],[12,553]];
+  const map=perspective(q),transform=rectification(q);
+  const {width,height}=transform;
+  const box:Quad=[map(.1,.3),map(.8,.3),map(.8,.4),map(.1,.4)];
+  const projected=projectBox(transform,box)!;
+  for(const [i,[u,v]] of [[.1,.3],[.8,.3],[.8,.4],[.1,.4]].entries()){
+    expect(projected[i]![0]).toBeCloseTo(u!*width,7);
+    expect(projected[i]![1]).toBeCloseTo(v!*height,7);
+  }
+  expect(projectedRevision(answer).boxes).toEqual([line.box]);
+  expect(projectBox(rectification([[100,100],[200,100],[300,200],[0,200]]),frame(300,200))).toBeNull();
 });
 it("uses the owner account, not the admin role, for discovery, bytes and CC0 answers",async()=>{
   const admin=new Client(),owner=new Client(),guest=new Client();
@@ -64,7 +77,13 @@ it("uses the owner account, not the admin role, for discovery, bytes and CC0 ans
   const image=await request(owner,path+"/image");
   expect(image.status).toBe(200);expect(image.headers.get("cache-control")).toContain("no-store");
   expect((await request(owner,path+"/answer",{...answer,corners:[],countConfirmed:true})).status).toBe(400);
-  expect((await request(owner,path+"/answer",{...answer,countConfirmed:true})).status).toBe(200);
+  const adjusted={...answer,corners:[[10,5],[370,20],[390,590],[10,580]] as Quad};
+  expect((await request(owner,path+"/answer",{...adjusted,countConfirmed:true,rectification:{}})).status).toBe(400);
+  expect((await request(owner,path+"/answer",{...adjusted,countConfirmed:true})).status).toBe(200);
+  const saved=await env.DB.prepare("SELECT revision,rectification FROM line_answers WHERE page_id=?").bind(id)
+    .first<{revision:string;rectification:string}>();
+  expect(JSON.parse(saved!.revision)).toEqual(adjusted);
+  expect(JSON.parse(saved!.rectification)).toEqual(projectedRevision(adjusted));
   expect((await request(owner,path+"/answer",answer)).status).toBe(404);
   expect(await env.DB.prepare("SELECT owner,licence,consent_version FROM line_answers WHERE page_id=?").bind(id).first())
     .toEqual({owner:1,licence:"CC0-1.0",consent_version:OPEN_CONSENT_VERSION});
