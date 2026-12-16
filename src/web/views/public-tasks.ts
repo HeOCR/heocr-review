@@ -1,3 +1,4 @@
+import { pointingTools, watchKeyboard } from "./pointing";
 import { linesTitle } from "./complete-lines";
 import { TASK_KINDS, TASK_SET, type TaskCard, type TaskKind, type TaskSummary } from "../../shared/public-tasks";
 import { ApiFailure, get, post } from "../api";
@@ -84,6 +85,7 @@ export function assignedCards(me:MeResponse) {
 
 export function publicTaskView(kind: TaskKind, signedOut: () => void, round?:string): ReviewScreen {
   const root=h("section",{class:"rc stream-task"});
+  const unwatch=watchKeyboard(root);
   let disposed=false, busy=false, done=0;
   const heading=kind==="correct" && round==="plenary"?t("stream_plenary"):title(kind);
   const back=()=>h("a",{href:"#tasks"},t("all_tasks"));
@@ -168,7 +170,7 @@ export function publicTaskView(kind: TaskKind, signedOut: () => void, round?:str
         input.maxLength=300;
         const confirm=()=>{ if (input.value.trim()) void send(input.value); else notice.textContent=t("stream_invalid"); };
         input.onkeydown=event=>{ if (event.key==="Enter" && !event.isComposing && !event.shiftKey) {event.preventDefault();confirm();} };
-        const row=h("div",{class:"rc-row text"},input);
+        const row=h("div",{class:"rc-row text"},input,pointingTools(input));
         if (task.variant && task.prompt) row.append(h("div",{class:"rc-chips"},[task.prompt,task.variant].map((text,i)=>
           readingChip(text,i?"OCR":t("stream_reference"),()=>{input.value=text;input.focus();}))));
         row.append(h("button",{class:"act primary",type:"button",onclick:confirm},t("rc_confirm")));
@@ -181,5 +183,5 @@ export function publicTaskView(kind: TaskKind, signedOut: () => void, round?:str
       box,h("p",{class:"small"},t("stream_checks")),back());
   }
   void load();
-  return {el:root,dispose:()=>{disposed=true;}};
+  return {el:root,dispose:()=>{disposed=true;unwatch();}};
 }
