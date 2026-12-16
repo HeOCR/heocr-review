@@ -43,12 +43,52 @@ export function revision(data:unknown,w:number,h:number,originals?:number):data 
     });
 }
 
-/** Inverse sampling map from the upright unit rectangle into an arbitrary convex page. */
-export function perspective([[x,y],[a,b],[c,d],[e,f]]:Quad) {
+type Matrix = [number,number,number,number,number,number,number,number,number];
+
+/** Unit page to upright capture, in row-major order. Corners are validated before use. */
+function samplingMatrix([[x,y],[a,b],[c,d],[e,f]]:Quad):Matrix {
   const dx=a-c,dy=b-d,ex=e-c,ey=f-d,rx=x-a+c-e,ry=y-b+d-f,det=dx*ey-dy*ex;
   const g=(rx*ey-ry*ex)/det,h=(dx*ry-dy*rx)/det;
+  return [a-x+g*a,e-x+h*e,x,b-y+g*b,f-y+h*f,y,g,h,1];
+}
+
+export function perspective(q:Quad) {
+  const [a,b,c,d,e,f,g,h]=samplingMatrix(q);
   return (u:number,v:number):Point=>{
     const z=1+g*u+h*v;
-    return [(x+(a-x+g*a)*u+(e-x+h*e)*v)/z,(y+(b-y+g*b)*u+(f-y+h*f)*v)/z];
+    return [(a*u+b*v+c)/z,(d*u+e*v+f)/z];
   };
+}
+
+export interface Rectification { width:number; height:number; sourceToPage:Matrix }
+
+/** Invert the sampler and scale to full page pixels, independent of preview resolution. */
+export function rectification(q:Quad):Rectification {
+  const edge=(i:number,j:number)=>Math.hypot(q[i]![0]-q[j]![0],q[i]![1]-q[j]![1]);
+  const width=Math.max(1,Math.round(Math.max(edge(0,1),edge(3,2))));
+  const height=Math.max(1,Math.round(Math.max(edge(0,3),edge(1,2))));
+  const [a,b,c,d,e,f,g,h]=samplingMatrix(q);
+  const det=a*(e-f*h)-b*(d-f*g)+c*(d*h-e*g);
+  const x=width/det,y=height/det;
+  return {width,height,sourceToPage:[
+    x*(e-f*h),x*(c*h-b),x*(b*f-c*e),
+    y*(f*g-d),y*(a-c*g),y*(c*d-a*f),
+    (d*h-e*g)/det,(b*g-a*h)/det,(a*e-b*d)/det,
+  ]};
+}
+
+/** Preserve out-of-frame coordinates. A box crossing the projective horizon has no finite polygon. */
+export function projectBox({sourceToPage:[a,b,c,d,e,f,g,h,i]}:Rectification,box:Quad):Quad|null {
+  const projected:Point[]=[];
+  for(const [x,y] of box) {
+    const z=g*x+h*y+i;
+    if(!(z>1e-10))return null;
+    projected.push([(a*x+b*y+c)/z,(d*x+e*y+f)/z]);
+  }
+  return projected as Quad;
+}
+
+export function projectedRevision(data:Revision) {
+  const transform=rectification(data.corners);
+  return {...transform,boxes:data.lines.map(line=>projectBox(transform,line.box))};
 }

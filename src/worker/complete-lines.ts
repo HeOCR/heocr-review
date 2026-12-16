@@ -1,4 +1,4 @@
-import { isPin, lineObject, revision } from "../shared/complete-lines";
+import { isPin, lineObject, projectedRevision, revision } from "../shared/complete-lines";
 import { OPEN_CONSENT_VERSION } from "../shared/open-contribution";
 import { isAdmin } from "./admins";
 import { requireReviewer, type Ctx } from "./api";
@@ -64,10 +64,10 @@ export async function completeLines(ctx:Ctx,stream:string,page?:string) {
   if (row.hints && countConfirmed!==true) throw new HttpError(400,"count_required");
   if (!revision(data,row.width,row.height,row.original_count)) throw new HttpError(400,"invalid_revision");
   const saved=await db.prepare(`INSERT OR IGNORE INTO line_answers
-    (page_id,reviewer_id,revision,consent_version,licence,owner,answered_at,count_confirmed)
-    SELECT id,?2,?4,?5,'CC0-1.0',?6,?7,?9 ${due} AND id=?3 AND extraction_sha256=?8`)
+    (page_id,reviewer_id,revision,consent_version,licence,owner,answered_at,count_confirmed,rectification)
+    SELECT id,?2,?4,?5,'CC0-1.0',?6,?7,?9,?10 ${due} AND id=?3 AND extraction_sha256=?8`)
     .bind(stream,id,page,JSON.stringify(data),OPEN_CONSENT_VERSION,Number(isOwner),
-      new Date(ctx.now).toISOString(),row.extraction_sha256,Number(!!row.hints)).run();
+      new Date(ctx.now).toISOString(),row.extraction_sha256,Number(!!row.hints),JSON.stringify(projectedRevision(data))).run();
   if (!saved.meta.changes) throw new HttpError(409,"already_completed");
   return json({ok:true});
 }

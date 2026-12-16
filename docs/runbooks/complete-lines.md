@@ -46,3 +46,11 @@ Use `--stage-only` to store the content-addressed objects privately and check th
 ### Owner review of dense pages
 
 For a private page with many accepted lines, keep only the unresolved suggestions in the editable revision. Optional owner hints carry `done` (accepted quadrilaterals in the original pixel grid), `reasons` (one per original suggestion) and `outside` (count wholly beyond the image). Keep the source-index map with the private batch. The green outlines are a read-only aid and stay out of submitted edits. Never substitute a new box for invisible content. Keep illegible captures inactive for recapture. The server also refuses answers when the owner hint `recapture` is true.
+
+### Correct perspective and project lines
+
+Choose **Page corners** and move the four handles onto the paper. Arrow keys move a focused handle by one source pixel and Shift with an arrow moves it by ten. The small preview follows the drag. **Deskew preview** shows the corrected page at a larger size. Both previews show line outlines. Return to **Edit** to adjust a line on the original capture. **Save and continue** records the geometry with that answer.
+
+The original `line_answers.revision` remains in upright capture pixels. Migration 0059 adds nullable `line_answers.rectification` for each capture and reviewer. The Worker computes it from the validated revision. Its `width` and `height` are the rounded longer opposing edge lengths in original pixels. Its nine `sourceToPage` values form a row-major homography. Multiply the matrix by the column vector (x, y, 1) and divide the first two coordinates by the third. The page spans (0, 0) to (width, height). Use the same transform for the image and all source boxes, including read-only accepted context.
+
+`boxes[i]` is the projected quadrilateral for `revision.lines[i]`, including a new or edited line. Preserve source indices when consuming these arrays. Clip at rasterization, since coordinates can fall outside the corrected frame. A null box crosses the projective horizon and needs review. Prior answers retain their original revision and a null rectification column. Consumers can call `projectedRevision` from `src/shared/complete-lines.ts` on these revisions. A correction never overwrites another reviewer's transform, the original image or the original extraction.
