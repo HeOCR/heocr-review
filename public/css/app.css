@@ -626,3 +626,48 @@ button.hub-card { text-align: start; cursor: pointer; font: inherit; }
   .lc-live canvas { max-height: 36vh; }
   .lc-corners { max-width: calc((48vh - 50px) * var(--lc-aspect)); }
 }
+
+/* Touch entry for correction, transcription and line completion. */
+.point-tools { grid-column: 1 / -1; min-width: 0; }
+.point-tools button {
+  display: grid; place-items: center; min-width: 44px; min-height: 44px; padding: 0;
+  color: var(--text); background: var(--bg); border: 1px solid var(--line-strong);
+  border-radius: 8px; font: inherit; cursor: pointer; touch-action: manipulation;
+}
+.point-tools button:is(:hover,:focus-visible,:active), .point-toggle[aria-expanded=true] {
+  color: var(--accent); border-color: var(--accent); background: var(--accent-soft);
+}
+.point-tools .point-toggle { display: flex; justify-content: center; gap: 10px; width: 100%; font-weight: 600; }
+.point-toggle::after { content: ""; width: 7px; height: 7px; border: solid currentColor; border-width: 0 2px 2px 0; transform: translateY(-2px) rotate(45deg); }
+.point-toggle[aria-expanded=true]::after { transform: translateY(2px) rotate(225deg); }
+.point-grid:not([hidden]) { display: grid; grid-template-columns: repeat(auto-fit,minmax(44px,1fr)); gap: 4px; margin-top: 4px; }
+.point-grid button { font: 24px/1.4 "Noto Sans Hebrew", "Arial Hebrew", Arial, sans-serif; }
+.stream-item .point-tools { margin-bottom: 8px; }
+.point-hint:not(:empty) { display: block; margin-block: 4px; font-size: .93rem; }
+.rv .stream-task > a { display: flex; align-items: center; min-height: 44px; }
+.task-help:not([hidden]) { min-width: 44px; min-height: 44px; }
+.hub-rounds summary { min-height: 44px; }
+.rv .hw-letter-panel button.act { min-height: 44px; min-width: 44px; }
+.rv .hw-letter-panel .hw-letter-flags button.act { min-height: 44px; }
+
+/* Separate the four hit regions even on a crop shorter than a thumb. */
+.lc-work:has(.lc-strip.lc-corners) { grid-template-columns: minmax(0,1fr); }
+.lc-scroll:has(.lc-strip.lc-corners) { padding-block: 46px; }
+.lc-strip.lc-corners .lc-knob { transform: translate(-50%,-100%); }
+.lc-strip.lc-corners .lc-knob:nth-last-child(-n+2) { transform: translate(-50%,0); }
+.lc-strip .lc-knob::after {
+  content: ""; position: absolute; left: calc(50% - 1px); top: calc(50% + 12px);
+  background: #0257ce; width: 2px; height: 10px;
+}
+.lc-strip .lc-knob:nth-last-child(-n+2)::after { top: 0; }
+@media (max-width: 660px) {
+  .stream-task .stream-item { padding: 12px; }
+  .hw-letter-panel { width: 100%; }
+  .hw-letter-grid[dir=rtl] { grid-template-columns: repeat(auto-fit,minmax(44px,1fr)); gap: 5px; }
+  .hw-letter-grid[dir=ltr] { grid-template-columns: repeat(5,minmax(0,1fr)); gap: 5px; }
+  .lc-input textarea { font-size: 1.2rem; line-height: 1.6; }
+  .lc-input > .act { grid-column: 2; grid-row: 1; }
+  .lc-list .act { min-width: 0; }
+  .lc-bar .act { min-width: 44px; }
+  .lc-work:has(.lc-strip.lc-corners) .lc-live canvas { width: 100%; }
+}

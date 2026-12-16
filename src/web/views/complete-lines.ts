@@ -1,3 +1,4 @@
+import { pointingTools, watchKeyboard } from "./pointing";
 import { frame, perspective, projectBox, rectification, validQuad, type LinePage, type Point, type Quad, type Revision } from "../../shared/complete-lines";
 import { ApiFailure, get, post } from "../api";
 import { h, mount } from "../dom";
@@ -110,6 +111,7 @@ function editor(root:HTMLElement,heading:HTMLElement,page:LinePage,image:HTMLIma
   let mode:"edit"|"draw"|"corners"|"pan"="edit",selected=data.lines.length?0:-1,zoom=1;
   const history:Revision[]=[];
   const stage=h("div",{class:"lc-stage",dir:"ltr"});
+  if(page.width>3*page.height)stage.classList.add("lc-strip");
   stage.style.setProperty("--lc-aspect",String(page.width/page.height));
   const viewport=h("div",{class:"lc-scroll",dir:"ltr"},stage);
   const canvas=h("canvas",{"aria-label":tr("עמוד עם מסגרות שורה","Page with line outlines")});
@@ -138,7 +140,7 @@ function editor(root:HTMLElement,heading:HTMLElement,page:LinePage,image:HTMLIma
   const list=h("div",{class:"lc-list"});
   const status=h("p",{role:"status",class:"lc-status"});
   const help=h("p",{class:"lc-help"});
-  const field=h("textarea",{rows:2,dir:"auto","aria-label":tr("טקסט השורה","Line text"),maxlength:2000});
+  const field=h("textarea",{rows:2,dir:"rtl",lang:"he","aria-label":tr("טקסט השורה","Line text"),maxlength:2000});
   const index=h("strong");
   const remove=btn(tr("מחיקת שורה","Remove line"),()=>{
     if (selected<0) return;
@@ -206,7 +208,7 @@ function editor(root:HTMLElement,heading:HTMLElement,page:LinePage,image:HTMLIma
   const rotation=h("div",{class:"lc-bar lc-rotation"},
     btn(tr("סיבוב שמאלה 1°","Rotate left 1°"),()=>rotateLine(-1)),
     btn(tr("סיבוב ימינה 1°","Rotate right 1°"),()=>rotateLine(1)));
-  const input=h("div",{class:"lc-input"},index,field,rotation,remove);
+  const input=h("div",{class:"lc-input"},index,field,pointingTools(field),rotation,remove);
   const verified=h("input",{type:"checkbox"});
   const count=h("p",{class:"lc-help"});
   const confirmCount=h("label",{class:"check"},verified," ",tr(
@@ -358,7 +360,10 @@ function editor(root:HTMLElement,heading:HTMLElement,page:LinePage,image:HTMLIma
   }
   function point(e:PointerEvent):Point {
     const r=canvas.getBoundingClientRect();
-    return [Math.max(0,Math.min(w,(e.clientX-r.left)*w/r.width)),Math.max(0,Math.min(hgt,(e.clientY-r.top)*hgt/r.height))];
+    const x=(e.clientX-r.left)*w/r.width,y=(e.clientY-r.top)*hgt/r.height;
+    // A short crop has grips outside the image. Measure the whole drag
+    // from the touch point, then clamp only the resulting corner.
+    return mode==="corners"?[x,y]:[Math.max(0,Math.min(w,x)),Math.max(0,Math.min(hgt,y))];
   }
   stage.onpointerdown=e=>{
     if (mode==="pan" || drag || !e.isPrimary || e.button!==0) return;
@@ -370,7 +375,7 @@ function editor(root:HTMLElement,heading:HTMLElement,page:LinePage,image:HTMLIma
       const near=q.map(v=>dist(v,p));const min=Math.min(...near);
       const knob=knobs.indexOf(e.target as HTMLButtonElement);
       if(knob>=0)handle=knob;
-      else if(min<19*w/canvas.clientWidth) handle=near.indexOf(min);
+      else if(min<22*w/canvas.clientWidth) handle=near.indexOf(min);
     }
     if(mode==="edit" && handle<0) {
       const i=data.lines.findIndex(l=>{const box=onScreen(l.box);if(!box)return false;trace(box);return ctx.isPointInPath(p[0]*canvas.width/w,p[1]*canvas.height/hgt);});
@@ -443,7 +448,8 @@ function editor(root:HTMLElement,heading:HTMLElement,page:LinePage,image:HTMLIma
     viewport.scrollTo(hand.left+hand.x-e.clientX,hand.top+hand.y-e.clientY);
   });
   canvas.addEventListener("lostpointercapture",()=>{hand=undefined;});
+  const unwatch=watchKeyboard(root);
   const observer=new ResizeObserver(paint);observer.observe(stage);
   setMode("edit");
-  return ()=>{observer.disconnect();cancelAnimationFrame(animation);};
+  return ()=>{unwatch();observer.disconnect();cancelAnimationFrame(animation);};
 }
