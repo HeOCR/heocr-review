@@ -3,6 +3,7 @@ export type TaskKind = typeof TASK_KINDS[number];
 export function taskKind(s: string): s is TaskKind {
   return (TASK_KINDS as readonly string[]).includes(s);
 }
+export const PLENARY_PREFIX = "plenary-lines-";
 export const TASK_WINDOW = 200;
 export const TASK_SET = 10;
 export interface TaskSummary { kind: TaskKind; queued: number; reserve: number }

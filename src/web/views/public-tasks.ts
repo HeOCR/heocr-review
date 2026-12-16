@@ -29,12 +29,12 @@ export function hubCard(href:string,name:string,ic:IconName,left:number|null,est
 }
 
 type Round={id:string;kind:TaskKind;n:number};
-type Catalogue={tasks:TaskSummary[];rounds?:Round[];ratingItems?:number;publicPages?:number;privatePages?:number};
+type Catalogue={tasks:TaskSummary[];rounds?:Round[];ratingItems?:number;plenaryLines?:number;publicPages?:number;privatePages?:number};
 export function publicTaskList(me?:MeResponse|null) {
   const root=h("div",{class:"stream-list","aria-live":"polite"},t("loading"));
   async function load() {
     try {
-      const {tasks,rounds,ratingItems,publicPages,privatePages}=await get<Catalogue>(api);
+      const {tasks,rounds,ratingItems,plenaryLines,publicPages,privatePages}=await get<Catalogue>(api);
       const links=TASK_KINDS.flatMap<HTMLElement>(kind => {
         const entry=tasks.find(item => item.kind===kind);
         if (!entry?.queued) return [];
@@ -49,6 +49,8 @@ export function publicTaskList(me?:MeResponse|null) {
         return [h("div",{class:"hub-group"},card,more)];
       });
       if (ratingItems && !me?.isAdmin) links.push(hubCard("#hw",t("hub_ratings"),"tasks",ratingItems,2));
+      if (plenaryLines) links.unshift(hubCard("#task/correct/plenary",t("stream_plenary"),"exact",plenaryLines,
+        Math.ceil(minutes.correct*Math.min(plenaryLines,TASK_SET)/TASK_SET)));
       if (publicPages) links.unshift(hubCard("#task/lines",linesTitle(false),"add-line",publicPages,8));
       if (privatePages) links.unshift(hubCard("#task/lines/owner",linesTitle(true),"add-line",privatePages,8));
       mount(root,...links);
@@ -83,9 +85,10 @@ export function assignedCards(me:MeResponse) {
 export function publicTaskView(kind: TaskKind, signedOut: () => void, round?:string): ReviewScreen {
   const root=h("section",{class:"rc stream-task"});
   let disposed=false, busy=false, done=0;
+  const heading=kind==="correct" && round==="plenary"?t("stream_plenary"):title(kind);
   const back=()=>h("a",{href:"#tasks"},t("all_tasks"));
   function finish(more:boolean) {
-    mount(root,h("h1",{},title(kind)),h("p",{role:"status"},t(more?"stream_done":"no_tasks_left")),
+    mount(root,h("h1",{},heading),h("p",{role:"status"},t(more?"stream_done":"no_tasks_left")),
       ...(more?[h("button",{class:"act primary",onclick:()=>{done=0;void load();}},t("stream_more"))]:[]),back());
   }
   async function load() {
@@ -174,7 +177,7 @@ export function publicTaskView(kind: TaskKind, signedOut: () => void, round?:str
     }
     if (task.attribution) box.append(h("p",{class:"small",dir:"auto"},task.attribution));
     box.append(button(t("hw_skip"),null),notice);
-    mount(root,h("h1",{},title(kind)),h("span",{class:"small"},t("stream_progress",{n:done+1,total:TASK_SET})),
+    mount(root,h("h1",{},heading),h("span",{class:"small"},t("stream_progress",{n:done+1,total:TASK_SET})),
       box,h("p",{class:"small"},t("stream_checks")),back());
   }
   void load();

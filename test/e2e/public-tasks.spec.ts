@@ -106,3 +106,30 @@ for(const admin of [false,true]) test("one task hub, account permissions and upl
   await page.locator("#nav a[href='#tasks']").click();
   await expect(page.locator(".hub-title")).toHaveText("משימות");
 });
+
+for (const lang of ["he","en"]) test("verify or correct a line retains its own stream in "+lang,async({page})=>{
+  await page.setViewportSize({width:360,height:800});
+  await page.route("**/api/config",async route=>{
+    const r=await route.fetch();
+    await route.fulfill({response:r,json:{...await r.json(),openContribution:true}});
+  });
+  await page.route("**/api/public-tasks",r=>r.fulfill({json:{tasks:[],plenaryLines:217}}));
+  await page.goto("/app/?lang="+lang+"#tasks");
+  const label=lang==="he"?"בדיקה ותיקון של שורה":"Verify or correct a line";
+  const link=page.locator('.stream-list a[href="#task/correct/plenary"]');
+  await expect(link).toContainText(label);
+  await expect(link).toContainText("217");
+  await link.click();
+  await expect.poll(()=>page.evaluate(()=>sessionStorage.getItem("heocr-review.after-sign-in"))).toBe("task/correct/plenary");
+  await page.route("**/api/me",r=>r.fulfill({json:{reviewerId:"rv_00000002",termsCurrent:true,isAdmin:false,hwOnly:true,openConsentCurrent:true}}));
+  const task={id:"8".repeat(64),ticket:"9".repeat(64),kind:"correct",prompt:"עלה",variant:"עץ",
+    images:["data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="]};
+  await page.route("**/api/public-tasks/correct/next?round=plenary",r=>r.fulfill({json:{task}}));
+  await page.reload();
+  await expect(page.locator(".stream-task h1")).toHaveText(label);
+  await expect(page.locator(".stream-task img")).toHaveCount(1);
+  await expect(page.locator(".stream-task textarea")).toHaveValue("עלה");
+  await page.locator(".stream-task .rc-chip").last().click();
+  await expect(page.locator(".stream-task textarea")).toHaveValue("עץ");
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+});

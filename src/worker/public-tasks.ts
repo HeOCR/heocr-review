@@ -1,7 +1,7 @@
 import { lineCounts } from "./complete-lines";
 import { OPEN_CONSENT_VERSION } from "../shared/open-contribution";
 import { isLetterAnswer } from "../shared/hw-letter";
-import { TASK_WINDOW, taskKind, taskObject, type MediaSlice, type TaskCard, type TaskKind } from "../shared/public-tasks";
+import { PLENARY_PREFIX, TASK_WINDOW, taskKind, taskObject, type MediaSlice, type TaskCard, type TaskKind } from "../shared/public-tasks";
 import { normalize } from "../shared/ref-correct";
 import { readSession } from "./auth/session";
 import { requireReviewer, type Ctx } from "./api";
@@ -25,26 +25,33 @@ async function volunteer(ctx: Ctx, write: boolean) {
   return id;
 }
 
+// Keep single-line corrections separate from page editing and other correction rounds.
+const plenary = `(kind='correct' AND round_id GLOB '${PLENARY_PREFIX}*' AND rating_manifest_sha256 IS NULL)`;
+
 /** Signed-out discovery contains counts only. Reserves flow into the first 200 as votes settle items. */
 export async function catalogue(ctx: Ctx) {
   enabled(ctx);
   const actor=await readSession(ctx.env,ctx.request,ctx.now);
   // Counts use the same eligibility as next(), including this person's prior skips.
   const {results}=await ctx.env.DB.prepare(`SELECT kind,
-    CASE WHEN rating_manifest_sha256 IS NOT NULL THEN round_id END AS id,COUNT(*) AS n
+    CASE WHEN ${plenary} THEN 'plenary' WHEN rating_manifest_sha256 IS NOT NULL THEN round_id END AS id,COUNT(*) AS n
     FROM public_task_due i WHERE gold IS NULL
     AND NOT EXISTS (SELECT 1 FROM public_task_votes v WHERE v.item=i.id AND v.rater_id=?1)
     GROUP BY kind,2 ORDER BY 2 DESC`).bind(actor).all<{kind:TaskKind;id:string|null;n:number}>();
   const totals=new Map<TaskKind,number>();
-  for (const row of results) totals.set(row.kind,(totals.get(row.kind)??0)+row.n);
-  const linked=results.filter(row=>row.id!==null);
+  let plenaryLines=0;
+  for (const row of results) {
+    if (row.kind==="correct" && row.id==="plenary") plenaryLines=row.n;
+    else totals.set(row.kind,(totals.get(row.kind)??0)+row.n);
+  }
+  const linked=results.filter(row=>row.id!==null && row.kind!=="correct");
   const native=await ctx.env.DB.prepare(`SELECT COALESCE(SUM(s.trials-(SELECT COUNT(*) FROM hw_rating_answers a
       WHERE a.session_id=s.id AND a.rater_id=?1 AND a.answered_at IS NOT NULL)),0) AS n
     FROM hw_rating_sessions s WHERE s.status='open' AND s.review_split='train'
     AND s.public=1 AND s.public_admission_sha256 IS NOT NULL AND s.mode<>'paint'
     AND NOT EXISTS (SELECT 1 FROM public_task_rounds r WHERE r.id=s.id
       AND r.rating_manifest_sha256=s.manifest_sha256)`).bind(actor).first<number>("n");
-  return json({...await lineCounts(ctx,actor),...(linked.length?{rounds:linked}:{}),...(native?{ratings:true,ratingItems:native}:{}),
+  return json({...await lineCounts(ctx,actor),...(plenaryLines?{plenaryLines}:{}),...(linked.length?{rounds:linked}:{}),...(native?{ratings:true,ratingItems:native}:{}),
     tasks:[...totals].map(([kind,n])=>({kind,queued:Math.min(n,TASK_WINDOW),reserve:Math.max(0,n-TASK_WINDOW)}))});
 }
 
@@ -76,11 +83,14 @@ export async function next(ctx: Ctx, kind: string) {
   // One concealed verification control in each ten draws, including for subjective rating tasks.
   const control = parseInt((await seal(ctx,id,"control/"+Math.floor(n/10))).slice(0,8),16)%10 === n%10;
   const round=ctx.url.searchParams.get("round");
+  const scope = kind==="correct" && round==="plenary" ? plenary :
+    round===null ? `NOT ${plenary}` : "(round_id=?4 AND rating_manifest_sha256 IS NOT NULL)";
+  const args = round===null || (kind==="correct" && round==="plenary") ? [kind] : [kind,round];
   const pick = (gold: boolean, syntheticOnly = false) => db.prepare(`SELECT synthetic,id,kind,media,bundle_sha256,prompt,variant,attribution FROM (
-    SELECT * FROM public_task_due i WHERE ${gold ? "gold IS NOT NULL" + (syntheticOnly ? " AND synthetic=1" : "") : "gold IS NULL AND kind=?3 AND (?4 IS NULL OR (round_id=?4 AND rating_manifest_sha256 IS NOT NULL))"}
+    SELECT * FROM public_task_due i WHERE ${gold ? "gold IS NOT NULL" + (syntheticOnly ? " AND synthetic=1" : "") : `gold IS NULL AND kind=?3 AND ${scope}`}
       AND NOT EXISTS (SELECT 1 FROM public_task_votes v WHERE v.item=i.id AND v.rater_id=?1)
     ORDER BY votes DESC,id LIMIT ${TASK_WINDOW})
-    ORDER BY id<?2,id LIMIT 1`).bind(id,seed,...(gold?[]:[kind,round])).first<Item>();
+    ORDER BY id<?2,id LIMIT 1`).bind(id,seed,...(gold?[]:args)).first<Item>();
   const regular = await pick(false);
   if (!regular) return json({task:null});
   const item = control ? (await pick(true,regular.synthetic===1) ?? regular) : regular;
