@@ -565,3 +565,7 @@ main.doc .hub-title { margin: 0; }
 
 .stream-list [role=status]:empty { display: none; }
 button.hub-card { text-align: start; cursor: pointer; font: inherit; }
+
+.open-consent > .check { display: flex; align-items: baseline; gap: .65em; margin-block: 1rem; }
+.open-consent > .stack { display: grid; gap: .5rem; justify-items: start; }
+.rv .act.guardian-choice { height: auto; white-space: normal; line-height: 1.5; padding-block: .55em; }

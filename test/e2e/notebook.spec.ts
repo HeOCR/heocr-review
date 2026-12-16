@@ -45,7 +45,7 @@ test("a signed-in adult can choose and upload a notebook page without printing",
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   const agree = page.getByRole("button", { name: OPEN_CONSENT.en.accept, exact: true });
   await expect(agree).toBeDisabled();
-  await page.getByRole("checkbox", { name: OPEN_CONSENT.en.body }).check();
+  await page.getByRole("checkbox", { name: /I agree to release my answers/ }).check();
   await agree.click();
   await expect(page.getByRole("heading", { name: "Notebook mode" })).toBeVisible();
   await expect(page.locator("main ol > li")).toHaveCount(0);
