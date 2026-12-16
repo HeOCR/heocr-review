@@ -42,7 +42,10 @@ for (const lang of ["he", "en"] as const) {
     await expect(page.getByRole("textbox")).toHaveCount(0);
     expect(enrolments).toBe(0);
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
-    await page.locator(".guardian-choice").press("Enter");
+    const secondary = page.locator(".guardian-choice");
+    const primary = (await submit.boundingBox())!;
+    expect((await secondary.boundingBox())!.y).toBeGreaterThanOrEqual(primary.y + primary.height);
+    await secondary.press("Enter");
     await expect(page.getByRole("textbox")).toBeVisible();
     await expect(page.getByText("Guardian agreement")).toBeVisible();
     await page.getByRole("button",{name:lang==="he"?"חזרה":"Back",exact:true}).click();

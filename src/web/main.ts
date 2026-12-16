@@ -223,7 +223,7 @@ function guardianChoice(returning = false): HTMLButtonElement {
   const label = returning
     ? (lang() === "he" ? "אישור הורה או אפוטרופוס" : "Guardian consent")
     : (lang() === "he" ? "אני מתחת לגיל 18 ויש לי אישור מהורה או מאפוטרופוס" : "I am under 18 and my parent/guardian approves");
-  return h("button", {type:"button", class:"act guardian-choice", onclick:() => {
+  return h("button", {type:"button", class:"act quiet guardian-choice", onclick:() => {
     if (!me) return;
     show("doc", contributorView(me.reviewerId, true, signedOut, {guardian:true, back:()=>void route()}));
   }}, label);
