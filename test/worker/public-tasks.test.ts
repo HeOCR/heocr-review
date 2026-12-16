@@ -12,7 +12,7 @@ const exec={waitUntil(){}} as unknown as ExecutionContext;
 const request = (client:Client,route:string,body?:object,admin="") => handle(new Request(origin+route,{
   method:body?"POST":"GET",body:body?JSON.stringify(body):undefined,
   headers:{origin,cookie:client.cookie,"content-type":"application/json"}}),
-  {...env,OPEN_CONTRIBUTION_ENABLED:"1",RATERS_HW_ONLY:"1",ADMIN_REVIEWER_IDS:admin},exec);
+  {...env,OPEN_CONTRIBUTION_ENABLED:"1",RATERS_HW_ONLY:"1",ADMIN_REVIEWER_IDS:admin,RESTRICTED_REFERENCE_REVIEWER_ID:admin},exec);
 const opt={version:OPEN_CONSENT_VERSION,language:"he",copySha256:openConsentHash("he"),accept:true};
 const id="a".repeat(64), key="b".repeat(64);
 const open=()=>env.DB.prepare("UPDATE public_task_rounds SET public=1 WHERE id='invented'").run();
@@ -212,17 +212,17 @@ it("keeps DEV out even with admission hashes, owner access and a public default"
   expect(await draw(c)).toBeNull();
 });
 
-it("rotates the two newest admitted synthetic ratings on activation without losing history",async()=>{
+it("rotates letters and lines independently while retaining native owner sessions and exports",async()=>{
   const db=env.DB;
   // Worker tests in this file share the local database, including the blind-letter fixture.
   await db.prepare("UPDATE hw_rating_sessions SET status='closed' WHERE id IN (SELECT id FROM open_synthetic_ratings)").run();
-  const create=async (n:number,synthetic=true,staged=false)=>{
+  const create=async (n:number,synthetic=true,staged=false,letter=false)=>{
     const name="rotation-"+n, digest=await hash(name);
     await db.batch([
       db.prepare("INSERT INTO hw_rating_sessions(id,title,manifest_sha256,status,trials,imported_at,public) VALUES (?,'fixture',?,'staged',1,?,0)").bind(name,digest,"2026-12-0"+n),
       db.prepare(`INSERT INTO hw_rating_items(session_id,item_id,unit,r2_key,content_type,sha256,meta_json)
-        VALUES (?,'x','line',?,'image/png',?,?)`).bind(name,`public-contribution/rating/${name}/${digest}.png`,digest,JSON.stringify({synthetic})),
-      db.prepare("INSERT INTO hw_rating_trials(session_id,position,trial_id,kind,unit,item_a) VALUES (?,1,'a','score','line','x')").bind(name),
+        VALUES (?,'x',?,?,'image/png',?,?)`).bind(name,letter?'glyph':'line',`public-contribution/rating/${name}/${digest}.png`,digest,JSON.stringify({synthetic})),
+      db.prepare("INSERT INTO hw_rating_trials(session_id,position,trial_id,kind,unit,item_a,blind_letter) VALUES (?,1,'a','score',?,'x',?)").bind(name,letter?'glyph':'line',Number(letter)),
       db.prepare("UPDATE hw_rating_sessions SET public=1,public_admission_sha256=?,status=? WHERE id=?").bind(digest,staged?"staged":"open",name),
     ]);
   };
@@ -231,14 +231,21 @@ it("rotates the two newest admitted synthetic ratings on activation without losi
   const {who}=await person("rotation-user");
   await db.prepare(`INSERT INTO hw_rating_answers(session_id,rater_id,position,revision,value,skipped,flagged,swapped,latency_ms,answered_at)
     VALUES ('rotation-1',?,1,1,4,0,0,0,400,1)`).bind(who).run();
+  const retired=async()=> (await db.prepare("SELECT round_id FROM retired_synthetic WHERE round_id LIKE 'rotation-%' ORDER BY round_id").all()).results.map(r=>r.round_id);
   await create(2);await create(3,false);await create(4,true,true);
-  expect(await status(1)).toBe("open");
+  await create(5,true,false,true);await create(6,true,false,true);
+  expect(await retired()).toEqual([]);
   await db.prepare("UPDATE hw_rating_sessions SET status='open' WHERE id='rotation-4'").run();
-  expect(await status(1)).toBe("closed");
-  for(const n of [2,3,4])expect(await status(n)).toBe("open");
+  expect(await retired()).toEqual(["rotation-1"]);
+  await create(7,true,false,true);
+  expect(await retired()).toEqual(["rotation-1","rotation-5"]);
+  for(const n of [1,2,3,4,5,6,7])expect(await status(n)).toBe("open");
+  const catalogue=await (await request(new Client(),path)).json<{ratingItems:number}>();
+  expect(catalogue.ratingItems).toBe(5);
   await db.prepare("UPDATE hw_rating_sessions SET status='open' WHERE id='rotation-1'").run();
-  expect(await status(1)).toBe("closed");
+  expect(await retired()).toEqual(["rotation-1","rotation-5"]);
   expect(await db.prepare("SELECT value FROM hw_rating_answers WHERE session_id='rotation-1'").first("value")).toBe(4);
+  await db.prepare("UPDATE hw_rating_sessions SET status='closed' WHERE id LIKE 'rotation-%'").run();
 });
 
 it("isolates admitted plenary crops from ordinary corrections, including skips and withdrawal",async()=>{
@@ -272,4 +279,48 @@ it("isolates admitted plenary crops from ordinary corrections, including skips a
   expect(await catalogue(visitor)).toHaveProperty("plenaryLines",1);
   await env.DB.prepare("UPDATE public_task_rounds SET public=0 WHERE id=?").bind(round).run();
   expect(await catalogue(visitor)).not.toHaveProperty("plenaryLines");
+});
+
+it("retires only a repeated kind in a mixed bundle and enforces the same visibility at vote time",async()=>{
+  await seed();
+  const db=env.DB, viewer=await person("rotation-viewer"), owner=await person("rotation-owner");
+  await db.prepare("INSERT INTO review_owner_accounts(reviewer_id) VALUES (?)").bind(owner.who).run();
+  const media=JSON.stringify([{offset:2,length:3,sha256:await hash("ink")}]);
+  async function publish(n:number) {
+    const round="mixed-"+n, kinds=n===1?["handwriting","glyph","pair","transcribe"]:["handwriting"];
+    await db.batch([
+      db.prepare("INSERT INTO public_task_rounds(id,manifest_sha256,bundle_sha256,total,public) VALUES (?,?,?,?,0)")
+        .bind(round,await hash(round),key,kinds.length+1),
+      ...await Promise.all(kinds.map(async kind=>db.prepare(
+        "INSERT INTO public_task_items(id,round_id,kind,media,synthetic,origin) VALUES (?,?,?,?,1,'synthetic')")
+        .bind(await hash(round+kind),round,kind,media))),
+      db.prepare("INSERT INTO public_task_items(id,round_id,kind,media,gold,synthetic,origin) VALUES (?,?,'verify',?,'yes',1,'synthetic')")
+        .bind(await hash(round+"control"),round,media),
+      db.prepare("UPDATE public_task_rounds SET public=1,admission_sha256=? WHERE id=?").bind(key,round)
+    ]);
+  }
+  await publish(1);
+  const first=await hash("mixed-1handwriting");
+  const get=async (c:Client,admin="")=>{
+    const response=await request(c,path+"/handwriting/next",undefined,admin);
+    const {task}=await response.json<{task:TaskCard}>();
+    if(task.kind!=="verify") return task;
+    expect((await vote(c,task,"yes")).status).toBe(200);
+    return (await (await request(c,path+"/handwriting/next",undefined,admin)).json<{task:TaskCard}>()).task;
+  };
+  const stale=await get(viewer.c), retained=await get(owner.c,owner.who);
+  expect(stale.id).toBe(first);
+  await publish(2);await publish(3);
+  const counts=async (c:Client,admin="")=>{
+    const {tasks}=await (await request(c,path,undefined,admin)).json<{tasks:{kind:string;queued:number}[]}>();
+    return Object.fromEntries(tasks.map(t=>[t.kind,t.queued]));
+  };
+  expect(await counts(new Client())).toEqual({handwriting:2,glyph:1,pair:1,transcribe:1});
+  expect((await counts(viewer.c,viewer.who)).handwriting).toBe(2);
+  expect((await counts(owner.c,owner.who)).handwriting).toBe(3);
+  expect((await vote(viewer.c,stale,"3")).status).toBe(409);
+  expect((await request(owner.c,path+"/"+first+"/answer",{ticket:retained.ticket,answer:"4"},owner.who)).status).toBe(200);
+  await db.prepare("UPDATE public_task_rounds SET public=0 WHERE id='mixed-3'").run();
+  expect((await counts(new Client())).handwriting).toBe(1);
+  expect(await db.prepare("SELECT COUNT(*) n FROM synthetic_publications WHERE round_id LIKE 'mixed-%' AND kind='verify'").first("n")).toBe(0);
 });

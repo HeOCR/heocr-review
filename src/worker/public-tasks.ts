@@ -1,4 +1,4 @@
-import { lineCounts } from "./complete-lines";
+import { lineCounts, reviewOwner } from "./complete-lines";
 import { OPEN_CONSENT_VERSION } from "../shared/open-contribution";
 import { isLetterAnswer } from "../shared/hw-letter";
 import { PLENARY_PREFIX, TASK_WINDOW, taskKind, taskObject, type MediaSlice, type TaskCard, type TaskKind } from "../shared/public-tasks";
@@ -28,14 +28,20 @@ async function volunteer(ctx: Ctx, write: boolean) {
 // Keep single-line corrections separate from page editing and other correction rounds.
 const plenary = `(kind='correct' AND round_id GLOB '${PLENARY_PREFIX}*' AND rating_manifest_sha256 IS NULL)`;
 
+// These fixed view names are selected server-side. Both enforce admission and withdrawal.
+async function dueFor(ctx:Ctx,actor:string|null) {
+  return await reviewOwner(ctx,actor) ? "admitted_task_due" : "public_task_due";
+}
+
 /** Signed-out discovery contains counts only. Reserves flow into the first 200 as votes settle items. */
 export async function catalogue(ctx: Ctx) {
   enabled(ctx);
   const actor=await readSession(ctx.env,ctx.request,ctx.now);
+  const due=await dueFor(ctx,actor);
   // Counts use the same eligibility as next(), including this person's prior skips.
   const {results}=await ctx.env.DB.prepare(`SELECT kind,
     CASE WHEN ${plenary} THEN 'plenary' WHEN rating_manifest_sha256 IS NOT NULL THEN round_id END AS id,COUNT(*) AS n
-    FROM public_task_due i WHERE gold IS NULL
+    FROM ${due} i WHERE gold IS NULL
     AND NOT EXISTS (SELECT 1 FROM public_task_votes v WHERE v.item=i.id AND v.rater_id=?1)
     GROUP BY kind,2 ORDER BY 2 DESC`).bind(actor).all<{kind:TaskKind;id:string|null;n:number}>();
   const totals=new Map<TaskKind,number>();
@@ -49,6 +55,7 @@ export async function catalogue(ctx: Ctx) {
       WHERE a.session_id=s.id AND a.rater_id=?1 AND a.answered_at IS NOT NULL)),0) AS n
     FROM hw_rating_sessions s WHERE s.status='open' AND s.review_split='train'
     AND s.public=1 AND s.public_admission_sha256 IS NOT NULL AND s.mode<>'paint'
+    AND NOT EXISTS (SELECT 1 FROM retired_synthetic x WHERE x.round_id=s.id)
     AND NOT EXISTS (SELECT 1 FROM public_task_rounds r WHERE r.id=s.id
       AND r.rating_manifest_sha256=s.manifest_sha256)`).bind(actor).first<number>("n");
   return json({...await lineCounts(ctx,actor),...(plenaryLines?{plenaryLines}:{}),...(linked.length?{rounds:linked}:{}),...(native?{ratings:true,ratingItems:native}:{}),
@@ -77,6 +84,7 @@ const reverse = (ticket: string) => parseInt(ticket[0]!,16)%2===1;
 export async function next(ctx: Ctx, kind: string) {
   const id = await volunteer(ctx,false);
   if (!taskKind(kind)) throw missing();
+  const due=await dueFor(ctx,id);
   const db = ctx.env.DB;
   const n = await db.prepare("SELECT COUNT(*) AS n FROM public_task_votes WHERE rater_id=?").bind(id).first<number>("n") ?? 0;
   const seed = await seal(ctx,id,"draw/"+n);
@@ -87,7 +95,7 @@ export async function next(ctx: Ctx, kind: string) {
     round===null ? `NOT ${plenary}` : "(round_id=?4 AND rating_manifest_sha256 IS NOT NULL)";
   const args = round===null || (kind==="correct" && round==="plenary") ? [kind] : [kind,round];
   const pick = (gold: boolean, syntheticOnly = false) => db.prepare(`SELECT synthetic,id,kind,media,bundle_sha256,prompt,variant,attribution FROM (
-    SELECT * FROM public_task_due i WHERE ${gold ? "gold IS NOT NULL" + (syntheticOnly ? " AND synthetic=1" : "") : `gold IS NULL AND kind=?3 AND ${scope}`}
+    SELECT * FROM ${due} i WHERE ${gold ? "gold IS NOT NULL" + (syntheticOnly ? " AND synthetic=1" : "") : `gold IS NULL AND kind=?3 AND ${scope}`}
       AND NOT EXISTS (SELECT 1 FROM public_task_votes v WHERE v.item=i.id AND v.rater_id=?1)
     ORDER BY votes DESC,id LIMIT ${TASK_WINDOW})
     ORDER BY id<?2,id LIMIT 1`).bind(id,seed,...(gold?[]:args)).first<Item>();
@@ -122,8 +130,9 @@ export async function answer(ctx: Ctx, item: string) {
   const id = await volunteer(ctx,true);
   const {ticket,answer} = await readJson(ctx.request);
   if (ticket!==await seal(ctx,id,"vote/"+item)) throw missing();
+  const due=await dueFor(ctx,id);
   const db=ctx.env.DB;
-  const kind = await db.prepare("SELECT kind FROM public_task_due WHERE id=?").bind(item).first<TaskKind>("kind");
+  const kind = await db.prepare(`SELECT kind FROM ${due} WHERE id=?`).bind(item).first<TaskKind>("kind");
   if (!kind) throw new HttpError(409,"already_done");
   let choice: string | null;
   let realism: number | null = null, letter: string | null = null;
@@ -139,7 +148,7 @@ export async function answer(ctx: Ctx, item: string) {
   } else choice=validAnswer(kind,answer,ticket);
   // The same atomic statement checks for a concurrent tie-break, withdrawal and replay.
   const result = await db.prepare(`INSERT OR IGNORE INTO public_task_votes(item,rater_id,answer,answered_at,realism,letter_json,consent_version)
-    SELECT id,?1,?2,?3,?7,?8,?9 FROM public_task_due WHERE id=?4
+    SELECT id,?1,?2,?3,?7,?8,?9 FROM ${due} WHERE id=?4
       AND NOT EXISTS(SELECT 1 FROM hw_rater_drops WHERE rater_id=?1)
       AND (SELECT COUNT(*) FROM public_task_votes WHERE rater_id=?1 AND answered_at>=?5)<?6`)
     .bind(id,choice,ctx.now,item,ctx.now-86400000,LIMITS.writeDay.max,realism,letter,OPEN_CONSENT_VERSION).run();

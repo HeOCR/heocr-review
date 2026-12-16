@@ -8,14 +8,14 @@ import { hasOpenConsent, openContributionEnabled } from "./open-contribution";
 import { enforce, LIMITS } from "./ratelimit";
 
 const missing = () => new HttpError(404,"not_found");
-async function owner(ctx:Ctx,id:string|null) {
+export async function reviewOwner(ctx:Ctx,id:string|null) {
   return !!id && id===ctx.env.RESTRICTED_REFERENCE_REVIEWER_ID && isAdmin(ctx.env,id) &&
     Boolean(await ctx.env.DB.prepare("SELECT 1 FROM review_owner_accounts WHERE reviewer_id=?").bind(id).first());
 }
 const due = " FROM line_due p WHERE stream=?1 AND NOT EXISTS (SELECT 1 FROM line_answers WHERE page_id=p.id AND reviewer_id=?2)";
 export async function lineCounts(ctx:Ctx,id:string|null) {
   const count=(stream:string)=>ctx.env.DB.prepare("SELECT count(*) AS n"+due).bind(stream,id).first<number>("n");
-  const publicPages=await count("public"),privatePages=await owner(ctx,id) ? await count("owner") : 0;
+  const publicPages=await count("public"),privatePages=await reviewOwner(ctx,id) ? await count("owner") : 0;
   return {...(publicPages?{publicPages}:{}),...(privatePages?{privatePages}:{})};
 }
 interface Row {id:string; hints:string|null; media_type:string; width:number; height:number; original_count:number; extraction_sha256:string}
@@ -35,7 +35,7 @@ export async function completeLines(ctx:Ctx,stream:string,page?:string) {
   const {id}=await requireReviewer(ctx);
   enforce(write?LIMITS.writeMinute:LIMITS.readMinute,id,ctx.now);
   const db=ctx.env.DB;
-  const isOwner=await owner(ctx,id);
+  const isOwner=await reviewOwner(ctx,id);
   if (!openContributionEnabled(ctx.env,ctx.url) || !ctx.env.TRAIN_CAPTURE_MEDIA ||
       (stream!=="public" && (stream!=="owner" || !isOwner)) ||
       !(await hasOpenConsent(db,id)) ||
