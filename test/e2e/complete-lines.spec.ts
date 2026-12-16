@@ -29,6 +29,13 @@ for(const lang of ["he","en"]) test("complete a page in "+lang,async({page})=>{
   const action=(he:string,en:string)=>page.getByRole("button",{name:mobile?he:en,exact:true}).click();
   const drag=async(x:number,y:number,endX:number,endY:number)=>{
     const box=(await page.locator(".lc-stage canvas").boundingBox())!;
+    if(mobile){
+      const cdp=await page.context().newCDPSession(page);
+      for(const [type,u,v] of [["touchStart",x,y],["touchMove",endX,endY],["touchEnd",endX,endY]] as const)
+        await cdp.send("Input.dispatchTouchEvent",{type,touchPoints:type==="touchEnd"?[]:[{x:box.x+box.width*u,y:box.y+box.height*v}]});
+      await cdp.detach();
+      return;
+    }
     await page.mouse.move(box.x+box.width*x,box.y+box.height*y);
     await page.mouse.down();
     await page.mouse.move(box.x+box.width*endX,box.y+box.height*endY,{steps:5});

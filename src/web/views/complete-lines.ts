@@ -113,7 +113,10 @@ function editor(root:HTMLElement,heading:HTMLElement,page:LinePage,image:HTMLIma
   let drag:{start:Point;box:Quad;handle:number;pointer:number;prior:Revision}|null=null;
   let pending:Quad|null=null;
   let typing=false,dirty=false;
-  function remember(before=structuredClone(data)) {
+  function snapshot():Revision {
+    return {corners:data.corners,lines:data.lines.map(line=>({...line}))};
+  }
+  function remember(before=snapshot()) {
     history.push(before);if (history.length>30) history.shift();undo.disabled=false;status.textContent="";
   }
   field.addEventListener("input",()=>{
@@ -214,7 +217,7 @@ function editor(root:HTMLElement,heading:HTMLElement,page:LinePage,image:HTMLIma
     }
     if(mode==="corners" && handle<0)return;
     canvas.setPointerCapture(e.pointerId);
-    drag={pointer:e.pointerId,start:p,box:q??frame(w,hgt),handle,prior:structuredClone(data)};dirty=false;
+    drag={pointer:e.pointerId,start:p,box:q??frame(w,hgt),handle,prior:snapshot()};dirty=false;
   };
   canvas.onpointermove=e=>{
     if (!drag || e.pointerId!==drag.pointer)return;
@@ -234,7 +237,11 @@ function editor(root:HTMLElement,heading:HTMLElement,page:LinePage,image:HTMLIma
     if(!drag || e.pointerId!==drag.pointer)return;
     const prior=drag.prior;drag=null;
     if(mode==="draw"){
-      if(!pending || !validQuad(pending,w,hgt) || data.lines.length>=500){pending=null;paint();return;}
+      if(!pending || !validQuad(pending,w,hgt) || data.lines.length>=500){
+        status.textContent=data.lines.length>=500 ? tr("המגבלה היא 500 שורות לעמוד.","A page can contain up to 500 lines.")
+          : tr("גררו מלבן סביב השורה.","Drag a rectangle around the line.");
+        pending=null;paint();return;
+      }
       data.lines.push({source:null,box:pending,text:""});selected=data.lines.length-1;
       remember(prior);setMode("edit");field.focus();
     } else if(dirty)remember(prior);
