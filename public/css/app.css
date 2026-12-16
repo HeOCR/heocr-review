@@ -603,19 +603,26 @@ button.hub-card { text-align: start; cursor: pointer; font: inherit; }
   align-items: start;
 }
 .lc-scroll:has(.lc-corners) { padding: 22px; }
-.lc-corners { position: relative; touch-action: none; }
+.lc-corners {
+  position: relative; touch-action: none; margin-inline: auto;
+  max-width: calc((67vh - 50px) * var(--lc-aspect));
+}
 .lc-knob {
   position: absolute; transform: translate(-50%, -50%); cursor: grab;
   width: 44px; height: 44px; border: 0; padding: 0; background: transparent; touch-action: none;
 }
 .lc-knob::before {
-  content: ""; display: block; margin: auto; width: 16px; height: 16px;
-  background: white; border: 3px solid #0257ce; border-radius: 50%; box-shadow: 0 1px 4px #10204060;
+  content: ""; display: block; margin: auto; width: 30px; height: 30px;
+  background: #0257ce; border: 4px solid white; border-radius: 50%; box-shadow: 0 1px 4px #10204060;
 }
+.rv .line-completion .lc-deskew { font-weight: 750; border: 2px solid var(--accent); }
+.lc-rotation { grid-column: 1 / -1; }
+.lc-rotation .act { flex: 1; }
 .lc-knob:focus-visible { outline: 2px solid var(--accent); border-radius: 50%; }
 .lc-live { display: grid; gap: 6px; justify-items: center; font-size: .85rem; }
 .lc-live canvas { max-width: 100%; max-height: 55vh; object-fit: contain; border: 1px solid var(--line); }
 @media (max-width: 740px) {
   .lc-work:has(.lc-live:not([hidden])) { gap: 6px; grid-template-columns: minmax(0, 2.4fr) minmax(0, 1fr); }
   .lc-live canvas { max-height: 36vh; }
+  .lc-corners { max-width: calc((48vh - 50px) * var(--lc-aspect)); }
 }

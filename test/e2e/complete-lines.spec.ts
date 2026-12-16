@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import sharp from "sharp";
-import { frame, type Revision } from "../../src/shared/complete-lines";
+import { frame, projectedRevision, type Revision } from "../../src/shared/complete-lines";
 
 for(const lang of ["he","en"]) test("complete a page in "+lang,async({page})=>{
   const mobile=lang==="he";
@@ -58,10 +58,11 @@ for(const lang of ["he","en"]) test("complete a page in "+lang,async({page})=>{
   await drag(.14,.38,.8,.44);
   await page.locator(".lc-input textarea").fill("עוד שורה");
   await expect(page.locator(".lc-list button")).toHaveCount(2);
-  await action("פינות העמוד","Page corners");
+  await action("יישור ותצוגה","Deskew preview");
   const mini=page.locator(".lc-live canvas");
   await expect(mini).toBeVisible();
   await expect(page.locator(".lc-knob")).toHaveCount(4);
+  expect(await page.locator(".lc-scroll").evaluate(el=>el.scrollHeight<=el.clientHeight+1)).toBe(true);
   await expect.poll(()=>mini.evaluate(el=>(el as HTMLCanvasElement).height)).toBe(420);
   const pixels=()=>mini.evaluate(el=>(el as HTMLCanvasElement).toDataURL());
   const before=await pixels();
@@ -71,7 +72,7 @@ for(const lang of ["he","en"]) test("complete a page in "+lang,async({page})=>{
   await knob.press("Shift+ArrowLeft");
   await expect.poll(()=>knob.evaluate(el=>el.style.left)).not.toBe("100%");
   if(process.env.LINES_SHOTS)await page.screenshot({path:process.env.LINES_SHOTS+"/"+lang+"-corners.png",fullPage:true});
-  await action("יישור ותצוגה","Deskew preview");
+  await action("החל יישור","Apply deskew");
   const view=page.locator(".lc-stage canvas");
   await expect(view).toHaveAttribute("aria-label",mobile?"תצוגה מיושרת":"Rectified preview");
   expect(await view.evaluate(el=>(el as HTMLCanvasElement).getContext("2d")!.getImageData(300,400,1,1).data[3])).toBe(255);
@@ -80,6 +81,11 @@ for(const lang of ["he","en"]) test("complete a page in "+lang,async({page})=>{
     const px=c.getContext("2d")!.getImageData(0,0,c.width,c.height).data;
     return px.some((v,i)=>i%4===0 && v===2 && px[i+1]===87 && px[i+2]===206);
   })).toBe(true);
+  await expect(page.locator(".lc-knob")).toHaveCount(0);
+  await action("סיבוב ימינה 1°","Rotate right 1°");
+  await action("הוספת שורה","Add line");
+  await drag(.2,.54,.7,.61);
+  await page.locator(".lc-input textarea").fill("שורה מיושרת");
   await action("עריכה","Edit");
   await action("טקסט על הדף","Overlay text");
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
@@ -91,11 +97,19 @@ for(const lang of ["he","en"]) test("complete a page in "+lang,async({page})=>{
     await page.getByRole("checkbox").check();
   }
   await action("שמירה והמשך","Save and continue");
-  await expect.poll(()=>saved?.lines.length).toBe(2);
-  expect(saved!.lines.map(l=>l.text)).toEqual(["שורה מתוקנת","עוד שורה"]);
+  await expect.poll(()=>saved?.lines.length).toBe(3);
+  expect(saved!.lines.map(l=>l.text)).toEqual(["שורה מתוקנת","עוד שורה","שורה מיושרת"]);
   expect(saved!.lines[1]!.source).toBeNull();
+  const [a,b]=saved!.lines[1]!.box;
+  expect(b[1]-a[1]).toBeGreaterThan(4);
   expect(saved!.lines[0]!.box[0][0]).toBeLessThan(70);
   expect(saved!.corners[0][0]).toBeGreaterThan(20);
   expect(saved!.corners[1][0]).toBe(590);
+  const projection=projectedRevision(saved!);
+  const drawn=projection.boxes[2]!;
+  expect(drawn[0][0]/projection.width).toBeCloseTo(.2,2);
+  expect(drawn[0][1]/projection.height).toBeCloseTo(.54,2);
+  expect(drawn[2][0]/projection.width).toBeCloseTo(.7,2);
+  expect(drawn[2][1]/projection.height).toBeCloseTo(.61,2);
   await expect(page.locator(".lc-stage")).toHaveCount(0);
 });
