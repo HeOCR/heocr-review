@@ -1,4 +1,5 @@
 import { completeLines } from "./complete-lines";
+import { pickAnswer, pickCrop, pickItem, pickNext } from "./pick-one";
 import { hasPublicHwOperator, isPublicHw, publicHw, publicHwMaintenance } from "./public-handwriting";
 import { addPublicHwPrivacy } from "./public-handwriting/page";
 import { hasPh1OperatorBearer, isPh1Path, ph1Intake } from "./ph1";
@@ -37,6 +38,10 @@ const ROUTES: [string, RegExp, Handler][] = [
   ["GET", /^\/api\/complete-lines\/(owner|public)\/next$/, (c,s)=>completeLines(c,s!)],
   ["GET", /^\/api\/complete-lines\/(owner|public)\/([a-f0-9]{64})\/image$/, (c,s,p)=>completeLines(c,s!,p!)],
   ["POST", /^\/api\/complete-lines\/(owner|public)\/([a-f0-9]{64})\/answer$/, (c,s,p)=>completeLines(c,s!,p!)],
+  ["GET", /^\/api\/pick-one\/([a-z0-9-]+)\/next$/, (c,r)=>pickNext(c,r!)],
+  ["GET", /^\/api\/pick-one\/([a-z0-9-]+)\/([A-Za-z0-9._-]+)$/, (c,r,i)=>pickItem(c,r!,i!)],
+  ["GET", /^\/api\/pick-one\/([a-z0-9-]+)\/([A-Za-z0-9._-]+)\/crop$/, (c,r,i)=>pickCrop(c,r!,i!)],
+  ["POST", /^\/api\/pick-one\/([a-z0-9-]+)\/([A-Za-z0-9._-]+)\/answer$/, (c,r,i)=>pickAnswer(c,r!,i!)],
   ["GET", /^\/api\/public-tasks$/, (c) => tasks.catalogue(c)],
   ["GET", /^\/api\/public-tasks\/([a-z]+)\/next$/, (c,kind) => tasks.next(c,kind!)],
   ["POST", /^\/api\/public-tasks\/([a-f0-9]{64})\/answer$/, (c,id) => tasks.answer(c,id!)],

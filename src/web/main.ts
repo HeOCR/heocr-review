@@ -1,4 +1,5 @@
 import { completeLinesView } from "./views/complete-lines";
+import { pickOneView } from "./views/pick-one";
 import { assignedCards, duration, hubCard, publicTaskList, publicTaskView } from "./views/public-tasks";
 import { TASK_SET, taskKind } from "../shared/public-tasks";
 import { contributorTitle, contributorView } from "./views/contributor";
@@ -354,6 +355,13 @@ async function route(): Promise<void> {
     if (hash==="task/lines" || hash==="task/lines/owner") {
       if (!me.openConsentCurrent) return show("doc",openConsentView());
       const view=completeLinesView(hash.endsWith("/owner"),signedOut);
+      show("doc",view.el);
+      dispose=view.dispose;
+      return;
+    }
+    const pick=/^task\/pick\/([a-z0-9][a-z0-9-]{2,63})$/.exec(hash);
+    if (pick) {
+      const view=pickOneView(pick[1]!,signedOut);
       show("doc",view.el);
       dispose=view.dispose;
       return;
