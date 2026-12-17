@@ -1,8 +1,7 @@
 /**
- * Pick-one answers for one round as JSON lines, one per answer: item_id, line_id, crop_sha256, choice, note, answered_at,
- * source ("owner" or "public"), votes (public votes on the item), status of the item ("owner", "public" when two
- * public votes agree, "disputed", "open") and, for public answers, consent_version and licence (CC0-1.0).
- * Reviewer ids are never exported; votes from dropped raters are left out. Private: no endpoint serves this.
+ * Pick-one answers for one round as JSON lines, one per decided line: item_id, line_id, crop_sha256, choice, note,
+ * answered_at, source ("owner" or "public") and, for public answers, consent_version and licence (CC0-1.0).
+ * Reviewer ids are never exported; answers from dropped raters are left out. Private: no endpoint serves this.
  * Refuses to overwrite an existing file.
  * npx tsx scripts/export-pick-one.ts --round ROUND --out NEW_FILE [--target production --yes-production]
  */
@@ -15,7 +14,7 @@ import {exportSql} from "./lib/pick-export";
 import {d1Query} from "./lib/wrangler";
 
 interface Row {item_id:string; line_id:string; crop_sha256:string; choice:string; note:string; answered_at:string;
-  source:"owner"|"public"; votes:number; status:string; consent_version:string|null; licence:string|null}
+  source:"owner"|"public"; consent_version:string|null; licence:string|null}
 
 function main() {
   const {flags}=parseArgs(process.argv.slice(2)),t=target(flags);
@@ -27,9 +26,8 @@ function main() {
   for (const {slice} of slices) rows.push(...(d1Query<Row>(t,exportSql(round,slice))[0] ?? []));
   writeFileSync(out,rows.map(r=>JSON.stringify(r)).join("\n")+(rows.length?"\n":""),{mode:0o600,flag:"wx"});
   const count=(f:(r:Row)=>boolean)=>rows.filter(f).length;
-  const items=(s:string)=>new Set(rows.filter(r=>r.status===s).map(r=>r.item_id)).size;
   console.log({round,answers:rows.length,owner:count(r=>r.source==="owner"),public:count(r=>r.source==="public"),
-    items:{owner:items("owner"),public:items("public"),disputed:items("disputed"),open:items("open")},out});
+    out});
 }
 if (process.argv[1] && resolve(process.argv[1])===resolve(import.meta.filename)) {
   try { main(); } catch(e) { console.error("pick-one export failed:",e instanceof Error?e.message:"error"); process.exitCode=1; }

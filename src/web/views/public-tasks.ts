@@ -1,5 +1,6 @@
 import { pointingTools, watchKeyboard } from "./pointing";
 import { linesTitle } from "./complete-lines";
+import { PICK_BATCH } from "../../shared/pick-one";
 import { pickTitle } from "./pick-one";
 import { TASK_KINDS, TASK_SET, type TaskCard, type TaskKind, type TaskSummary } from "../../shared/public-tasks";
 import { ApiFailure, get, post } from "../api";
@@ -55,11 +56,11 @@ export function publicTaskList(me?:MeResponse|null) {
         Math.ceil(minutes.correct*Math.min(plenaryLines,TASK_SET)/TASK_SET)));
       if (publicPages) links.unshift(hubCard("#task/lines",linesTitle(false),"add-line",publicPages,8));
       if (privatePages) links.unshift(hubCard("#task/lines/owner",linesTitle(true),"add-line",privatePages,8));
-      // Public lines: about three seconds each for a volunteer reading the short rule. Never sent to the owner.
-      if (pickLines) links.push(hubCard("#task/pick/public",pickTitle(false),"exact",pickLines,Math.ceil(Math.min(pickLines,TASK_SET)*3/60)));
-      // Owner-only: his queue of disputes and kept slices. About two seconds per line.
+      // Public lines come in leased batches; about three seconds a line. Never sent to the owner.
+      if (pickLines) links.push(hubCard("#task/pick/public",pickTitle(false),"exact",pickLines,Math.ceil(Math.min(pickLines,PICK_BATCH)*3/60)));
+      // Owner-only: a card per round, taking batches from the same pool. About two seconds a line.
       for (const {round,n} of [...(pickRounds??[])].reverse())
-        links.unshift(hubCard("#task/pick/"+round,pickTitle()+" · "+round,"exact",n,Math.ceil(Math.min(n,1000)*2/60)));
+        links.unshift(hubCard("#task/pick/"+round,pickTitle()+" · "+round,"exact",n,Math.ceil(Math.min(n,PICK_BATCH)*2/60)));
       mount(root,...links);
       if (!links.length) root.hidden=true;
     } catch {

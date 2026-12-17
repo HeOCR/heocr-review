@@ -8,11 +8,9 @@ for (const lang of ["he","en"]) test("owner picks readings in "+lang,async({page
   const png=await sharp(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="70">'+
     '<rect width="1100" height="70" fill="#fff"/><path d="M40 35h700 M800 20v30 M1020 20v30" stroke="#222" stroke-width="9"/></svg>')).png().toBuffer();
   const base={a:"אבג דהו",gemini:"אבד דהו",diff:[["replace",2,3,2,3]],type:"letters",category:"letter_pair",
-    letterPairs:["ג/ד ג>ד"],slices:2,total:3} as const;
+    letterPairs:["ג/ד ג>ד"],slice:0,total:3,open:40} as const;
   const items:PickItem[]=[
-    {...base,id:"demo-00001",slice:0,sliceDone:0,sliceTotal:2,done:0} as PickItem,
-    {...base,id:"demo-00002",slice:0,sliceDone:1,sliceTotal:2,done:1} as PickItem,
-    {...base,id:"demo-00003",slice:1,sliceDone:0,sliceTotal:1,done:2} as PickItem];
+    {...base,id:"demo-00001",batchLeft:3,done:0},{...base,id:"demo-00002",batchLeft:2,done:1},{...base,id:"demo-00003",batchLeft:1,done:2}];
   const answers=new Map<string,{choice:string;note:string}>();
   await page.route("**/api/config",async route=>{
     const response=await route.fetch();
@@ -35,19 +33,15 @@ for (const lang of ["he","en"]) test("owner picks readings in "+lang,async({page
   });
   await page.goto("/app/?lang="+lang+"#tasks");
   await page.locator('a[href="#task/pick/demo-round"]').click();
-  // His default queue is disputes and kept slices; "all lines" walks the package in order.
-  await expect(page.locator(".po-progress")).toContainText(mobile?"בתור":"in the queue");
-  await page.getByRole("button",{name:mobile?"כל השורות לפי הסדר":"All lines in order"}).click();
   await expect(page.locator(".po-reading mark")).toHaveText(["ג","ד"]);
-  await expect(page.locator(".po-progress")).toContainText(mobile?"חלק 1 מתוך 2":"Slice 1 of 2");
+  await expect(page.locator(".po-progress")).toContainText(mobile?"3 שורות בחבילה שלכם":"3 lines in your batch");
+  await expect(page.locator(".po-progress")).toContainText(mobile?"0 / 3 הוכרעו":"0 / 3 decided");
   await expect(page.locator(".po-crop")).toBeVisible();
   await page.screenshot({path:`test-results/pick-one-${lang}.png`});
   await page.locator(".po-note").fill("note");
   await page.getByRole("button",{name:"2 · Gemini"}).click();
   await expect(page.locator(".po-meta")).toContainText("demo-00002");
   await page.keyboard.press("1");
-  await expect(page.getByRole("status")).toContainText(mobile?"חלק 1 הושלם":"Slice 1 is done");
-  await page.getByRole("button",{name:mobile?"להמשיך לחלק הבא":"Continue to the next slice"}).click();
   await expect(page.locator(".po-meta")).toContainText("demo-00003");
   await page.getByRole("button",{name:mobile?"חזרה":"Back"}).click();
   await expect(page.locator(".po-meta")).toContainText("demo-00002");
@@ -55,14 +49,14 @@ for (const lang of ["he","en"]) test("owner picks readings in "+lang,async({page
   await page.getByRole("button",{name:mobile?"3 · אף אחת":"3 · Neither"}).click();
   await expect(page.locator(".po-meta")).toContainText("demo-00003");
   await page.keyboard.press("3");
-  await expect(page.getByText(mobile?"כל השורות הושלמו.":"All lines are done.")).toBeVisible();
+  await expect(page.getByText(mobile?"אין כרגע שורות פתוחות. תודה!":"No open lines right now. Thank you!")).toBeVisible();
   expect(Object.fromEntries(answers)).toEqual({"demo-00001":{choice:"Gemini",note:"note"},
     "demo-00002":{choice:"neither",note:""},"demo-00003":{choice:"neither",note:""}});
 });
 
 test("the note field is readable in every theme",async({page})=>{
   const item={id:"demo-00001",a:"אבג",gemini:"אבד",diff:[["replace",2,3,2,3]],type:"letters",category:"letter_pair",letterPairs:[],
-    slice:0,slices:1,sliceDone:0,sliceTotal:1,done:0,total:1};
+    slice:0,batchLeft:1,open:0};
   await page.route("**/api/config",async route=>{
     const response=await route.fetch();
     await route.fulfill({response,json:{...await response.json(),openContribution:true}});
@@ -90,7 +84,7 @@ for (const lang of ["he","en"]) test("a volunteer picks readings in "+lang,async
   const png=await sharp(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="900" height="60"><rect width="900" height="60" fill="#fff"/>'+
     '<path d="M40 30h700" stroke="#222" stroke-width="9"/></svg>')).png().toBuffer();
   const item=(n:number,left:number)=>({id:"pby-0000"+n,a:"בית־ספר",gemini:"בית-ספר",diff:[["replace",3,4,3,4]],type:"letters",category:"dash",
-    letterPairs:[],slice:0,slices:0,sliceDone:0,sliceTotal:0,done:0,total:0,left,dashRule:true,sourceUrl:scan,
+    letterPairs:[],slice:0,batchLeft:left,open:100,dashRule:true,sourceUrl:scan,
     credit:{he:"פרויקט בן־יהודה",en:"Project Ben-Yehuda"}});
   const queue=[item(1,3),item(2,2),item(3,1)],answers:Array<[string,unknown]>=[];
   await page.route("**/api/config",async route=>{
@@ -105,7 +99,7 @@ for (const lang of ["he","en"]) test("a volunteer picks readings in "+lang,async
     if (path[1]==="crop") return r.fulfill({body:png,contentType:"image/png"});
     answers.push([path[0]!,r.request().postDataJSON()]);
     queue.shift();
-    // Two others settled the second line meanwhile: the page moves on.
+    // The second line's lease ran out and someone else took it: the page moves on.
     return path[0]==="pby-00002" ? r.fulfill({status:409,json:{error:"already_settled"}}) : r.fulfill({json:{ok:true}});
   });
   await page.goto("/app/?lang="+lang+"#tasks");
@@ -114,8 +108,8 @@ for (const lang of ["he","en"]) test("a volunteer picks readings in "+lang,async
   const link=page.locator(".po-credit a");
   await expect(link).toHaveAttribute("href",scan);
   await expect(page.locator(".po-credit")).toContainText(mobile?"פרויקט בן־יהודה":"Project Ben-Yehuda");
-  await expect(page.locator(".po-progress")).toContainText(mobile?"3 שורות פתוחות":"3 lines open");
-  await expect(page.locator(".po-keep, .po-back, .po-modes")).toHaveCount(0);
+  await expect(page.locator(".po-progress")).toContainText(mobile?"3 שורות בחבילה שלכם":"3 lines in your batch");
+  await expect(page.locator(".po-back")).toHaveCount(0);
   await page.screenshot({path:`test-results/pick-one-public-${lang}.png`});
   await page.getByRole("button",{name:"2 · Gemini"}).click();
   await expect(page.locator(".po-meta")).toContainText("pby-00002");
@@ -124,7 +118,7 @@ for (const lang of ["he","en"]) test("a volunteer picks readings in "+lang,async
   await page.locator(".po-note").fill("smudge");
   await page.keyboard.press("Tab");
   await page.keyboard.press("3");
-  await expect(page.getByText(mobile?"כל השורות הושלמו.":"All lines are done.")).toBeVisible();
+  await expect(page.getByText(mobile?"אין כרגע שורות פתוחות. תודה!":"No open lines right now. Thank you!")).toBeVisible();
   expect(answers).toEqual([["pby-00001",{choice:"Gemini",note:""}],["pby-00002",{choice:"A",note:""}],
     ["pby-00003",{choice:"neither",note:"smudge"}]]);
 });

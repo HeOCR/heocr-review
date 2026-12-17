@@ -1,5 +1,5 @@
 import { completeLines } from "./complete-lines";
-import { pickAnswer, pickCrop, pickItem, pickKeep, pickNext, pickPublicAnswer, pickPublicCrop, pickPublicNext } from "./pick-one";
+import { pickAnswer, pickCrop, pickItem, pickNext, pickPublicAnswer, pickPublicCrop, pickPublicNext } from "./pick-one";
 import { hasPublicHwOperator, isPublicHw, publicHw, publicHwMaintenance } from "./public-handwriting";
 import { addPublicHwPrivacy } from "./public-handwriting/page";
 import { hasPh1OperatorBearer, isPh1Path, ph1Intake } from "./ph1";
@@ -41,7 +41,6 @@ const ROUTES: [string, RegExp, Handler][] = [
   ["GET", /^\/api\/pick-one\/public\/next$/, (c)=>pickPublicNext(c)],
   ["GET", /^\/api\/pick-one\/public\/([A-Za-z0-9._-]+)\/crop$/, (c,i)=>pickPublicCrop(c,i!)],
   ["POST", /^\/api\/pick-one\/public\/([A-Za-z0-9._-]+)\/answer$/, (c,i)=>pickPublicAnswer(c,i!)],
-  ["POST", /^\/api\/pick-one\/([a-z0-9-]+)\/slice\/(\d{1,3})\/keep$/, (c,r,n)=>pickKeep(c,r!,n!)],
   ["GET", /^\/api\/pick-one\/([a-z0-9-]+)\/next$/, (c,r)=>pickNext(c,r!)],
   ["GET", /^\/api\/pick-one\/([a-z0-9-]+)\/([A-Za-z0-9._-]+)$/, (c,r,i)=>pickItem(c,r!,i!)],
   ["GET", /^\/api\/pick-one\/([a-z0-9-]+)\/([A-Za-z0-9._-]+)\/crop$/, (c,r,i)=>pickCrop(c,r!,i!)],
