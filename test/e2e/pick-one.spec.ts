@@ -122,3 +122,52 @@ for (const lang of ["he","en"]) test("a volunteer picks readings in "+lang,async
   expect(answers).toEqual([["pby-00001",{choice:"Gemini",note:""}],["pby-00002",{choice:"A",note:""}],
     ["pby-00003",{choice:"neither",note:"smudge"}]]);
 });
+
+for (const lang of ["he","en"]) test("a volunteer confirms highlighted marks in "+lang,async({page})=>{
+  const mobile=lang==="he";
+  await page.setViewportSize({width:mobile?360:1150,height:860});
+  const scan="https://archive.org/download/demo00book/demo00book.pdf";
+  const png=await sharp(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="900" height="60"><rect width="900" height="60" fill="#fff"/>'+
+    '<path d="M40 30h700" stroke="#222" stroke-width="9"/></svg>')).png().toBuffer();
+  const text="„שלום” – אמר";
+  const item=(n:number,left:number)=>({id:"pby-c-0000"+n,a:text,gemini:text,diff:[["replace",0,1,0,1],["replace",5,6,5,6],["replace",7,8,7,8]],
+    type:"marks",category:"marks_or_quotes",letterPairs:[],slice:0,batchLeft:left,open:100,kind:"confirm",sourceUrl:scan,
+    credit:{he:"פרויקט בן־יהודה",en:"Project Ben-Yehuda"}});
+  const queue=[item(1,3),item(2,2),item(3,1)],answers:Array<[string,unknown]>=[];
+  await page.route("**/api/config",async route=>{
+    const response=await route.fetch();
+    await route.fulfill({response,json:{...await response.json(),openContribution:true}});
+  });
+  await page.route("**/api/me",r=>r.fulfill({json:{reviewerId:"rv_00000009",isAdmin:false,hwOnly:true,termsCurrent:true,openConsentCurrent:true}}));
+  await page.route("**/api/public-tasks",r=>r.fulfill({json:{tasks:[],pickLines:3}}));
+  await page.route("**/api/pick-one/public/**",r=>{
+    const path=new URL(r.request().url()).pathname.split("/").slice(4);
+    if (path[0]==="next") return r.fulfill({json:{item:queue[0]??null}});
+    if (path[1]==="crop") return r.fulfill({body:png,contentType:"image/png"});
+    answers.push([path[0]!,r.request().postDataJSON()]);
+    queue.shift();
+    return r.fulfill({json:{ok:true}});
+  });
+  await page.goto("/app/?lang="+lang+"#tasks");
+  await page.locator('a[href="#task/pick/public"]').click();
+  await expect(page.locator(".po-reading")).toHaveCount(1);
+  await expect(page.locator(".po-reading mark")).toHaveText(["„","”","–"]);
+  await expect(page.locator(".po-rule")).toHaveCount(0);
+  await expect(page.locator(".po-fix-panel")).toBeHidden();
+  await page.screenshot({path:`test-results/confirm-mark-${lang}.png`});
+  await page.keyboard.press("1");
+  await expect(page.locator(".po-meta")).toContainText("pby-c-00002");
+  await page.getByRole("button",{name:mobile?"2 · שגוי":"2 · Wrong"}).click();
+  await expect(page.locator(".po-fix-panel")).toBeVisible();
+  await expect(page.locator(".po-fix")).toHaveValue(text);
+  // Third mark: the en dash becomes an em dash; the line is rebuilt around it.
+  await page.locator(".po-marks").nth(2).getByRole("button",{name:"—",exact:true}).click();
+  await expect(page.locator(".po-fix")).toHaveValue("„שלום” — אמר");
+  await page.screenshot({path:`test-results/confirm-mark-fix-${lang}.png`});
+  await page.getByRole("button",{name:mobile?"שמירה: שגוי":"Save: wrong"}).click();
+  await expect(page.locator(".po-meta")).toContainText("pby-c-00003");
+  await page.keyboard.press("3");
+  await expect(page.getByText(mobile?"אין כרגע שורות פתוחות. תודה!":"No open lines right now. Thank you!")).toBeVisible();
+  expect(answers).toEqual([["pby-c-00001",{choice:"correct",note:""}],["pby-c-00002",{choice:"wrong",note:"",fix:"„שלום” — אמר"}],
+    ["pby-c-00003",{choice:"unsure",note:""}]]);
+});

@@ -168,3 +168,38 @@ it("counts open lines for volunteers only up to the cap; the owner counts exactl
   expect(own.open).toBe(exact);
   expect(own.open).toBeGreaterThan(PICK_COUNT_CAP+1);
 });
+
+it("serves confirm-mark rounds: one reading, correct / wrong with a fix / unsure, choices follow the round's kind",async()=>{
+  const {owner,request}=await setup();
+  // A two-reading round takes only A, Gemini or neither.
+  const first=await ids(await request(owner,api+"next"));
+  expect((await request(owner,api+first+"/answer",{choice:"correct"})).status).toBe(400);
+  await env.DB.prepare("DELETE FROM pick_leases").run();
+  await env.DB.prepare(`UPDATE pick_rounds SET kind='confirm',public=1,dash_rule=1,credit_he='פרויקט בן־יהודה',credit_en='Project Ben-Yehuda'`).run();
+  await env.DB.prepare(`UPDATE pick_items SET reading_a='אב – גד',reading_gemini='אב – גד',diff='[["replace",3,4,3,4]]'`).run();
+  const v=new Client();
+  await v.signIn("volunteer-confirm");
+  expect((await request(v,"/api/me/open-consent",consent)).status).toBe(200);
+  const shown=((await (await request(v,pub+"next")).json()) as {item:Record<string,unknown>}).item;
+  expect(shown).toMatchObject({kind:"confirm",a:"אב – גד",gemini:"אב – גד",diff:[["replace",3,4,3,4]],sourceUrl:scan});
+  expect(shown).not.toHaveProperty("dashRule");
+  const id=shown.id as string;
+  for (const bad of [{choice:"A"},{choice:"neither"},{choice:"correct",fix:"אב — גד"},{choice:"unsure",fix:"אב — גד"},
+    {choice:"wrong",fix:"x".repeat(2001)},{choice:"wrong",fix:7}])
+    expect((await request(v,pub+id+"/answer",bad)).status).toBe(400);
+  expect((await request(v,pub+id+"/answer",{choice:"wrong",fix:" אב — גד ",note:"long dash"})).status).toBe(200);
+  const second=await ids(await request(v,pub+"next"));
+  expect((await request(v,pub+second+"/answer",{choice:"unsure",fix:""})).status).toBe(200);
+  const rows:unknown[]=[];
+  for (const slice of [0,1]) rows.push(...((await env.DB.prepare(exportSql("demo-round",slice)).all()).results));
+  const by=new Map((rows as Array<{item_id:string;choice:string;fix:string|null;note:string}>).map(r=>[r.item_id,r]));
+  expect(by.get(id)).toMatchObject({choice:"wrong",fix:"אב — גד",note:"long dash"});
+  expect(by.get(second!)).toMatchObject({choice:"unsure",fix:null});
+  // The owner sees his own saved fix when he answers a confirm-mark line.
+  // Two of the four lines are decided; the owner gets one of the other two and sees his own saved fix.
+  const mine=await ids(await request(owner,api+"next"));
+  expect(mine).not.toBeNull();
+  expect((await request(owner,api+mine+"/answer",{choice:"correct"})).status).toBe(200);
+  expect((await request(owner,api+mine+"/answer",{choice:"wrong",fix:"אב ־ גד"})).status).toBe(200);
+  expect(await (await request(owner,api+mine)).json()).toMatchObject({item:{kind:"confirm",answer:{choice:"wrong",fix:"אב ־ גד"}}});
+});

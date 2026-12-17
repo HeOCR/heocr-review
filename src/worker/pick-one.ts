@@ -1,5 +1,6 @@
 import { OPEN_CONSENT_VERSION } from "../shared/open-contribution";
-import { isChoice, PICK_BATCH, PICK_COUNT_CAP, PICK_ITEM, PICK_LEASE_MS, PICK_NOTE_MAX, PICK_ROUND, pickObject, type PickItem } from "../shared/pick-one";
+import { isChoice, PICK_BATCH, PICK_COUNT_CAP, PICK_FIX_MAX, PICK_ITEM, PICK_LEASE_MS, PICK_NOTE_MAX, PICK_ROUND, pickObject, type PickItem,
+  type PickKind } from "../shared/pick-one";
 import { requireReviewer, type Ctx } from "./api";
 import { reviewOwner } from "./complete-lines";
 import { hex } from "./crypto";
@@ -32,9 +33,9 @@ const args = (s:Scope,now:number) => [s.reviewer,now,s.round] as const;
 interface Row {
   id:string; round:string; slice:number; ord:number; reading_a:string; reading_gemini:string; diff:string; type:string;
   category:string; letter_pairs:string; crop_sha256:string; crop_offset:number; crop_size:number; source_url:string|null;
-  tar_sha256:string; credit_he:string|null; credit_en:string|null; dash_rule:number; public:number;
+  tar_sha256:string; credit_he:string|null; credit_en:string|null; dash_rule:number; public:number; kind:PickKind;
 }
-const select = `SELECT i.*,s.tar_sha256,r.credit_he,r.credit_en,r.dash_rule,r.public FROM pick_items i
+const select = `SELECT i.*,s.tar_sha256,r.credit_he,r.credit_en,r.dash_rule,r.public,r.kind FROM pick_items i
   JOIN pick_slices s ON s.round=i.round AND s.slice=i.slice JOIN pick_rounds r ON r.round=i.round`;
 
 async function owner(ctx:Ctx,round:string,write:boolean):Promise<Scope> {
@@ -96,16 +97,17 @@ async function view(ctx:Ctx,s:Scope,row:Row):Promise<PickItem> {
     .bind(...args(s,now)).first<{batchLeft:number;open:number}>();
   const item:PickItem={id:row.id,a:row.reading_a,gemini:row.reading_gemini,diff:JSON.parse(row.diff),type:row.type,
     category:row.category,letterPairs:JSON.parse(row.letter_pairs),slice:row.slice,batchLeft:counts!.batchLeft,open:counts!.open,
-    ...(row.dash_rule?{dashRule:true}:{}),
+    ...(row.dash_rule && row.kind!=="confirm"?{dashRule:true}:{}),...(row.kind==="confirm"?{kind:"confirm" as const}:{}),
     ...(row.public && row.credit_he && row.credit_en && row.source_url?{credit:{he:row.credit_he,en:row.credit_en},sourceUrl:row.source_url}:{})};
   if (!s.owner) return item;
   const round=await ctx.env.DB.prepare(`SELECT
       (SELECT COUNT(*) FROM pick_items i WHERE ${inScope}) AS total,
       (SELECT COUNT(*) FROM pick_items i WHERE ${inScope} AND ${decided}) AS done`)
     .bind(...args(s,now)).first<{total:number;done:number}>();
-  const saved=await ctx.env.DB.prepare("SELECT choice,note FROM pick_answers WHERE item_id=? AND reviewer_id=?")
-    .bind(row.id,s.reviewer).first<{choice:string;note:string}>();
-  return {...item,...round!,...(saved && isChoice(saved.choice)?{answer:{choice:saved.choice,note:saved.note}}:{})};
+  const saved=await ctx.env.DB.prepare("SELECT choice,note,fix FROM pick_answers WHERE item_id=? AND reviewer_id=?")
+    .bind(row.id,s.reviewer).first<{choice:string;note:string;fix:string|null}>();
+  return {...item,...round!,...(saved && isChoice(saved.choice,row.kind)?{answer:{choice:saved.choice,note:saved.note,
+    ...(saved.fix!==null?{fix:saved.fix}:{})}}:{})};
 }
 
 /** The next line of this reviewer's batch, claiming a new random batch when it is empty. Renews the lease. */
@@ -142,19 +144,28 @@ async function crop(ctx:Ctx,row:Row) {
 /**
  * One answer decides a line. The reviewer must hold its lease (an expired one counts until someone else claims the
  * line); the owner may also change his own earlier answer. A line someone else decided or took over returns 409.
+ * Choices follow the round's kind; only "wrong" on a confirm-mark line may carry a fix (the whole corrected line).
  */
 async function answer(ctx:Ctx,s:Scope,itemId:string) {
   if (!PICK_ITEM.test(itemId)) throw missing();
-  const {choice,note=""}=await readJson(ctx.request,8*1024);
-  if (!isChoice(choice) || typeof note!=="string" || [...note].length>PICK_NOTE_MAX) throw new HttpError(400,"invalid_answer");
+  const {choice,note="",fix=null}=await readJson(ctx.request,24*1024);
+  const kind=await ctx.env.DB.prepare("SELECT r.kind FROM pick_items i JOIN pick_rounds r ON r.round=i.round WHERE i.id=?")
+    .bind(itemId).first<PickKind>("kind");
+  if (!kind) throw missing();
+  const fixed=typeof fix==="string" ? fix.trim() : fix;
+  if (!isChoice(choice,kind) || typeof note!=="string" || [...note].length>PICK_NOTE_MAX ||
+      !(fixed===null || fixed==="" || (choice==="wrong" && typeof fixed==="string" && [...fixed].length<=PICK_FIX_MAX)))
+    throw new HttpError(400,"invalid_answer");
   const at=new Date(ctx.now).toISOString();
   const may=`${inScope} AND i.id=?4 AND ((${mine} AND NOT ${decided})`+
     (s.owner?" OR EXISTS (SELECT 1 FROM pick_answers m WHERE m.item_id=i.id AND m.reviewer_id=?1))":")");
   const [saved]=await ctx.env.DB.batch([
-    ctx.env.DB.prepare(`INSERT INTO pick_answers(item_id,reviewer_id,choice,note,answered_at,owner,consent_version,licence)
-      SELECT i.id,?1,?5,?6,?7,?8,?9,?10 FROM pick_items i WHERE ${may}
-      ON CONFLICT(item_id,reviewer_id) DO UPDATE SET choice=excluded.choice,note=excluded.note,answered_at=excluded.answered_at`)
-      .bind(...args(s,ctx.now),itemId,choice,note.trim(),at,s.owner?1:0,s.owner?null:OPEN_CONSENT_VERSION,s.owner?null:"CC0-1.0"),
+    ctx.env.DB.prepare(`INSERT INTO pick_answers(item_id,reviewer_id,choice,note,answered_at,owner,consent_version,licence,fix)
+      SELECT i.id,?1,?5,?6,?7,?8,?9,?10,?11 FROM pick_items i WHERE ${may}
+      ON CONFLICT(item_id,reviewer_id) DO UPDATE SET choice=excluded.choice,note=excluded.note,answered_at=excluded.answered_at,
+        fix=excluded.fix`)
+      .bind(...args(s,ctx.now),itemId,choice,note.trim(),at,s.owner?1:0,s.owner?null:OPEN_CONSENT_VERSION,s.owner?null:"CC0-1.0",
+        fixed||null),
     ctx.env.DB.prepare("DELETE FROM pick_leases WHERE item_id=? AND reviewer_id=?").bind(itemId,s.reviewer)]);
   if (!saved!.meta.changes) throw new HttpError(409,"taken");
   return json({ok:true});
