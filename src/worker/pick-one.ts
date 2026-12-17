@@ -91,10 +91,22 @@ export async function pickCounts(ctx:Ctx,id:string|null) {
 }
 
 /** Claim a random batch: a random slice with open lines, then its first open lines in order, leased atomically. */
+/** Probes per claim before one statement over every slice; most claims need one or two. */
+const PICK_PROBES = 6;
 async function claim(ctx:Ctx,s:Scope) {
-  const now=ctx.now;
-  // Random among slices, each stopping at its first open line: reads about one line per slice, not every line.
-  const slice=await ctx.env.DB.prepare(`SELECT s.round AS round,s.slice AS slice FROM pick_rounds r CROSS JOIN pick_slices s
+  const now=ctx.now, db=ctx.env.DB;
+  // Shuffle the scope's active slices here and probe one at a time: a probe stops at its slice's first open line
+  // (a few rows). One random-ordered statement over all slices made SQLite read every line of the big rounds.
+  const {results:slices}=await db.prepare(`SELECT s.round AS round,s.slice AS slice FROM pick_rounds r CROSS JOIN pick_slices s
+    WHERE s.round=r.round AND s.active=1 AND (CASE WHEN ?3 GLOB 'kind:*' THEN ${publicKind} ELSE r.round=?3 END)`)
+    .bind(...args(s,now)).all<{round:string;slice:number}>();
+  for (let i=slices.length-1; i>0; i--) { const j=Math.floor(Math.random()*(i+1)); [slices[i],slices[j]]=[slices[j]!,slices[i]!]; }
+  const probe=db.prepare(`SELECT 1 AS hit FROM pick_items i WHERE i.round=?4 AND i.slice=?5 AND ${pool} LIMIT 1`);
+  let slice:{round:string;slice:number}|null=null;
+  for (const c of slices.slice(0,PICK_PROBES))
+    if (await probe.bind(...args(s,now),c.round,c.slice).first()) { slice=c; break; }
+  // Nearly done: the few open slices are found in one pass.
+  if (!slice && slices.length>PICK_PROBES) slice=await db.prepare(`SELECT s.round AS round,s.slice AS slice FROM pick_rounds r CROSS JOIN pick_slices s
     WHERE s.round=r.round AND s.active=1 AND (CASE WHEN ?3 GLOB 'kind:*' THEN ${publicKind} ELSE r.round=?3 END)
     AND EXISTS (SELECT 1 FROM pick_items i WHERE i.round=s.round AND i.slice=s.slice AND ${pool})
     ORDER BY random() LIMIT 1`).bind(...args(s,now)).first<{round:string;slice:number}>();
