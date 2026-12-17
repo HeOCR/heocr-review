@@ -2,8 +2,14 @@
 export const PICK_CHOICES = ["A","Gemini","neither"] as const;
 /** Confirm-mark rounds: one reading with its uncertain marks highlighted; "wrong" may carry the fixed line. */
 export const CONFIRM_CHOICES = ["correct","wrong","unsure"] as const;
-export type PickKind = "pick"|"confirm";
-export type PickChoice = typeof PICK_CHOICES[number] | typeof CONFIRM_CHOICES[number];
+/** Type-the-line rounds: the crop and the best reading, prefilled; the person types the whole line. */
+export const TYPE_CHOICES = ["submit","unreadable","not_one_line"] as const;
+export type PickKind = "pick"|"confirm"|"type";
+export const PICK_KINDS: readonly PickKind[] = ["pick","confirm","type"];
+export type PickChoice = typeof PICK_CHOICES[number] | typeof CONFIRM_CHOICES[number] | typeof TYPE_CHOICES[number];
+/** Niqqud and Hebrew marks offered under the typing field: phone keyboards rarely have them. */
+export const NIQQUD_KEYS = ["\u05B0","\u05B1","\u05B2","\u05B3","\u05B4","\u05B5","\u05B6","\u05B7","\u05B8","\u05B9","\u05BB",
+  "\u05BC","\u05C1","\u05C2","\u05BF","\u05BE","\u05F3","\u05F4"] as const;
 /** The longest fixed line a "wrong" answer may carry, in code points (the readings' own limit). */
 export const PICK_FIX_MAX = 2000;
 /** Dash and quote marks offered as replacements for a highlighted mark on a confirm-mark line. */
@@ -40,8 +46,9 @@ export interface PickItem {
   done?: number;
   total?: number;
   answer?: {choice: PickChoice; note: string; fix?: string};
-  /** "confirm": one reading (a, the same as gemini) whose diff spans are the uncertain marks. */
-  kind?: "confirm";
+  /** "confirm": one reading (a, the same as gemini) whose diff spans are the uncertain marks.
+   *  "type": a, the same as gemini, is the best reading, prefilled for typing; diff spans (if any) are its doubtful parts. */
+  kind?: "confirm"|"type";
   /** Public items: who to credit and the scan page. */
   credit?: {he: string; en: string};
   sourceUrl?: string;
@@ -54,7 +61,18 @@ export function pickObject(tarSha256: string) {
 }
 
 export function isChoice(value: unknown, kind: PickKind="pick"): value is PickChoice {
-  return typeof value==="string" && ((kind==="confirm"?CONFIRM_CHOICES:PICK_CHOICES) as readonly string[]).includes(value);
+  return typeof value==="string" &&
+    ((kind==="confirm"?CONFIRM_CHOICES:kind==="type"?TYPE_CHOICES:PICK_CHOICES) as readonly string[]).includes(value);
+}
+
+/** A typed line as stored: NFC (niqqud in canonical order), no invisible direction marks, one line, single spaces. */
+export function cleanTyped(text: string): string {
+  return text.normalize("NFC").replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g,"").replace(/\s+/g," ").trim();
+}
+
+/** Type-the-line spans: one reading, same offsets on both sides; none at all is fine. */
+export function validTyped(diff: unknown, text: string, other: string): diff is PickSpan[] {
+  return text===other && validSpans(diff,text,text) && diff.every(([op,a0,a1,g0,g1])=>op==="replace" && a0===g0 && a1===g1);
 }
 
 /** Which replacements a highlighted mark gets: dashes for a dash, quotes for a quote, none otherwise. */

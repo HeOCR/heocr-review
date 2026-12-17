@@ -695,11 +695,20 @@ button.hub-card { text-align: start; cursor: pointer; font: inherit; }
 .po-status:empty { display: none; }
 .po-fix-panel { display: grid; gap: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; }
 .po-fix-panel[hidden] { display: none; }
-.po-fix { width: 100%; box-sizing: border-box; font: inherit; font-size: 1.3rem; line-height: 1.6; padding: 6px 8px;
+.pick-one .po-fix { width: 100%; box-sizing: border-box; font: inherit; font-size: 1.3rem; line-height: 1.6; padding: 6px 8px;
   background: var(--bg); color: var(--text); border: 1px solid var(--control-line); border-radius: 5px; resize: vertical; }
 .po-marks { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .po-mark { min-width: 2.6em; font-size: 1.3rem; line-height: 1.2; }
 .po-mark.po-saved { outline: 2px solid var(--accent); }
+.pick-one .po-type { width: 100%; box-sizing: border-box; font: inherit; font-size: max(16px, 1.45rem); line-height: 1.7; padding: 8px 10px;
+  background: var(--bg); color: var(--text); border: 1px solid var(--control-line); border-radius: 6px; resize: none; overflow: hidden;
+  overflow-wrap: anywhere; min-height: 3.2em; }
+.po-palette summary { cursor: pointer; color: var(--muted); font-size: .9rem; }
+.po-niqqud { display: grid; grid-template-columns: repeat(auto-fill, minmax(2.6em, 1fr)); gap: 6px; margin-top: 6px; }
+.po-key { font-size: 1.4rem; line-height: 1.3; padding: 4px 0; touch-action: manipulation; }
+.po-reset { margin-inline-start: auto; }
+.po-reading[data-choice="hint"] { padding: 4px 10px; }
+.po-reading[data-choice="hint"] .po-text { font-size: 1rem; line-height: 1.5; color: var(--muted); }
 .po-intro { margin: 0; }
 .po-rule { margin: 0; padding: 6px 10px; border-inline-start: 3px solid var(--accent); background: var(--accent-soft); border-radius: 4px; }
 .po-credit { margin: 0; color: var(--muted); font-size: .85rem; }

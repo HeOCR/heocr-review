@@ -1,6 +1,6 @@
 import { OPEN_CONSENT_VERSION } from "../shared/open-contribution";
-import { isChoice, PICK_BATCH, PICK_COUNT_CAP, PICK_FIX_MAX, PICK_ITEM, PICK_LEASE_MS, PICK_NOTE_MAX, PICK_ROUND, pickObject, type PickItem,
-  type PickKind } from "../shared/pick-one";
+import { cleanTyped, isChoice, PICK_BATCH, PICK_COUNT_CAP, PICK_FIX_MAX, PICK_ITEM, PICK_KINDS, PICK_LEASE_MS, PICK_NOTE_MAX, PICK_ROUND,
+  pickObject, type PickItem, type PickKind } from "../shared/pick-one";
 import { requireReviewer, type Ctx } from "./api";
 import { reviewOwner } from "./complete-lines";
 import { hex } from "./crypto";
@@ -12,14 +12,21 @@ import { enforce, LIMITS } from "./ratelimit";
 const missing = () => new HttpError(404,"not_found");
 
 /**
- * Who is asking. The owner works one round at a time (public or not); a volunteer works every public round.
- * SQL parameters: ?1 reviewer, ?2 now, ?3 round (owner) or NULL (volunteer).
+ * Who is asking. The owner works one round at a time (public or not); a volunteer works the public rounds of one kind
+ * (pick, confirm or type), each its own task card. Crops and answers take any public kind: the lease decides.
+ * SQL parameters: ?1 reviewer, ?2 now, ?3 the round (owner) or "kind:pick" / "kind:confirm" / "kind:type" / "kind:*".
+ * Round names never contain ":".
  */
-interface Scope {reviewer:string; owner:boolean; round:string|null}
+interface Scope {reviewer:string; owner:boolean; round:string}
+const publicKind = "r.public=1 AND (?3='kind:*' OR r.kind=substr(?3,6))";
 const inScope = `i.active=1 AND EXISTS (SELECT 1 FROM pick_slices s WHERE s.round=i.round AND s.slice=i.slice AND s.active=1)
-  AND (CASE WHEN ?3 IS NULL
-    THEN i.source_url IS NOT NULL AND EXISTS (SELECT 1 FROM pick_rounds r WHERE r.round=i.round AND r.public=1)
+  AND (CASE WHEN ?3 GLOB 'kind:*'
+    THEN i.source_url IS NOT NULL AND EXISTS (SELECT 1 FROM pick_rounds r WHERE r.round=i.round AND ${publicKind})
     ELSE i.round=?3 END)`;
+/** A volunteer's lines of one kind, driven from the few rounds and slices: a kind's lines are found without reading the others. */
+const publicLines = `FROM pick_rounds r CROSS JOIN pick_slices s CROSS JOIN pick_items i
+  WHERE s.round=r.round AND s.active=1 AND i.round=s.round AND i.slice=s.slice AND ${publicKind}
+  AND i.active=1 AND i.source_url IS NOT NULL`;
 const decided = "EXISTS (SELECT 1 FROM pick_valid_answers v WHERE v.item_id=i.id)";
 const held = "EXISTS (SELECT 1 FROM pick_leases l WHERE l.item_id=i.id AND l.expires_at>?2)";
 const mine = "EXISTS (SELECT 1 FROM pick_leases l WHERE l.item_id=i.id AND l.reviewer_id=?1)";
@@ -47,14 +54,21 @@ async function owner(ctx:Ctx,round:string,write:boolean):Promise<Scope> {
 }
 
 /** Volunteers: open contribution on, the current CC0 consent, not dropped, and not the owner (who has his own page). */
-async function volunteer(ctx:Ctx,write:boolean):Promise<Scope> {
+async function volunteer(ctx:Ctx,write:boolean,kind:PickKind|"*"="*"):Promise<Scope> {
   if (!openContributionEnabled(ctx.env,ctx.url) || !ctx.env.TRAIN_CAPTURE_MEDIA) throw missing();
   if (write) assertSameOrigin(ctx.request);
   const {id}=await requireReviewer(ctx);
   enforce(write?LIMITS.writeMinute:LIMITS.readMinute,id,ctx.now);
   if (!await hasOpenConsent(ctx.env.DB,id) || await reviewOwner(ctx,id) ||
       await ctx.env.DB.prepare("SELECT 1 FROM hw_rater_drops WHERE rater_id=?").bind(id).first()) throw missing();
-  return {reviewer:id,owner:false,round:null};
+  return {reviewer:id,owner:false,round:"kind:"+kind};
+}
+
+/** The public kind a volunteer's "next" asks for: ?kind=confirm or type, else pick. Anything else is not found. */
+function askedKind(ctx:Ctx):PickKind {
+  const kind=ctx.url.searchParams.get("kind") ?? "pick";
+  if (!(PICK_KINDS as readonly string[]).includes(kind)) throw missing();
+  return kind as PickKind;
 }
 
 /** Hub counts: the owner gets a card per round with lines open to him; everyone else one public count. */
@@ -67,16 +81,21 @@ export async function pickCounts(ctx:Ctx,id:string|null) {
       .bind(id,now).all<{round:string;n:number}>();
     return results.length ? {pickRounds:results} : {};
   }
-  const n=await ctx.env.DB.prepare(`SELECT COUNT(*) AS n FROM (SELECT 1 FROM pick_items i WHERE ${inScope} AND NOT ${decided}
-    AND (NOT ${held} OR ${mine}) LIMIT ${PICK_COUNT_CAP+1})`).bind(id??"",now,null).first<number>("n");
-  return n ? {pickLines:n} : {};
+  const counts:Record<string,number>={};
+  for (const kind of PICK_KINDS) {
+    const n=await ctx.env.DB.prepare(`SELECT COUNT(*) AS n FROM (SELECT 1 ${publicLines} AND NOT ${decided}
+      AND (NOT ${held} OR ${mine}) LIMIT ${PICK_COUNT_CAP+1})`).bind(id??"",now,"kind:"+kind).first<number>("n");
+    if (n) counts[kind+"Lines"]=n;
+  }
+  return counts;
 }
 
 /** Claim a random batch: a random slice with open lines, then its first open lines in order, leased atomically. */
 async function claim(ctx:Ctx,s:Scope) {
   const now=ctx.now;
   // Random among slices, each stopping at its first open line: reads about one line per slice, not every line.
-  const slice=await ctx.env.DB.prepare(`SELECT s.round AS round,s.slice AS slice FROM pick_slices s WHERE s.active=1
+  const slice=await ctx.env.DB.prepare(`SELECT s.round AS round,s.slice AS slice FROM pick_rounds r CROSS JOIN pick_slices s
+    WHERE s.round=r.round AND s.active=1 AND (CASE WHEN ?3 GLOB 'kind:*' THEN ${publicKind} ELSE r.round=?3 END)
     AND EXISTS (SELECT 1 FROM pick_items i WHERE i.round=s.round AND i.slice=s.slice AND ${pool})
     ORDER BY random() LIMIT 1`).bind(...args(s,now)).first<{round:string;slice:number}>();
   if (!slice) return;
@@ -92,12 +111,12 @@ async function view(ctx:Ctx,s:Scope,row:Row):Promise<PickItem> {
   const now=ctx.now;
   const counts=await ctx.env.DB.prepare(`SELECT
       (SELECT COUNT(*) FROM pick_items i WHERE ${batch}) AS batchLeft,
-      (SELECT COUNT(*) FROM (SELECT 1 FROM pick_items i WHERE ${inScope} AND NOT ${decided} AND NOT ${held}
-        ${s.owner?"":`LIMIT ${PICK_COUNT_CAP+1}`})) AS open`)
+      (SELECT COUNT(*) FROM (${s.owner?`SELECT 1 FROM pick_items i WHERE ${inScope} AND NOT ${decided} AND NOT ${held}`
+        :`SELECT 1 ${publicLines} AND NOT ${decided} AND NOT ${held} LIMIT ${PICK_COUNT_CAP+1}`})) AS open`)
     .bind(...args(s,now)).first<{batchLeft:number;open:number}>();
   const item:PickItem={id:row.id,a:row.reading_a,gemini:row.reading_gemini,diff:JSON.parse(row.diff),type:row.type,
     category:row.category,letterPairs:JSON.parse(row.letter_pairs),slice:row.slice,batchLeft:counts!.batchLeft,open:counts!.open,
-    ...(row.dash_rule && row.kind!=="confirm"?{dashRule:true}:{}),...(row.kind==="confirm"?{kind:"confirm" as const}:{}),
+    ...(row.dash_rule && row.kind==="pick"?{dashRule:true}:{}),...(row.kind!=="pick"?{kind:row.kind}:{}),
     ...(row.public && row.credit_he && row.credit_en && row.source_url?{credit:{he:row.credit_he,en:row.credit_en},sourceUrl:row.source_url}:{})};
   if (!s.owner) return item;
   const round=await ctx.env.DB.prepare(`SELECT
@@ -144,7 +163,8 @@ async function crop(ctx:Ctx,row:Row) {
 /**
  * One answer decides a line. The reviewer must hold its lease (an expired one counts until someone else claims the
  * line); the owner may also change his own earlier answer. A line someone else decided or took over returns 409.
- * Choices follow the round's kind; only "wrong" on a confirm-mark line may carry a fix (the whole corrected line).
+ * Choices follow the round's kind. "wrong" on a confirm-mark line may carry a fix (the whole corrected line); "submit" on a
+ * type-the-line line must carry the typed line, cleaned (NFC, no direction marks, one line). Nothing else carries one.
  */
 async function answer(ctx:Ctx,s:Scope,itemId:string) {
   if (!PICK_ITEM.test(itemId)) throw missing();
@@ -152,10 +172,11 @@ async function answer(ctx:Ctx,s:Scope,itemId:string) {
   const kind=await ctx.env.DB.prepare("SELECT r.kind FROM pick_items i JOIN pick_rounds r ON r.round=i.round WHERE i.id=?")
     .bind(itemId).first<PickKind>("kind");
   if (!kind) throw missing();
-  const fixed=typeof fix==="string" ? fix.trim() : fix;
+  const fixed=typeof fix==="string" ? (choice==="submit" ? cleanTyped(fix) : fix.trim()) : fix;
+  const carries=choice==="wrong" || choice==="submit";
   if (!isChoice(choice,kind) || typeof note!=="string" || [...note].length>PICK_NOTE_MAX ||
-      !(fixed===null || fixed==="" || (choice==="wrong" && typeof fixed==="string" && [...fixed].length<=PICK_FIX_MAX)))
-    throw new HttpError(400,"invalid_answer");
+      !(fixed===null || fixed==="" || (carries && typeof fixed==="string" && [...fixed].length<=PICK_FIX_MAX)) ||
+      (choice==="submit" && !fixed)) throw new HttpError(400,"invalid_answer");
   const at=new Date(ctx.now).toISOString();
   const may=`${inScope} AND i.id=?4 AND ((${mine} AND NOT ${decided})`+
     (s.owner?" OR EXISTS (SELECT 1 FROM pick_answers m WHERE m.item_id=i.id AND m.reviewer_id=?1))":")");
@@ -182,7 +203,7 @@ export async function pickCrop(ctx:Ctx,round:string,itemId:string) {
 }
 export async function pickAnswer(ctx:Ctx,round:string,itemId:string) { return answer(ctx,await owner(ctx,round,true),itemId); }
 
-export async function pickPublicNext(ctx:Ctx) { return next(ctx,await volunteer(ctx,false)); }
+export async function pickPublicNext(ctx:Ctx) { return next(ctx,await volunteer(ctx,false,askedKind(ctx))); }
 export async function pickPublicCrop(ctx:Ctx,itemId:string) {
   const s=await volunteer(ctx,false);
   return crop(ctx,await visible(ctx,s,itemId));

@@ -5,7 +5,7 @@ import {join} from "node:path";
 import {expect,it} from "vitest";
 import {prepare,roundSql,tarEntries} from "../../scripts/import-pick-one";
 import {sourceSql} from "../../scripts/pick-one-round";
-import {markOptions,marked,validConfirm,validSpans} from "../../src/shared/pick-one";
+import {cleanTyped,markOptions,marked,validConfirm,validSpans,validTyped} from "../../src/shared/pick-one";
 
 const sha=(b:Uint8Array)=>createHash("sha256").update(b).digest("hex");
 /** A minimal ustar archive with regular files only. */
@@ -126,4 +126,28 @@ it("accepts confirm-mark packages only with one reading, mark-only spans and the
   }
   expect(roundSql("demo-c1",{kind:"confirm"})[0]).toContain("'confirm'");
   expect(roundSql("demo-round")[0]).toContain("'pick'");
+});
+
+it("cleans typed lines and accepts type-the-line packages only with their own choices",()=>{
+  // Dagesh typed after the vowel and before it give the same stored line.
+  expect(cleanTyped("ב\u05B0\u05BC")).toBe(cleanTyped("ב\u05BC\u05B0"));
+  expect(cleanTyped(" \u200fאב\u200e\n\t גד  ")).toBe("אב גד");
+  expect(cleanTyped("\u202b\u2067 \ufeff")).toBe("");
+  expect(validTyped([],"אבג","אבג")).toBe(true);
+  expect(validTyped([["replace",0,2,0,2]],"אבג","אבג")).toBe(true);
+  for (const [diff,a,b] of [[[],"אבג","אבד"],[[["replace",0,2,0,1]],"אבג","אבג"],[[["delete",0,1,0,0]],"אבג","אבג"]] as const)
+    expect(validTyped(diff,a,b)).toBe(false);
+  const typed=(n:number,crop:string,extra:object={})=>item(n,crop,{display_a:"בראשית ברא",display_gemini:"בראשית ברא",diff:[],
+    category:"cer_over_25",letter_pairs:[],choices:["submit","unreadable","not_one_line"],...extra});
+  const good=bundle(c=>[typed(1,c[0]!),typed(2,c[1]!,{diff:[["replace",0,6,0,6]]})]);
+  try {
+    expect(prepare(good.root,good.pkg,"demo-t1",undefined,new Set(),new Set(),"type")[0]!.items).toBe(2);
+    expect(()=>prepare(good.root,good.pkg,"demo-t1",undefined,new Set(),new Set(),"confirm")).toThrow();
+    expect(()=>prepare(good.root,good.pkg,"demo-t1")).toThrow();
+  } finally { rmSync(good.root,{recursive:true}); }
+  for (const extra of [{choices:["correct","wrong","unsure"]},{display_gemini:"בראשית"},{display_a:"",display_gemini:""}]) {
+    const bad=bundle(c=>[typed(1,c[0]!,extra)]);
+    try { expect(()=>prepare(bad.root,bad.pkg,"demo-t1",undefined,new Set(),new Set(),"type")).toThrow(); }
+    finally { rmSync(bad.root,{recursive:true}); }
+  }
 });
