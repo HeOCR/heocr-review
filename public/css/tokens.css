@@ -103,8 +103,3 @@
   --attn-bg: #1b2040;
   --attn-line: #8fa3ff;
 }
-/* Native form controls follow the theme the page shows, not only the system setting.
-   Without this, a light page on a dark system draws unstyled fields dark grey under dark text. */
-:root { color-scheme: light dark; }
-:root[data-theme="light"] { color-scheme: light; }
-:root[data-theme="dark"] { color-scheme: dark; }

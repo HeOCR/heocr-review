@@ -696,6 +696,11 @@ button.hub-card { text-align: start; cursor: pointer; font: inherit; }
 .po-status:empty { display: none; }
 .po-foot { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
 
+/* Native form controls follow the theme the page shows, not only the system setting.
+   Without this, a light page on a dark system draws unstyled fields dark grey under dark text. */
+:root { color-scheme: light dark; }
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
 /* Baseline for text fields without their own colours: the theme's page background and text. */
 textarea, input:not([type]), input[type="text"], input[type="search"], input[type="email"], input[type="number"] {
   background-color: var(--bg); color: var(--text);
