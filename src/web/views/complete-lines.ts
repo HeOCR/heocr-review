@@ -214,7 +214,25 @@ function editor(root:HTMLElement,heading:HTMLElement,page:LinePage,image:HTMLIma
   const confirmCount=h("label",{class:"check"},verified," ",tr(
     "בדקתי את ההצעות ואת מספר השורות הנראות בצילום.",
     "I checked the suggestions and the number of lines visible in this image."));
-  mount(panel,input,list);
+  // Complete-page packages: the texts writers were asked to copy where we found no box yet.
+  const missingTexts=page.hints?.missing??[];
+  const missing=missingTexts.length?h("div",{class:"lc-missing"},
+    h("p",{class:"lc-help"},tr(
+      "שורות שעוד חסרות: סמנו מסגרת סביב כל אחת (״הוספת שורה״) ולחצו על הטקסט שלה. זה הטקסט שהכותב התבקש להעתיק, אז תקנו לפי מה שכתוב בפועל.",
+      "Lines still missing: draw a box around each one (Add line), then tap its text. This is what the writer was asked to copy, so correct it to what is actually written.")),
+    ...missingTexts.map(text=>{
+      const use=h("button",{class:"act",type:"button",dir:"rtl",lang:"he"},text);
+      use.addEventListener("click",()=>{
+        const line=data.lines[selected];
+        // Only a line just drawn, or one still without text: never overwrite a box we already had.
+        if(!line || (line.source!==null && line.text.trim())) {
+          status.textContent=tr("סמנו קודם מסגרת חדשה לשורה (״הוספת שורה״).","Draw a new box for the line first (Add line).");return;
+        }
+        field.value=text;field.dispatchEvent(new Event("input"));field.focus();use.setAttribute("aria-pressed","true");
+      });
+      return use;
+    })):null;
+  mount(panel,input,...(missing?[missing]:[]),list);
   mount(root,heading,controls,help,...(page.hints?[count]:[]),h("div",{class:"lc-work"},viewport,live,panel),...(page.hints?[confirmCount]:[]),status,h("div",{class:"lc-bar"},save,skipPage));
   let drag:{start:Point;box:Quad;handle:number;pointer:number;prior:Revision}|null=null;
   let pending:Quad|null=null;
