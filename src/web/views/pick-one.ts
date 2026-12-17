@@ -1,4 +1,4 @@
-import { marked, PICK_COUNT_CAP, PICK_NOTE_MAX, type PickChoice, type PickItem } from "../../shared/pick-one";
+import { marked, markOptions, PICK_COUNT_CAP, PICK_FIX_MAX, PICK_NOTE_MAX, type PickChoice, type PickItem } from "../../shared/pick-one";
 import { ApiFailure, get, post } from "../api";
 import { h, mount } from "../dom";
 import { lang } from "../i18n";
@@ -74,11 +74,11 @@ export function pickOneView(scope:PickScope,signedOut:()=>void):ReviewScreen {
       placeholder:tr("הערה (לא חובה)","Note (optional)")}) as HTMLTextAreaElement;
     note.value=item.answer?.note??"";
     const status=h("p",{class:"po-status",role:"status"});
-    const choose=async(choice:PickChoice)=>{
+    const choose=async(choice:PickChoice,fix?:string)=>{
       if(busy) return;
       busy=true; status.textContent="";
       try {
-        await post(api+"/"+encodeURIComponent(item.id)+"/answer",{choice,note:note.value});
+        await post(api+"/"+encodeURIComponent(item.id)+"/answer",{choice,note:note.value,...(fix?{fix}:{})});
         if(owner) history.push(item.id);
         if(active) await load("/next");
       } catch(error) {
@@ -88,6 +88,7 @@ export function pickOneView(scope:PickScope,signedOut:()=>void):ReviewScreen {
         status.textContent=tr("השמירה נכשלה. אפשר לנסות שוב.","Not saved. Try again.");
       } finally { busy=false; }
     };
+    if(item.kind==="confirm") return confirmMark(item,crop,aSpans,note,status,choose);
     const choices:Array<[PickChoice,string,string]>=[["A","A","1"],["Gemini","Gemini","2"],["neither",tr("אף אחת","Neither"),"3"]];
     const buttons=h("div",{class:"po-choices"},...choices.map(([c,label,key])=>{
       const b=btn(key+" · "+label,()=>void choose(c),"act po-choice");
@@ -106,6 +107,57 @@ export function pickOneView(scope:PickScope,signedOut:()=>void):ReviewScreen {
       if(e.target===note || e.altKey || e.ctrlKey || e.metaKey) return;
       const pick=choices.find(([,,key])=>key===e.key);
       if(pick){ e.preventDefault(); void choose(pick[0]); }
+    };
+    document.addEventListener("keydown",onKey);
+  }
+
+  /**
+   * Confirm-mark: one reading whose uncertain marks (a dash, a quote) are highlighted. Correct, wrong or can't tell;
+   * "wrong" opens the line for fixing, with the usual alternatives for each highlighted mark one click away.
+   */
+  function confirmMark(item:PickItem,crop:HTMLElement,spans:Array<[number,number]>,note:HTMLTextAreaElement,status:HTMLElement,
+    choose:(choice:PickChoice,fix?:string)=>Promise<void>) {
+    const chars=[...item.a], picked=spans.map(([s,e])=>chars.slice(s,e).join(""));
+    const line=()=>{ const out=chars.slice(); for (let k=spans.length-1;k>=0;k--) out.splice(spans[k]![0],spans[k]![1]-spans[k]![0],picked[k]!); return out.join(""); };
+    const fix=h("textarea",{class:"po-fix",rows:2,maxLength:PICK_FIX_MAX,dir:"rtl",lang:"he",spellcheck:"false",
+      "aria-label":tr("השורה המתוקנת","The fixed line")}) as HTMLTextAreaElement;
+    fix.value=item.answer?.fix ?? item.a;
+    const options=spans.map(([s,e],k)=>{
+      const mark=chars.slice(s,e).join(""), alts=markOptions(mark);
+      if(!alts.length) return null;
+      const row=h("div",{class:"po-marks"},h("span",{class:"po-label"},tr(`סימן ${k+1}:`,`Mark ${k+1}:`)));
+      for (const alt of alts) row.append(btn(alt,()=>{
+        picked[k]=alt; fix.value=line();
+        row.querySelectorAll("button").forEach(b=>b.classList.toggle("po-saved",b.textContent===alt));
+      },"act po-mark"));
+      return row;
+    }).filter((row):row is HTMLElement=>row!==null);
+    const save=()=>{ const value=fix.value.trim(); void choose("wrong",value && value!==item.a?value:undefined); };
+    const panel=h("div",{class:"po-fix-panel",hidden:true},
+      h("p",{class:"po-intro"},tr("בחרו את הסימן הנכון או תקנו את השורה, ואז שמרו.","Pick the right mark or fix the line, then save.")),
+      ...options,fix,h("div",{class:"po-choices"},btn(tr("שמירה: שגוי","Save: wrong"),save,"act po-choice"),
+        btn(tr("ביטול","Cancel"),()=>{ panel.hidden=true; },"act")));
+    const choices:Array<[PickChoice,string,string]>=[["correct",tr("נכון","Correct"),"1"],["wrong",tr("שגוי","Wrong"),"2"],
+      ["unsure",tr("לא ברור","Can't tell"),"3"]];
+    const pick=(c:PickChoice)=>{ if(c==="wrong"){ panel.hidden=false; fix.focus(); } else void choose(c); };
+    const buttons=h("div",{class:"po-choices"},...choices.map(([c,label,key])=>{
+      const b=btn(key+" · "+label,()=>pick(c),"act po-choice");
+      if(item.answer?.choice===c) b.classList.add("po-saved");
+      return b;
+    }));
+    const back=owner && history.length?btn(tr("חזרה","Back"),()=>void load("/"+encodeURIComponent(history.pop()!)),"act po-back"):null;
+    mount(root,heading,h("p",{class:"po-intro"},tr("האם כל סימן מודגש (מקף או מירכאות) מופיע בדיוק כך בתמונה?",
+      "Is every highlighted mark (a dash or a quote) exactly as printed in the image?")),
+      progress(item),h("div",{class:"po-crop-wrap"},crop),
+      h("div",{class:"po-reading","data-choice":"confirm"},
+        h("p",{class:"po-text",dir:"rtl",lang:"he"},...marked(item.a,spans).map(part=>part.diff?h("mark",{},part.text):part.text))),
+      ...context(item),buttons,panel,note,status,
+      ...(item.answer?[h("p",{class:"po-saved-note"},tr("יש תשובה שמורה. בחירה חדשה תחליף אותה.","Saved answer shown. A new choice replaces it."))]:[]),
+      h("div",{class:"po-foot"},back,h("p",{class:"po-meta",dir:"ltr"},item.id+" · "+item.type)),home());
+    onKey=e=>{
+      if(e.target===note || e.target===fix || e.altKey || e.ctrlKey || e.metaKey) return;
+      const hit=choices.find(([,,key])=>key===e.key);
+      if(hit){ e.preventDefault(); pick(hit[0]); }
     };
     document.addEventListener("keydown",onKey);
   }

@@ -693,6 +693,13 @@ button.hub-card { text-align: start; cursor: pointer; font: inherit; }
 .po-note { width: 100%; box-sizing: border-box; font: inherit; font-size: max(16px, 1rem); padding: 8px;
   background: var(--bg); color: var(--text); border: 1px solid var(--control-line); border-radius: 5px; resize: vertical; }
 .po-status:empty { display: none; }
+.po-fix-panel { display: grid; gap: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; }
+.po-fix-panel[hidden] { display: none; }
+.po-fix { width: 100%; box-sizing: border-box; font: inherit; font-size: 1.3rem; line-height: 1.6; padding: 6px 8px;
+  background: var(--bg); color: var(--text); border: 1px solid var(--control-line); border-radius: 5px; resize: vertical; }
+.po-marks { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.po-mark { min-width: 2.6em; font-size: 1.3rem; line-height: 1.2; }
+.po-mark.po-saved { outline: 2px solid var(--accent); }
 .po-intro { margin: 0; }
 .po-rule { margin: 0; padding: 6px 10px; border-inline-start: 3px solid var(--accent); background: var(--accent-soft); border-radius: 4px; }
 .po-credit { margin: 0; color: var(--muted); font-size: .85rem; }

@@ -1,6 +1,13 @@
 /** Pick-one review: two readings of one line crop, choose A, Gemini or neither. One answer decides a line. */
 export const PICK_CHOICES = ["A","Gemini","neither"] as const;
-export type PickChoice = typeof PICK_CHOICES[number];
+/** Confirm-mark rounds: one reading with its uncertain marks highlighted; "wrong" may carry the fixed line. */
+export const CONFIRM_CHOICES = ["correct","wrong","unsure"] as const;
+export type PickKind = "pick"|"confirm";
+export type PickChoice = typeof PICK_CHOICES[number] | typeof CONFIRM_CHOICES[number];
+/** The longest fixed line a "wrong" answer may carry, in code points (the readings' own limit). */
+export const PICK_FIX_MAX = 2000;
+/** Dash and quote marks offered as replacements for a highlighted mark on a confirm-mark line. */
+export const MARK_OPTIONS = {dash:["–","—","־","-"], quote:["„","”","״","\""]} as const;
 export const PICK_NOTE_MAX = 1000;
 export const PICK_ROUND = /^(?!public$)[a-z0-9][a-z0-9-]{2,63}$/;
 /** Lines claimed at once: a random batch from one slice, leased so nobody else sees them. */
@@ -32,7 +39,9 @@ export interface PickItem {
   /** Owner only: lines decided in the round, by anyone, and the round's size. */
   done?: number;
   total?: number;
-  answer?: {choice: PickChoice; note: string};
+  answer?: {choice: PickChoice; note: string; fix?: string};
+  /** "confirm": one reading (a, the same as gemini) whose diff spans are the uncertain marks. */
+  kind?: "confirm";
   /** Public items: who to credit and the scan page. */
   credit?: {he: string; en: string};
   sourceUrl?: string;
@@ -44,8 +53,23 @@ export function pickObject(tarSha256: string) {
   return `owner-pick/v1/${tarSha256}.tar`;
 }
 
-export function isChoice(value: unknown): value is PickChoice {
-  return typeof value==="string" && (PICK_CHOICES as readonly string[]).includes(value);
+export function isChoice(value: unknown, kind: PickKind="pick"): value is PickChoice {
+  return typeof value==="string" && ((kind==="confirm"?CONFIRM_CHOICES:PICK_CHOICES) as readonly string[]).includes(value);
+}
+
+/** Which replacements a highlighted mark gets: dashes for a dash, quotes for a quote, none otherwise. */
+export function markOptions(mark: string): readonly string[] {
+  if ((MARK_OPTIONS.dash as readonly string[]).includes(mark) || /^[\u2010-\u2015\u2212]$/.test(mark)) return MARK_OPTIONS.dash;
+  if ((MARK_OPTIONS.quote as readonly string[]).includes(mark) || /^['\u2018-\u201f\u05f3\u00ab\u00bb]$/.test(mark)) return MARK_OPTIONS.quote;
+  return [];
+}
+
+/** Confirm-mark spans: same offsets on both sides (one reading), non-empty, and never covering a letter or digit. */
+export function validConfirm(diff: unknown, text: string, other: string): diff is PickSpan[] {
+  if (text!==other || !validSpans(diff,text,text) || !diff.length) return false;
+  const chars=[...text];
+  return diff.every(([op,a0,a1,g0,g1])=>op==="replace" && a0===g0 && a1===g1 && a1-a0<=3 &&
+    chars.slice(a0,a1).every(c=>!/[\p{L}\p{N}\s]/u.test(c)));
 }
 
 /** Spans must lie inside both strings and be ordered; anything else is rejected at import. */

@@ -5,14 +5,16 @@
  * active round (other than the one superseded): no line is ever offered twice.
  * --public --credit pby opens the round to volunteers (each item needs an archive.org scan_url); --dash-rule shows the
  * dash/maqaf rule; --supersede OLD_ROUND retires OLD_ROUND's items the owner has not answered once the new round is active.
+ * --confirm imports a confirm-mark round: each item has one reading (display_gemini equal to display_a), choices
+ * correct/wrong/unsure, and diff spans that cover only the uncertain marks.
  * npx tsx scripts/import-pick-one.ts --bundle DIR --package-sha256 SHA --round ROUND [--slices 0-20] [--dry-run]
- *   [--public --credit pby] [--dash-rule] [--supersede OLD_ROUND] [--target production --yes-production]
+ *   [--public --credit pby] [--dash-rule | --confirm] [--supersede OLD_ROUND] [--target production --yes-production]
  */
 import {createHash} from "node:crypto";
 import {mkdtempSync,readFileSync,rmSync,statSync,writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join,resolve} from "node:path";
-import {PICK_CHOICES,PICK_ITEM,PICK_ROUND,PICK_SOURCE,pickObject,validSpans} from "../src/shared/pick-one";
+import {CONFIRM_CHOICES,PICK_CHOICES,PICK_ITEM,PICK_ROUND,PICK_SOURCE,pickObject,validConfirm,validSpans,type PickKind} from "../src/shared/pick-one";
 import {parseArgs,str,target,type Target} from "./lib/args";
 import {assertOpenSource} from "./lib/guard";
 import {lit} from "./lib/sql";
@@ -45,12 +47,12 @@ export interface Prepared {slice:number; tar:string; sha256:string; size:number;
 
 /** Who public items credit. The scan link comes from each item. */
 export const CREDITS={pby:{he:"פרויקט בן־יהודה",en:"Project Ben-Yehuda"}} as const;
-export interface RoundSettings {public?:keyof typeof CREDITS; dashRule?:boolean}
+export interface RoundSettings {public?:keyof typeof CREDITS; dashRule?:boolean; kind?:PickKind}
 
-/** The round's row: always present (the Worker joins on it); public and the dash rule only when asked. */
+/** The round's row: always present (the Worker joins on it, kind included); public and the dash rule only when asked. */
 export function roundSql(round:string,set:RoundSettings={}) {
   const credit=set.public?CREDITS[set.public]:null;
-  return [`INSERT OR IGNORE INTO pick_rounds(round) VALUES (${lit(round)});`,
+  return [`INSERT OR IGNORE INTO pick_rounds(round,kind) VALUES (${lit(round)},${lit(set.kind??"pick")});`,
     ...(credit||set.dashRule!==undefined?[`UPDATE pick_rounds SET ${[
       ...(credit?[`credit_he=${lit(credit.he)}`,`credit_en=${lit(credit.en)}`,"public=1"]:[]),
       ...(set.dashRule!==undefined?[`dash_rule=${set.dashRule?1:0}`]:[])].join(",")} WHERE round=${lit(round)};`]:[])];
@@ -64,7 +66,7 @@ export function sourceUrl(it:{scan_url?:unknown},id:string) {
 }
 
 export function prepareSlice(dir:string,entry:Slice,round:string,pkg:string,seen:Set<string>,answered=new Set<string>(),
-  live=new Set<string>()):Prepared {
+  live=new Set<string>(),kind:PickKind="pick"):Prepared {
   const m=/^slice-(\d{2,3})$/.exec(entry.slice);
   if (!m || entry.tar!==entry.slice+".tar" || !HEX.test(entry.sha256)) throw new Error("bad index entry "+entry.slice);
   const n=Number(m[1]), path=join(dir,entry.tar);
@@ -87,8 +89,8 @@ export function prepareSlice(dir:string,entry:Slice,round:string,pkg:string,seen
         sha(tar.subarray(crop.offset,crop.offset+crop.size))!==it.crop_sha256) throw new Error("crop check failed for "+id);
     const a=it.display_a, g=it.display_gemini;
     if (typeof a!=="string" || typeof g!=="string" || !a.length || !g.length || [...a].length>2000 || [...g].length>2000 ||
-        !validSpans(it.diff,a,g)) throw new Error("bad readings or diff for "+id);
-    if (JSON.stringify(it.choices)!==JSON.stringify(PICK_CHOICES) || typeof it.line_id!=="string" || !it.line_id ||
+        !(kind==="confirm"?validConfirm(it.diff,a,g):validSpans(it.diff,a,g))) throw new Error("bad readings or diff for "+id);
+    if (JSON.stringify(it.choices)!==JSON.stringify(kind==="confirm"?CONFIRM_CHOICES:PICK_CHOICES) || typeof it.line_id!=="string" || !it.line_id ||
         typeof it.type!=="string" || typeof it.category!=="string" ||
         !Array.isArray(it.letter_pairs) || !it.letter_pairs.every((p:unknown)=>typeof p==="string")) throw new Error("bad fields for "+id);
     const source=sourceUrl(it,id);
@@ -104,7 +106,8 @@ export function prepareSlice(dir:string,entry:Slice,round:string,pkg:string,seen
   return {slice:n,tar:path,sha256:entry.sha256,size:entry.size,statements,items:lines.length-skipped-repeated,skipped,live:repeated,sources};
 }
 
-export function prepare(dir:string,pkg:string,round:string,range?:string,answered=new Set<string>(),live=new Set<string>()) {
+export function prepare(dir:string,pkg:string,round:string,range?:string,answered=new Set<string>(),live=new Set<string>(),
+  kind:PickKind="pick") {
   const root=openPath(dir);
   assertOpenSource(root);
   if (!HEX.test(pkg) || !PICK_ROUND.test(round)) throw new Error("--package-sha256 and --round are required");
@@ -114,10 +117,10 @@ export function prepare(dir:string,pkg:string,round:string,range?:string,answere
   const [lo,hi]=(range??`0-${index.slices.length-1}`).split("-").map(Number);
   if (!Number.isInteger(lo) || !Number.isInteger(hi ?? lo)) throw new Error("--slices is N or N-M");
   const seen=new Set<string>(), within=(e:Slice)=>{ const n=Number(e.slice.replace(/^slice-/,"")); return n>=lo! && n<=(hi??lo)!; };
-  return index.slices.filter(within).map(e=>prepareSlice(root,e,round,pkg,seen,answered,live));
+  return index.slices.filter(within).map(e=>prepareSlice(root,e,round,pkg,seen,answered,live,kind));
 }
 
-async function store(t:Target,round:string,p:Prepared) {
+async function store(t:Target,round:string,p:Prepared,kind:PickKind) {
   const opts={remote:t==="production",quiet:true};
   const existing=d1Query<{tar_sha256:string;active:number}>(t,
     `SELECT tar_sha256,active FROM pick_slices WHERE round=${lit(round)} AND slice=${p.slice}`)[0]?.[0];
@@ -132,7 +135,7 @@ async function store(t:Target,round:string,p:Prepared) {
     wrangler(["r2","object","get",key,"--file",back,...targetFlags(t)],opts);
     if (sha(readFileSync(back))!==p.sha256) throw new Error(`slice ${p.slice}: private readback failed`);
     const sql=join(tmp,"slice.sql");
-    const body=[...roundSql(round),...(existing?[]:p.statements)].join("\n")+
+    const body=[...roundSql(round,{kind}),...(existing?[]:p.statements)].join("\n")+
       `\nUPDATE pick_slices SET active=1 WHERE round=${lit(round)} AND slice=${p.slice} AND tar_sha256=${lit(p.sha256)};`;
     writeFileSync(sql,body,{mode:0o600});
     d1File(t,sql);
@@ -153,26 +156,30 @@ async function main() {
   const answered=new Set((d1Query<{line_id:string}>(t,`SELECT DISTINCT i.line_id FROM pick_answers a
     JOIN pick_items i ON i.id=a.item_id WHERE a.owner=1`)[0] ?? []).map(r=>r.line_id));
   const round=str(flags,"round");
+  const kind:PickKind=flags.confirm===true?"confirm":"pick";
+  if (kind==="confirm" && flags["dash-rule"]===true) throw new Error("--dash-rule does not apply to --confirm");
+  const had=d1Query<{kind:string}>(t,`SELECT kind FROM pick_rounds WHERE round=${lit(round)}`)[0]?.[0]?.kind;
+  if (had!==undefined && had!==kind) throw new Error(`round ${round} is a ${had} round`);
   // Lines live in another active round (the one being superseded excepted) are never offered twice.
   const live=new Set((d1Query<{line_id:string}>(t,`SELECT DISTINCT line_id FROM pick_items WHERE active=1
     AND round NOT IN (${lit(round)},${lit(supersede??round)})`)[0] ?? []).map(r=>r.line_id));
   const slices=prepare(str(flags,"bundle"),str(flags,"package-sha256"),round,
-    typeof flags.slices==="string"?flags.slices:undefined,answered,live);
+    typeof flags.slices==="string"?flags.slices:undefined,answered,live,kind);
   const sum=(f:(p:Prepared)=>number)=>slices.reduce((n,s)=>n+f(s),0);
   console.log({round,slices:slices.map(s=>s.slice),items:sum(p=>p.items),skippedOwnerAnswered:sum(p=>p.skipped),skippedLiveElsewhere:sum(p=>p.live),
-    withScan:sum(p=>p.sources),public:credit??false,dashRule:flags["dash-rule"]===true,supersede:supersede??null});
+    withScan:sum(p=>p.sources),public:credit??false,dashRule:flags["dash-rule"]===true,supersede:supersede??null,kind});
   if (credit && sum(p=>p.sources)<sum(p=>p.items)) throw new Error("--public needs a scan_url on every item");
   if (flags["dry-run"]===true) return;
   await budget(t,slices.reduce((n,s)=>n+s.statements.length*3,0));
-  for (const p of slices) await store(t,round,p);
-  const after=[...roundSql(round,{...(credit?{public:credit as keyof typeof CREDITS}:{}),
+  for (const p of slices) await store(t,round,p,kind);
+  const after=[...roundSql(round,{kind,...(credit?{public:credit as keyof typeof CREDITS}:{}),
     ...(flags["dash-rule"]===true?{dashRule:true}:{})}),
     ...(supersede?[`UPDATE pick_items SET active=0 WHERE round=${lit(supersede)}
       AND NOT EXISTS (SELECT 1 FROM pick_answers a WHERE a.item_id=pick_items.id AND a.owner=1);`]:[])];
   const tmp=mkdtempSync(join(tmpdir(),"pick-one-"));
   try { writeFileSync(join(tmp,"round.sql"),after.join("\n"),{mode:0o600}); d1File(t,join(tmp,"round.sql")); }
   finally { rmSync(tmp,{recursive:true}); }
-  console.log(d1Query(t,`SELECT round,public,dash_rule,credit_en FROM pick_rounds WHERE round IN (${lit(round)},${lit(supersede??round)})`)[0]);
+  console.log(d1Query(t,`SELECT round,kind,public,dash_rule,credit_en FROM pick_rounds WHERE round IN (${lit(round)},${lit(supersede??round)})`)[0]);
 }
 if (process.argv[1] && resolve(process.argv[1])===resolve(import.meta.filename))
   main().catch(e=>{console.error("pick-one import failed:",e instanceof Error?e.message.slice(0,500):"error");process.exitCode=1;});

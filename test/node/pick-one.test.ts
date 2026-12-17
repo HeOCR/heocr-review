@@ -5,7 +5,7 @@ import {join} from "node:path";
 import {expect,it} from "vitest";
 import {prepare,roundSql,tarEntries} from "../../scripts/import-pick-one";
 import {sourceSql} from "../../scripts/pick-one-round";
-import {marked,validSpans} from "../../src/shared/pick-one";
+import {markOptions,marked,validConfirm,validSpans} from "../../src/shared/pick-one";
 
 const sha=(b:Uint8Array)=>createHash("sha256").update(b).digest("hex");
 /** A minimal ustar archive with regular files only. */
@@ -96,7 +96,34 @@ it("stores each item's archive.org scan, skips lines the owner answered, and wri
     expect(()=>sourceSql("demo-round",0,new Uint8Array(b.tar),"0".repeat(64))).toThrow(/sha256/);
   } finally { rmSync(b.root,{recursive:true}); }
   expect(()=>prepare("/nonexistent","0".repeat(64),"public")).toThrow();
-  expect(roundSql("demo-round")).toEqual(["INSERT OR IGNORE INTO pick_rounds(round) VALUES ('demo-round');"]);
+  expect(roundSql("demo-round")).toEqual(["INSERT OR IGNORE INTO pick_rounds(round,kind) VALUES ('demo-round','pick');"]);
   expect(roundSql("demo-round",{public:"pby",dashRule:true})[1]).toBe(
     "UPDATE pick_rounds SET credit_he='פרויקט בן־יהודה',credit_en='Project Ben-Yehuda',public=1,dash_rule=1 WHERE round='demo-round';");
+});
+
+it("accepts confirm-mark packages only with one reading, mark-only spans and the confirm choices",()=>{
+  expect(validConfirm([["replace",3,4,3,4]],"אב – גד","אב – גד")).toBe(true);
+  expect(validConfirm([["replace",0,1,0,1],["replace",4,5,4,5]],"„אבג” ד","„אבג” ד")).toBe(true);
+  for (const [diff,a,b] of [[[["replace",3,4,3,4]],"אב – גד","אב — גד"],[[],"אב – גד","אב – גד"],[[["replace",0,1,0,1]],"אב – גד","אב – גד"],
+    [[["replace",2,4,2,4]],"אב – גד","אב – גד"],[[["replace",3,4,3,5]],"אב – גד","אב – גד"]] as const)
+    expect(validConfirm(diff,a,b)).toBe(false);
+  expect(markOptions("–")).toContain("—");expect(markOptions("״")).toContain("„");expect(markOptions(".")).toEqual([]);
+  const confirm=(n:number,crop:string,extra:object={})=>item(n,crop,{display_a:"אב – גד",display_gemini:"אב – גד",
+    diff:[["replace",3,4,3,4]],category:"marks_or_quotes",letter_pairs:[],choices:["correct","wrong","unsure"],...extra});
+  const good=bundle(c=>[confirm(1,c[0]!),confirm(2,c[1]!)]);
+  try {
+    expect(prepare(good.root,good.pkg,"demo-c1",undefined,new Set(),new Set(),"confirm")[0]!.items).toBe(2);
+    // The same package is not a two-reading round, and a two-reading package is not a confirm round.
+    expect(()=>prepare(good.root,good.pkg,"demo-c1")).toThrow(/bad readings|bad fields/);
+  } finally { rmSync(good.root,{recursive:true}); }
+  const pick=bundle(c=>[item(1,c[0]!)]);
+  try { expect(()=>prepare(pick.root,pick.pkg,"demo-c1",undefined,new Set(),new Set(),"confirm")).toThrow(/bad readings/); }
+  finally { rmSync(pick.root,{recursive:true}); }
+  for (const extra of [{choices:["A","Gemini","neither"]},{display_gemini:"אב — גד"},{diff:[["replace",0,2,0,2]]}]) {
+    const bad=bundle(c=>[confirm(1,c[0]!,extra)]);
+    try { expect(()=>prepare(bad.root,bad.pkg,"demo-c1",undefined,new Set(),new Set(),"confirm")).toThrow(); }
+    finally { rmSync(bad.root,{recursive:true}); }
+  }
+  expect(roundSql("demo-c1",{kind:"confirm"})[0]).toContain("'confirm'");
+  expect(roundSql("demo-round")[0]).toContain("'pick'");
 });
