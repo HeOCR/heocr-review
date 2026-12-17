@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { expect, it } from "vitest";
 import { exportSql } from "../../scripts/lib/pick-export";
 import { OPEN_CONSENT_VERSION, openConsentHash } from "../../src/shared/open-contribution";
-import { PICK_BATCH, pickObject } from "../../src/shared/pick-one";
+import { PICK_BATCH, PICK_COUNT_CAP, pickObject } from "../../src/shared/pick-one";
 import { hash } from "../../src/worker/contributor/config";
 import { handle } from "../../src/worker/index";
 import { Client } from "./helpers";
@@ -151,4 +151,20 @@ it("gives every volunteer a different leased batch; one answer decides; abandone
     expect((await exported()).map(r=>r.item_id)).not.toContain(v1line);
     expect((await request(v1,pub+"next")).status).toBe(404);
   }
+});
+
+it("counts open lines for volunteers only up to the cap; the owner counts exactly",async()=>{
+  const {owner,request}=await setup(PICK_COUNT_CAP+3*PICK_BATCH);
+  await env.DB.prepare(`UPDATE pick_rounds SET public=1,credit_he='פרויקט בן־יהודה',credit_en='Project Ben-Yehuda'`).run();
+  const v=new Client();
+  await v.signIn("volunteer-cap");
+  expect((await request(v,"/api/me/open-consent",consent)).status).toBe(200);
+  const seen=((await (await request(v,pub+"next")).json()) as Item).item!;
+  expect(seen.open).toBe(PICK_COUNT_CAP+1);
+  expect(((await (await request(v,"/api/public-tasks")).json()) as {pickLines:number}).pickLines).toBe(PICK_COUNT_CAP+1);
+  const own=((await (await request(owner,api+"next")).json()) as Item).item!;
+  const exact=await env.DB.prepare(`SELECT COUNT(*) AS n FROM pick_items i WHERE i.slice IN (0,1)
+    AND NOT EXISTS (SELECT 1 FROM pick_leases l WHERE l.item_id=i.id AND l.expires_at>?)`).bind(Date.now()).first<number>("n");
+  expect(own.open).toBe(exact);
+  expect(own.open).toBeGreaterThan(PICK_COUNT_CAP+1);
 });

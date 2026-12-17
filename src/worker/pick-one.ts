@@ -1,5 +1,5 @@
 import { OPEN_CONSENT_VERSION } from "../shared/open-contribution";
-import { isChoice, PICK_BATCH, PICK_ITEM, PICK_LEASE_MS, PICK_NOTE_MAX, PICK_ROUND, pickObject, type PickItem } from "../shared/pick-one";
+import { isChoice, PICK_BATCH, PICK_COUNT_CAP, PICK_ITEM, PICK_LEASE_MS, PICK_NOTE_MAX, PICK_ROUND, pickObject, type PickItem } from "../shared/pick-one";
 import { requireReviewer, type Ctx } from "./api";
 import { reviewOwner } from "./complete-lines";
 import { hex } from "./crypto";
@@ -66,16 +66,18 @@ export async function pickCounts(ctx:Ctx,id:string|null) {
       .bind(id,now).all<{round:string;n:number}>();
     return results.length ? {pickRounds:results} : {};
   }
-  const n=await ctx.env.DB.prepare(`SELECT COUNT(*) AS n FROM pick_items i WHERE ${inScope} AND NOT ${decided}
-    AND (NOT ${held} OR ${mine})`).bind(id??"",now,null).first<number>("n");
+  const n=await ctx.env.DB.prepare(`SELECT COUNT(*) AS n FROM (SELECT 1 FROM pick_items i WHERE ${inScope} AND NOT ${decided}
+    AND (NOT ${held} OR ${mine}) LIMIT ${PICK_COUNT_CAP+1})`).bind(id??"",now,null).first<number>("n");
   return n ? {pickLines:n} : {};
 }
 
 /** Claim a random batch: a random slice with open lines, then its first open lines in order, leased atomically. */
 async function claim(ctx:Ctx,s:Scope) {
   const now=ctx.now;
-  const slice=await ctx.env.DB.prepare(`SELECT i.round AS round,i.slice AS slice FROM pick_items i WHERE ${pool}
-    GROUP BY i.round,i.slice ORDER BY random() LIMIT 1`).bind(...args(s,now)).first<{round:string;slice:number}>();
+  // Random among slices, each stopping at its first open line: reads about one line per slice, not every line.
+  const slice=await ctx.env.DB.prepare(`SELECT s.round AS round,s.slice AS slice FROM pick_slices s WHERE s.active=1
+    AND EXISTS (SELECT 1 FROM pick_items i WHERE i.round=s.round AND i.slice=s.slice AND ${pool})
+    ORDER BY random() LIMIT 1`).bind(...args(s,now)).first<{round:string;slice:number}>();
   if (!slice) return;
   // One statement: a line someone else holds (or decided meanwhile) is never taken over; only expired leases are.
   await ctx.env.DB.prepare(`INSERT INTO pick_leases(item_id,reviewer_id,claimed_at,expires_at)
@@ -89,7 +91,8 @@ async function view(ctx:Ctx,s:Scope,row:Row):Promise<PickItem> {
   const now=ctx.now;
   const counts=await ctx.env.DB.prepare(`SELECT
       (SELECT COUNT(*) FROM pick_items i WHERE ${batch}) AS batchLeft,
-      (SELECT COUNT(*) FROM pick_items i WHERE ${inScope} AND NOT ${decided} AND NOT ${held}) AS open`)
+      (SELECT COUNT(*) FROM (SELECT 1 FROM pick_items i WHERE ${inScope} AND NOT ${decided} AND NOT ${held}
+        ${s.owner?"":`LIMIT ${PICK_COUNT_CAP+1}`})) AS open`)
     .bind(...args(s,now)).first<{batchLeft:number;open:number}>();
   const item:PickItem={id:row.id,a:row.reading_a,gemini:row.reading_gemini,diff:JSON.parse(row.diff),type:row.type,
     category:row.category,letterPairs:JSON.parse(row.letter_pairs),slice:row.slice,batchLeft:counts!.batchLeft,open:counts!.open,

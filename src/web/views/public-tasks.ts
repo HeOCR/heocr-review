@@ -1,6 +1,6 @@
 import { pointingTools, watchKeyboard } from "./pointing";
 import { linesTitle } from "./complete-lines";
-import { PICK_BATCH } from "../../shared/pick-one";
+import { PICK_BATCH, PICK_COUNT_CAP } from "../../shared/pick-one";
 import { pickTitle } from "./pick-one";
 import { TASK_KINDS, TASK_SET, type TaskCard, type TaskKind, type TaskSummary } from "../../shared/public-tasks";
 import { ApiFailure, get, post } from "../api";
@@ -24,11 +24,13 @@ export function duration(n:number) {
   return h("span",{class:"hub-minutes"},icon("clock",{sm:true}),n===1?t("hub_one"):t("hub_time",{n}));
 }
 
-export function hubCard(href:string,name:string,ic:IconName,left:number|null,estimate:number) {
+/** `capped`: `left` is a count that stopped at PICK_COUNT_CAP+1 and shows as "1,000+". */
+export function hubCard(href:string,name:string,ic:IconName,left:number|null,estimate:number,capped=false) {
   return h("a",{href,class:"hub-card"},
     h("span",{class:"hub-symbol"},icon(ic)),h("strong",{},name),
     h("span",{class:"hub-metrics"},duration(estimate),
-      left===null?null:h("span",{class:"hub-left"},t("hub_left",{n:left.toLocaleString("en-US")}))));
+      left===null?null:h("span",{class:"hub-left"},t("hub_left",{n:capped && left>PICK_COUNT_CAP
+        ?PICK_COUNT_CAP.toLocaleString("en-US")+"+":left.toLocaleString("en-US")}))));
 }
 
 type Round={id:string;kind:TaskKind;n:number};
@@ -57,7 +59,7 @@ export function publicTaskList(me?:MeResponse|null) {
       if (publicPages) links.unshift(hubCard("#task/lines",linesTitle(false),"add-line",publicPages,8));
       if (privatePages) links.unshift(hubCard("#task/lines/owner",linesTitle(true),"add-line",privatePages,8));
       // Public lines come in leased batches; about three seconds a line. Never sent to the owner.
-      if (pickLines) links.push(hubCard("#task/pick/public",pickTitle(false),"exact",pickLines,Math.ceil(Math.min(pickLines,PICK_BATCH)*3/60)));
+      if (pickLines) links.push(hubCard("#task/pick/public",pickTitle(false),"exact",pickLines,Math.ceil(Math.min(pickLines,PICK_BATCH)*3/60),true));
       // Owner-only: a card per round, taking batches from the same pool. About two seconds a line.
       for (const {round,n} of [...(pickRounds??[])].reverse())
         links.unshift(hubCard("#task/pick/"+round,pickTitle()+" · "+round,"exact",n,Math.ceil(Math.min(n,PICK_BATCH)*2/60)));

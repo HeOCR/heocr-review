@@ -1,7 +1,8 @@
 /**
  * Pick-one slices: verify the package index pin, every slice tar and every crop, then store each tar privately in
  * TRAIN_CAPTURE_MEDIA (one object per slice, range-read by the Worker) and activate its items.
- * Lines the owner has already answered in any round are skipped, so his answers stay his.
+ * Lines the owner has already answered in any round are skipped, so his answers stay his. So are lines live in another
+ * active round (other than the one superseded): no line is ever offered twice.
  * --public --credit pby opens the round to volunteers (each item needs an archive.org scan_url); --dash-rule shows the
  * dash/maqaf rule; --supersede OLD_ROUND retires OLD_ROUND's items the owner has not answered once the new round is active.
  * npx tsx scripts/import-pick-one.ts --bundle DIR --package-sha256 SHA --round ROUND [--slices 0-20] [--dry-run]
@@ -40,7 +41,7 @@ export function tarEntries(tar:Uint8Array):TarEntry[] {
 }
 
 interface Slice {slice:string; tar:string; sha256:string; size:number; items:number; first_item:string; last_item:string}
-export interface Prepared {slice:number; tar:string; sha256:string; size:number; statements:string[]; items:number; skipped:number; sources:number}
+export interface Prepared {slice:number; tar:string; sha256:string; size:number; statements:string[]; items:number; skipped:number; live:number; sources:number}
 
 /** Who public items credit. The scan link comes from each item. */
 export const CREDITS={pby:{he:"פרויקט בן־יהודה",en:"Project Ben-Yehuda"}} as const;
@@ -62,7 +63,8 @@ export function sourceUrl(it:{scan_url?:unknown},id:string) {
   return it.scan_url;
 }
 
-export function prepareSlice(dir:string,entry:Slice,round:string,pkg:string,seen:Set<string>,answered=new Set<string>()):Prepared {
+export function prepareSlice(dir:string,entry:Slice,round:string,pkg:string,seen:Set<string>,answered=new Set<string>(),
+  live=new Set<string>()):Prepared {
   const m=/^slice-(\d{2,3})$/.exec(entry.slice);
   if (!m || entry.tar!==entry.slice+".tar" || !HEX.test(entry.sha256)) throw new Error("bad index entry "+entry.slice);
   const n=Number(m[1]), path=join(dir,entry.tar);
@@ -73,7 +75,7 @@ export function prepareSlice(dir:string,entry:Slice,round:string,pkg:string,seen
   const jsonl=members.get(entry.slice+".jsonl");
   if (!jsonl) throw new Error("missing "+entry.slice+".jsonl");
   const lines=Buffer.from(tar.subarray(jsonl.offset,jsonl.offset+jsonl.size)).toString("utf8").split("\n").filter(Boolean);
-  let skipped=0,sources=0;
+  let skipped=0,repeated=0,sources=0;
   const statements=[`INSERT INTO pick_slices(round,slice,tar_sha256,tar_size,package_sha256,items,active)
     VALUES (${[round,n,entry.sha256,entry.size,pkg,lines.length].map(lit).join(",")},0);`];
   lines.forEach((line,ord)=>{
@@ -91,6 +93,7 @@ export function prepareSlice(dir:string,entry:Slice,round:string,pkg:string,seen
         !Array.isArray(it.letter_pairs) || !it.letter_pairs.every((p:unknown)=>typeof p==="string")) throw new Error("bad fields for "+id);
     const source=sourceUrl(it,id);
     if (answered.has(it.line_id)) { skipped++; return; }
+    if (live.has(it.line_id)) { repeated++; return; }
     if (source) sources++;
     statements.push(`INSERT INTO pick_items(id,round,slice,ord,line_id,crop_sha256,crop_offset,crop_size,reading_a,reading_gemini,diff,type,category,letter_pairs,source_url)
       VALUES (${[id,round,n,ord,it.line_id,it.crop_sha256,crop.offset,crop.size,a,g,JSON.stringify(it.diff),it.type,it.category,
@@ -98,10 +101,10 @@ export function prepareSlice(dir:string,entry:Slice,round:string,pkg:string,seen
   });
   if (lines.length!==entry.items || JSON.parse(lines[0]!).item_id!==entry.first_item || JSON.parse(lines.at(-1)!).item_id!==entry.last_item)
     throw new Error(entry.slice+" items differ from the index");
-  return {slice:n,tar:path,sha256:entry.sha256,size:entry.size,statements,items:lines.length-skipped,skipped,sources};
+  return {slice:n,tar:path,sha256:entry.sha256,size:entry.size,statements,items:lines.length-skipped-repeated,skipped,live:repeated,sources};
 }
 
-export function prepare(dir:string,pkg:string,round:string,range?:string,answered=new Set<string>()) {
+export function prepare(dir:string,pkg:string,round:string,range?:string,answered=new Set<string>(),live=new Set<string>()) {
   const root=openPath(dir);
   assertOpenSource(root);
   if (!HEX.test(pkg) || !PICK_ROUND.test(round)) throw new Error("--package-sha256 and --round are required");
@@ -111,7 +114,7 @@ export function prepare(dir:string,pkg:string,round:string,range?:string,answere
   const [lo,hi]=(range??`0-${index.slices.length-1}`).split("-").map(Number);
   if (!Number.isInteger(lo) || !Number.isInteger(hi ?? lo)) throw new Error("--slices is N or N-M");
   const seen=new Set<string>(), within=(e:Slice)=>{ const n=Number(e.slice.replace(/^slice-/,"")); return n>=lo! && n<=(hi??lo)!; };
-  return index.slices.filter(within).map(e=>prepareSlice(root,e,round,pkg,seen,answered));
+  return index.slices.filter(within).map(e=>prepareSlice(root,e,round,pkg,seen,answered,live));
 }
 
 async function store(t:Target,round:string,p:Prepared) {
@@ -149,10 +152,14 @@ async function main() {
   // Lines the owner answered in any round stay his: they are not imported again.
   const answered=new Set((d1Query<{line_id:string}>(t,`SELECT DISTINCT i.line_id FROM pick_answers a
     JOIN pick_items i ON i.id=a.item_id WHERE a.owner=1`)[0] ?? []).map(r=>r.line_id));
-  const round=str(flags,"round"), slices=prepare(str(flags,"bundle"),str(flags,"package-sha256"),round,
-    typeof flags.slices==="string"?flags.slices:undefined,answered);
+  const round=str(flags,"round");
+  // Lines live in another active round (the one being superseded excepted) are never offered twice.
+  const live=new Set((d1Query<{line_id:string}>(t,`SELECT DISTINCT line_id FROM pick_items WHERE active=1
+    AND round NOT IN (${lit(round)},${lit(supersede??round)})`)[0] ?? []).map(r=>r.line_id));
+  const slices=prepare(str(flags,"bundle"),str(flags,"package-sha256"),round,
+    typeof flags.slices==="string"?flags.slices:undefined,answered,live);
   const sum=(f:(p:Prepared)=>number)=>slices.reduce((n,s)=>n+f(s),0);
-  console.log({round,slices:slices.map(s=>s.slice),items:sum(p=>p.items),skippedOwnerAnswered:sum(p=>p.skipped),
+  console.log({round,slices:slices.map(s=>s.slice),items:sum(p=>p.items),skippedOwnerAnswered:sum(p=>p.skipped),skippedLiveElsewhere:sum(p=>p.live),
     withScan:sum(p=>p.sources),public:credit??false,dashRule:flags["dash-rule"]===true,supersede:supersede??null});
   if (credit && sum(p=>p.sources)<sum(p=>p.items)) throw new Error("--public needs a scan_url on every item");
   if (flags["dry-run"]===true) return;

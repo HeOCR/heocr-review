@@ -82,7 +82,11 @@ it("stores each item's archive.org scan, skips lines the owner answered, and wri
   const b=bundle(c=>[item(1,c[0]!,{scan_url:scan}),item(2,c[1]!,{scan_url:scan})]);
   try {
     const [p]=prepare(b.root,b.pkg,"demo-round",undefined,new Set(["page-l2"]));
-    expect(p).toMatchObject({items:1,skipped:1,sources:1});
+    expect(p).toMatchObject({items:1,skipped:1,live:0,sources:1});
+    // A line live in another round is never offered twice either.
+    const [q]=prepare(b.root,b.pkg,"demo-round",undefined,new Set(),new Set(["page-l1"]));
+    expect(q).toMatchObject({items:1,skipped:0,live:1});
+    expect(q!.statements.join("\n")).not.toContain("page-l1");
     expect(p!.statements).toHaveLength(2);
     expect(p!.statements[1]).toContain(`'${scan}'`);
     expect(p!.statements.join("\n")).not.toContain("page-l2");

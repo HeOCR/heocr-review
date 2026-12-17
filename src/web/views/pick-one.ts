@@ -1,4 +1,4 @@
-import { marked, PICK_NOTE_MAX, type PickChoice, type PickItem } from "../../shared/pick-one";
+import { marked, PICK_COUNT_CAP, PICK_NOTE_MAX, type PickChoice, type PickItem } from "../../shared/pick-one";
 import { ApiFailure, get, post } from "../api";
 import { h, mount } from "../dom";
 import { lang } from "../i18n";
@@ -6,6 +6,7 @@ import type { ReviewScreen } from "./common";
 
 const tr=(he:string,en:string)=>lang()==="he"?he:en;
 const n=(x:number)=>x.toLocaleString("en-US");
+const count=(x:number)=>x>PICK_COUNT_CAP?n(PICK_COUNT_CAP)+"+":n(x);
 export const pickTitle=(owner=true)=>owner?tr("בחירת קריאה · פרטי","Pick the reading · private"):tr("בחירת קריאה","Pick the reading");
 const btn=(label:string,run:()=>void,cls="act")=>h("button",{class:cls,type:"button",onclick:run},label);
 
@@ -51,7 +52,7 @@ export function pickOneView(scope:PickScope,signedOut:()=>void):ReviewScreen {
 
   function progress(item:PickItem) {
     const parts=[tr(`${n(item.batchLeft)} שורות בחבילה שלכם`,`${n(item.batchLeft)} lines in your batch`),
-      tr(`${n(item.open)} פתוחות`,`${n(item.open)} open`)];
+      tr(`${count(item.open)} פתוחות`,`${count(item.open)} open`)];
     if(owner && item.total) parts.push(tr(`${n(item.done??0)} / ${n(item.total)} הוכרעו`,`${n(item.done??0)} / ${n(item.total)} decided`));
     return h("p",{class:"po-progress"},parts.join(" · "));
   }
