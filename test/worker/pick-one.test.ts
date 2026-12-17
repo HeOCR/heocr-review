@@ -180,7 +180,7 @@ it("serves confirm-mark rounds: one reading, correct / wrong with a fix / unsure
   const v=new Client();
   await v.signIn("volunteer-confirm");
   expect((await request(v,"/api/me/open-consent",consent)).status).toBe(200);
-  const shown=((await (await request(v,pub+"next")).json()) as {item:Record<string,unknown>}).item;
+  const shown=((await (await request(v,pub+"next?kind=confirm")).json()) as {item:Record<string,unknown>}).item;
   expect(shown).toMatchObject({kind:"confirm",a:"אב – גד",gemini:"אב – גד",diff:[["replace",3,4,3,4]],sourceUrl:scan});
   expect(shown).not.toHaveProperty("dashRule");
   const id=shown.id as string;
@@ -188,7 +188,7 @@ it("serves confirm-mark rounds: one reading, correct / wrong with a fix / unsure
     {choice:"wrong",fix:"x".repeat(2001)},{choice:"wrong",fix:7}])
     expect((await request(v,pub+id+"/answer",bad)).status).toBe(400);
   expect((await request(v,pub+id+"/answer",{choice:"wrong",fix:" אב — גד ",note:"long dash"})).status).toBe(200);
-  const second=await ids(await request(v,pub+"next"));
+  const second=await ids(await request(v,pub+"next?kind=confirm"));
   expect((await request(v,pub+second+"/answer",{choice:"unsure",fix:""})).status).toBe(200);
   const rows:unknown[]=[];
   for (const slice of [0,1]) rows.push(...((await env.DB.prepare(exportSql("demo-round",slice)).all()).results));
@@ -197,9 +197,48 @@ it("serves confirm-mark rounds: one reading, correct / wrong with a fix / unsure
   expect(by.get(second!)).toMatchObject({choice:"unsure",fix:null});
   // The owner sees his own saved fix when he answers a confirm-mark line.
   // Two of the four lines are decided; the owner gets one of the other two and sees his own saved fix.
+  await env.DB.prepare("DELETE FROM pick_leases").run(); // the volunteer's batch lapses
   const mine=await ids(await request(owner,api+"next"));
   expect(mine).not.toBeNull();
   expect((await request(owner,api+mine+"/answer",{choice:"correct"})).status).toBe(200);
   expect((await request(owner,api+mine+"/answer",{choice:"wrong",fix:"אב ־ גד"})).status).toBe(200);
   expect(await (await request(owner,api+mine)).json()).toMatchObject({item:{kind:"confirm",answer:{choice:"wrong",fix:"אב ־ גד"}}});
+});
+
+it("serves type-the-line rounds on their own card: the typed line is cleaned and required to submit",async()=>{
+  const {owner,request}=await setup();
+  await env.DB.prepare(`UPDATE pick_rounds SET kind='type',public=1,credit_he='פרויקט בן־יהודה',credit_en='Project Ben-Yehuda'`).run();
+  await env.DB.prepare(`UPDATE pick_items SET reading_a='בראשית ברא',reading_gemini='בראשית ברא',diff='[["replace",0,6,0,6]]'`).run();
+  const v=new Client();
+  await v.signIn("volunteer-type");
+  expect((await request(v,"/api/me/open-consent",consent)).status).toBe(200);
+  // Each public kind is its own card: no two-reading or mark lines here, four lines to type.
+  expect(await (await request(v,"/api/public-tasks")).json()).toMatchObject({typeLines:4});
+  expect(await (await request(v,"/api/public-tasks")).json()).not.toHaveProperty("pickLines");
+  expect(await (await request(v,pub+"next")).json()).toEqual({item:null});
+  expect(await (await request(v,pub+"next?kind=confirm")).json()).toEqual({item:null});
+  expect((await request(v,pub+"next?kind=other")).status).toBe(404);
+  const shown=((await (await request(v,pub+"next?kind=type")).json()) as {item:Record<string,unknown>}).item;
+  expect(shown).toMatchObject({kind:"type",a:"בראשית ברא",gemini:"בראשית ברא",diff:[["replace",0,6,0,6]],sourceUrl:scan});
+  const id=shown.id as string;
+  for (const bad of [{choice:"submit"},{choice:"submit",fix:" \u200f\n "},{choice:"correct",fix:"x"},{choice:"A"},
+    {choice:"unreadable",fix:"בראשית"},{choice:"not_one_line",fix:"x"},{choice:"submit",fix:"א".repeat(2001)}])
+    expect((await request(v,pub+id+"/answer",bad)).status).toBe(400);
+  // Niqqud typed in any order is kept in canonical order; direction marks, line breaks and extra spaces are dropped.
+  const typed="  ב\u05B0\u05BCר\u05B5אש\u05C1\u05B4י\u05B4ת\u200f\n  בָּרָא ";
+  expect((await request(v,pub+id+"/answer",{choice:"submit",fix:typed})).status).toBe(200);
+  const second=await ids(await request(v,pub+"next?kind=type"));
+  expect((await request(v,pub+second+"/answer",{choice:"not_one_line"})).status).toBe(200);
+  const rows:Array<{item_id:string;choice:string;fix:string|null}>=[];
+  for (const slice of [0,1]) rows.push(...((await env.DB.prepare(exportSql("demo-round",slice)).all()).results as typeof rows));
+  const by=new Map(rows.map(r=>[r.item_id,r]));
+  expect(by.get(id)).toMatchObject({choice:"submit",fix:"ב\u05BC\u05B0ר\u05B5אש\u05B4\u05C1י\u05B4ת בָּרָא".normalize("NFC")});
+  expect(by.get(id)!.fix).toBe(by.get(id)!.fix!.normalize("NFC"));
+  expect(by.get(second!)).toMatchObject({choice:"not_one_line",fix:null});
+  // The owner's round page serves the same kind and shows his typed line back.
+  await env.DB.prepare("DELETE FROM pick_leases").run(); // the volunteer's batch lapses
+  const mine=await ids(await request(owner,api+"next"));
+  expect(mine).not.toBeNull();
+  expect((await request(owner,api+mine+"/answer",{choice:"submit",fix:"בראשית ברא אלהים"})).status).toBe(200);
+  expect(await (await request(owner,api+mine)).json()).toMatchObject({item:{kind:"type",answer:{choice:"submit",fix:"בראשית ברא אלהים"}}});
 });

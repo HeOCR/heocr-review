@@ -359,6 +359,15 @@ async function route(): Promise<void> {
       dispose=view.dispose;
       return;
     }
+    // Two more public kinds of line, each its own task card, under the same CC0 consent.
+    const kindCard=/^task\/(marks|type)\/public$/.exec(hash);
+    if (kindCard) {
+      if (!me.openConsentCurrent) return show("doc",openConsentView());
+      const view=pickOneView({kind:"public",task:kindCard[1]==="marks"?"confirm":"type"},signedOut);
+      show("doc",view.el);
+      dispose=view.dispose;
+      return;
+    }
     const pick=/^task\/pick\/([a-z0-9][a-z0-9-]{2,63})$/.exec(hash);
     if (pick) {
       // "public" is the volunteers' pool under the CC0 consent; any other round is the owner's page for that round.

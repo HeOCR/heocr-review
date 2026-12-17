@@ -1,4 +1,5 @@
-import { marked, markOptions, PICK_COUNT_CAP, PICK_FIX_MAX, PICK_NOTE_MAX, type PickChoice, type PickItem } from "../../shared/pick-one";
+import { cleanTyped, marked, markOptions, NIQQUD_KEYS, PICK_COUNT_CAP, PICK_FIX_MAX, PICK_NOTE_MAX, type PickChoice, type PickItem,
+  type PickKind } from "../../shared/pick-one";
 import { ApiFailure, get, post } from "../api";
 import { h, mount } from "../dom";
 import { lang } from "../i18n";
@@ -8,6 +9,9 @@ const tr=(he:string,en:string)=>lang()==="he"?he:en;
 const n=(x:number)=>x.toLocaleString("en-US");
 const count=(x:number)=>x>PICK_COUNT_CAP?n(PICK_COUNT_CAP)+"+":n(x);
 export const pickTitle=(owner=true)=>owner?tr("בחירת קריאה · פרטי","Pick the reading · private"):tr("בחירת קריאה","Pick the reading");
+/** Each public kind is its own task card; the owner's round page shows whichever kind its lines are. */
+export const kindTitle=(kind:PickKind,owner=false)=>kind==="pick"?pickTitle(owner):
+  (kind==="confirm"?tr("בדיקת מקפים ומירכאות","Check dashes and quotes"):tr("הקלדת השורה","Type the line"))+(owner?tr(" · פרטי"," · private"):"");
 const btn=(label:string,run:()=>void,cls="act")=>h("button",{class:cls,type:"button",onclick:run},label);
 
 /** One reading with the characters that differ from the other reading highlighted. */
@@ -17,7 +21,7 @@ function reading(label:string,text:string,spans:Array<[number,number]>,choice:Pi
     h("p",{class:"po-text",dir:"rtl",lang:"he"},...marked(text,spans).map(part=>part.diff?h("mark",{},part.text):part.text)));
 }
 
-export type PickScope = {kind:"owner"; round:string} | {kind:"public"};
+export type PickScope = {kind:"owner"; round:string} | {kind:"public"; task?:PickKind};
 
 /**
  * Look at the crop and pick A, Gemini or neither, with an optional note. Each reviewer gets a random batch of lines
@@ -27,7 +31,10 @@ export function pickOneView(scope:PickScope,signedOut:()=>void):ReviewScreen {
   const owner=scope.kind==="owner";
   const root=h("section",{class:"pick-one"});
   const api="/api/pick-one/"+(owner?scope.round:"public");
-  const heading=h("h1",{},pickTitle(owner));
+  const task=scope.kind==="public"?scope.task??"pick":"pick";
+  // A volunteer's card asks for one kind of line; the owner's round page takes its lines as they come.
+  const nextPath="/next"+(task!=="pick"?"?kind="+task:"");
+  const heading=h("h1",{},kindTitle(task,owner));
   const home=()=>h("a",{href:"#tasks"},tr("לכל המשימות","All tasks"));
   const history:string[]=[];
   let active=true,busy=false,onKey:((e:KeyboardEvent)=>void)|null=null;
@@ -67,6 +74,7 @@ export function pickOneView(scope:PickScope,signedOut:()=>void):ReviewScreen {
   }
 
   function show(item:PickItem) {
+    heading.textContent=kindTitle(item.kind??"pick",owner);
     const crop=h("img",{class:"po-crop",alt:tr("השורה בסריקה","The line in the scan"),src:api+"/"+encodeURIComponent(item.id)+"/crop"});
     const aSpans=item.diff.map(([,s,e])=>[s,e] as [number,number]);
     const gSpans=item.diff.map(([,,,s,e])=>[s,e] as [number,number]);
@@ -80,15 +88,16 @@ export function pickOneView(scope:PickScope,signedOut:()=>void):ReviewScreen {
       try {
         await post(api+"/"+encodeURIComponent(item.id)+"/answer",{choice,note:note.value,...(fix?{fix}:{})});
         if(owner) history.push(item.id);
-        if(active) await load("/next");
+        if(active) await load(nextPath);
       } catch(error) {
         if(error instanceof ApiFailure && error.status===401) return signedOut();
         // The batch expired and someone else took this line: move on.
-        if(error instanceof ApiFailure && error.status===409) { if(active) await load("/next"); return; }
+        if(error instanceof ApiFailure && error.status===409) { if(active) await load(nextPath); return; }
         status.textContent=tr("השמירה נכשלה. אפשר לנסות שוב.","Not saved. Try again.");
       } finally { busy=false; }
     };
     if(item.kind==="confirm") return confirmMark(item,crop,aSpans,note,status,choose);
+    if(item.kind==="type") return typeLine(item,crop,aSpans,note,status,choose);
     const choices:Array<[PickChoice,string,string]>=[["A","A","1"],["Gemini","Gemini","2"],["neither",tr("אף אחת","Neither"),"3"]];
     const buttons=h("div",{class:"po-choices"},...choices.map(([c,label,key])=>{
       const b=btn(key+" · "+label,()=>void choose(c),"act po-choice");
@@ -162,6 +171,62 @@ export function pickOneView(scope:PickScope,signedOut:()=>void):ReviewScreen {
     document.addEventListener("keydown",onKey);
   }
 
-  void load("/next");
+  /**
+   * Type the line: the best reading is prefilled; the person types the whole line as printed, niqqud included. Phone
+   * keyboards rarely have niqqud, so a palette inserts it at the cursor. Ctrl/⌘+Enter sends. The field grows with the
+   * line, and the crop scrolls sideways on a narrow screen.
+   */
+  function typeLine(item:PickItem,crop:HTMLElement,spans:Array<[number,number]>,note:HTMLTextAreaElement,status:HTMLElement,
+    choose:(choice:PickChoice,fix?:string)=>Promise<void>) {
+    const field=h("textarea",{class:"po-type",rows:2,maxLength:PICK_FIX_MAX,dir:"rtl",lang:"he",spellcheck:"false",autocomplete:"off",
+      autocapitalize:"off",autocorrect:"off",enterkeyhint:"done","aria-label":tr("השורה כפי שהיא בתמונה","The line as printed")}) as HTMLTextAreaElement;
+    field.value=item.answer?.fix ?? item.a;
+    const grow=()=>{ field.style.height="auto"; field.style.height=field.scrollHeight+2+"px"; };
+    field.addEventListener("input",grow);
+    field.addEventListener("keydown",e=>{
+      if(e.key!=="Enter") return;
+      e.preventDefault(); // one line: Enter never adds a line break
+      if(e.ctrlKey || e.metaKey) send();
+    });
+    const insert=(mark:string)=>{
+      const start=field.selectionStart ?? field.value.length, end=field.selectionEnd ?? start;
+      field.setRangeText(mark,start,end,"end");
+      field.dispatchEvent(new Event("input"));
+      field.focus();
+    };
+    const keys=h("div",{class:"po-niqqud",role:"group","aria-label":tr("ניקוד","Niqqud")},...NIQQUD_KEYS.map(mark=>{
+      // Points sit on a letter (shin and sin dots on ש); maqaf, geresh and gershayim stand alone.
+      const label=["\u05BE","\u05F3","\u05F4"].includes(mark)?mark:(mark==="\u05C1"||mark==="\u05C2"?"\u05E9":"\u05D0")+mark;
+      const b=btn(label,()=>insert(mark),"act po-key");
+      b.setAttribute("aria-label",tr("הוספת ","Insert ")+"U+"+mark.codePointAt(0)!.toString(16).toUpperCase().padStart(4,"0"));
+      // Keep the caret in the field: the press must not take the focus.
+      b.addEventListener("pointerdown",e=>e.preventDefault());
+      return b;
+    }));
+    const palette=h("details",{class:"po-palette"},h("summary",{},tr("ניקוד וסימנים","Niqqud and marks")),keys);
+    const send=()=>{
+      const text=cleanTyped(field.value);
+      if(!text){ status.textContent=tr("הקלידו את השורה, או בחרו \"לא קריא\".","Type the line, or choose \"Can't read\"."); field.focus(); return; }
+      void choose("submit",text);
+    };
+    const saved=(c:PickChoice,b:HTMLButtonElement)=>{ if(item.answer?.choice===c) b.classList.add("po-saved"); return b; };
+    const buttons=h("div",{class:"po-choices"},
+      saved("submit",btn(tr("שליחה","Submit"),send,"act po-choice primary")),
+      saved("unreadable",btn(tr("לא קריא","Can't read"),()=>void choose("unreadable"),"act po-choice")),
+      saved("not_one_line",btn(tr("לא שורה אחת","Not one line"),()=>void choose("not_one_line"),"act po-choice")),
+      btn(tr("איפוס לקריאה","Reset to the reading"),()=>{ field.value=item.a; grow(); field.focus(); },"act po-reset"));
+    const hint=spans.length?h("div",{class:"po-reading","data-choice":"hint"},
+      h("span",{class:"po-label"},tr("חלקים מסופקים","Doubtful parts")),
+      h("p",{class:"po-text",dir:"rtl",lang:"he"},...marked(item.a,spans).map(part=>part.diff?h("mark",{},part.text):part.text))):null;
+    const back=owner && history.length?btn(tr("חזרה","Back"),()=>void load("/"+encodeURIComponent(history.pop()!)),"act po-back"):null;
+    mount(root,heading,h("p",{class:"po-intro"},tr("הקלידו את כל השורה בדיוק כפי שהיא בתמונה, כולל ניקוד אם יש. הקריאה הטובה ביותר כבר בשדה.",
+      "Type the whole line exactly as printed, with niqqud where it is printed. The best reading is already in the field.")),
+      progress(item),h("div",{class:"po-crop-wrap"},crop),...(hint?[hint]:[]),field,palette,...context(item),buttons,note,status,
+      ...(item.answer?[h("p",{class:"po-saved-note"},tr("יש תשובה שמורה. שליחה חדשה תחליף אותה.","Saved answer shown. A new answer replaces it."))]:[]),
+      h("div",{class:"po-foot"},back,h("p",{class:"po-meta",dir:"ltr"},item.id+" · "+item.type)),home());
+    grow();
+  }
+
+  void load(nextPath);
   return {el:root,dispose(){active=false;unbind();}};
 }

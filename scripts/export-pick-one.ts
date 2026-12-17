@@ -1,6 +1,7 @@
 /**
  * Pick-one answers for one round as JSON lines, one per decided line: item_id, line_id, crop_sha256, choice, note,
- * fix (confirm-mark rounds: choice correct/wrong/unsure, and on "wrong" the fixed line if one was given; else null), answered_at, source ("owner" or "public") and, for public answers, consent_version and licence (CC0-1.0).
+ * fix (confirm-mark rounds: choice correct/wrong/unsure, and on "wrong" the fixed line if one was given; type-the-line
+ * rounds: choice submit/unreadable/not_one_line, and on "submit" the typed line, NFC; else null), answered_at, source ("owner" or "public") and, for public answers, consent_version and licence (CC0-1.0).
  * Reviewer ids are never exported; answers from dropped raters are left out. Private: no endpoint serves this.
  * Refuses to overwrite an existing file.
  * npx tsx scripts/export-pick-one.ts --round ROUND --out NEW_FILE [--target production --yes-production]

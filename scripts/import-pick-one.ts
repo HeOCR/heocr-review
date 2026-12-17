@@ -6,15 +6,21 @@
  * --public --credit pby opens the round to volunteers (each item needs an archive.org scan_url); --dash-rule shows the
  * dash/maqaf rule; --supersede OLD_ROUND retires OLD_ROUND's items the owner has not answered once the new round is active.
  * --confirm imports a confirm-mark round: each item has one reading (display_gemini equal to display_a), choices
- * correct/wrong/unsure, and diff spans that cover only the uncertain marks.
+ * correct/wrong/unsure, and diff spans that cover only the uncertain marks. --type imports a type-the-line round: the
+ * best reading as display_a (display_gemini the same), choices submit/unreadable/not_one_line, and optional diff spans
+ * (same offsets on both sides) for its doubtful parts.
  * npx tsx scripts/import-pick-one.ts --bundle DIR --package-sha256 SHA --round ROUND [--slices 0-20] [--dry-run]
- *   [--public --credit pby] [--dash-rule | --confirm] [--supersede OLD_ROUND] [--target production --yes-production]
+ *   [--public --credit pby] [--dash-rule | --confirm | --type] [--supersede OLD_ROUND] [--target production --yes-production]
  */
 import {createHash} from "node:crypto";
 import {mkdtempSync,readFileSync,rmSync,statSync,writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join,resolve} from "node:path";
-import {CONFIRM_CHOICES,PICK_CHOICES,PICK_ITEM,PICK_ROUND,PICK_SOURCE,pickObject,validConfirm,validSpans,type PickKind} from "../src/shared/pick-one";
+import {CONFIRM_CHOICES,PICK_CHOICES,PICK_ITEM,PICK_ROUND,PICK_SOURCE,pickObject,TYPE_CHOICES,validConfirm,validSpans,validTyped,
+  type PickKind} from "../src/shared/pick-one";
+
+const CHOICES={pick:PICK_CHOICES,confirm:CONFIRM_CHOICES,type:TYPE_CHOICES} as const;
+const SPANS={pick:validSpans,confirm:validConfirm,type:validTyped} as const;
 import {parseArgs,str,target,type Target} from "./lib/args";
 import {assertOpenSource} from "./lib/guard";
 import {lit} from "./lib/sql";
@@ -89,8 +95,8 @@ export function prepareSlice(dir:string,entry:Slice,round:string,pkg:string,seen
         sha(tar.subarray(crop.offset,crop.offset+crop.size))!==it.crop_sha256) throw new Error("crop check failed for "+id);
     const a=it.display_a, g=it.display_gemini;
     if (typeof a!=="string" || typeof g!=="string" || !a.length || !g.length || [...a].length>2000 || [...g].length>2000 ||
-        !(kind==="confirm"?validConfirm(it.diff,a,g):validSpans(it.diff,a,g))) throw new Error("bad readings or diff for "+id);
-    if (JSON.stringify(it.choices)!==JSON.stringify(kind==="confirm"?CONFIRM_CHOICES:PICK_CHOICES) || typeof it.line_id!=="string" || !it.line_id ||
+        !SPANS[kind](it.diff,a,g)) throw new Error("bad readings or diff for "+id);
+    if (JSON.stringify(it.choices)!==JSON.stringify(CHOICES[kind]) || typeof it.line_id!=="string" || !it.line_id ||
         typeof it.type!=="string" || typeof it.category!=="string" ||
         !Array.isArray(it.letter_pairs) || !it.letter_pairs.every((p:unknown)=>typeof p==="string")) throw new Error("bad fields for "+id);
     const source=sourceUrl(it,id);
@@ -156,8 +162,9 @@ async function main() {
   const answered=new Set((d1Query<{line_id:string}>(t,`SELECT DISTINCT i.line_id FROM pick_answers a
     JOIN pick_items i ON i.id=a.item_id WHERE a.owner=1`)[0] ?? []).map(r=>r.line_id));
   const round=str(flags,"round");
-  const kind:PickKind=flags.confirm===true?"confirm":"pick";
-  if (kind==="confirm" && flags["dash-rule"]===true) throw new Error("--dash-rule does not apply to --confirm");
+  if (flags.confirm===true && flags.type===true) throw new Error("--confirm and --type are different rounds");
+  const kind:PickKind=flags.confirm===true?"confirm":flags.type===true?"type":"pick";
+  if (kind!=="pick" && flags["dash-rule"]===true) throw new Error("--dash-rule applies to two-reading rounds only");
   const had=d1Query<{kind:string}>(t,`SELECT kind FROM pick_rounds WHERE round=${lit(round)}`)[0]?.[0]?.kind;
   if (had!==undefined && had!==kind) throw new Error(`round ${round} is a ${had} round`);
   // Lines live in another active round (the one being superseded excepted) are never offered twice.
