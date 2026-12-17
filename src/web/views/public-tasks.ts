@@ -1,5 +1,6 @@
 import { pointingTools, watchKeyboard } from "./pointing";
 import { linesTitle } from "./complete-lines";
+import { pickTitle } from "./pick-one";
 import { TASK_KINDS, TASK_SET, type TaskCard, type TaskKind, type TaskSummary } from "../../shared/public-tasks";
 import { ApiFailure, get, post } from "../api";
 import { bdi, h, mount } from "../dom";
@@ -30,12 +31,12 @@ export function hubCard(href:string,name:string,ic:IconName,left:number|null,est
 }
 
 type Round={id:string;kind:TaskKind;n:number};
-type Catalogue={tasks:TaskSummary[];rounds?:Round[];ratingItems?:number;plenaryLines?:number;publicPages?:number;privatePages?:number};
+type Catalogue={tasks:TaskSummary[];rounds?:Round[];ratingItems?:number;plenaryLines?:number;publicPages?:number;privatePages?:number;pickRounds?:{round:string;n:number}[]};
 export function publicTaskList(me?:MeResponse|null) {
   const root=h("div",{class:"stream-list","aria-live":"polite"},t("loading"));
   async function load() {
     try {
-      const {tasks,rounds,ratingItems,plenaryLines,publicPages,privatePages}=await get<Catalogue>(api);
+      const {tasks,rounds,ratingItems,plenaryLines,publicPages,privatePages,pickRounds}=await get<Catalogue>(api);
       const links=TASK_KINDS.flatMap<HTMLElement>(kind => {
         const entry=tasks.find(item => item.kind===kind);
         if (!entry?.queued) return [];
@@ -54,6 +55,9 @@ export function publicTaskList(me?:MeResponse|null) {
         Math.ceil(minutes.correct*Math.min(plenaryLines,TASK_SET)/TASK_SET)));
       if (publicPages) links.unshift(hubCard("#task/lines",linesTitle(false),"add-line",publicPages,8));
       if (privatePages) links.unshift(hubCard("#task/lines/owner",linesTitle(true),"add-line",privatePages,8));
+      // Owner-only; the server returns these rounds to no other account. About two seconds per line.
+      for (const {round,n} of [...(pickRounds??[])].reverse())
+        links.unshift(hubCard("#task/pick/"+round,pickTitle()+" · "+round,"exact",n,Math.ceil(Math.min(n,1000)*2/60)));
       mount(root,...links);
       if (!links.length) root.hidden=true;
     } catch {

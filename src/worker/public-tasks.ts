@@ -1,4 +1,5 @@
 import { lineCounts, reviewOwner } from "./complete-lines";
+import { pickCounts } from "./pick-one";
 import { OPEN_CONSENT_VERSION } from "../shared/open-contribution";
 import { isLetterAnswer } from "../shared/hw-letter";
 import { PLENARY_PREFIX, TASK_WINDOW, taskKind, taskObject, type MediaSlice, type TaskCard, type TaskKind } from "../shared/public-tasks";
@@ -58,7 +59,7 @@ export async function catalogue(ctx: Ctx) {
     AND NOT EXISTS (SELECT 1 FROM retired_synthetic x WHERE x.round_id=s.id)
     AND NOT EXISTS (SELECT 1 FROM public_task_rounds r WHERE r.id=s.id
       AND r.rating_manifest_sha256=s.manifest_sha256)`).bind(actor).first<number>("n");
-  return json({...await lineCounts(ctx,actor),...(plenaryLines?{plenaryLines}:{}),...(linked.length?{rounds:linked}:{}),...(native?{ratings:true,ratingItems:native}:{}),
+  return json({...await lineCounts(ctx,actor),...await pickCounts(ctx,actor),...(plenaryLines?{plenaryLines}:{}),...(linked.length?{rounds:linked}:{}),...(native?{ratings:true,ratingItems:native}:{}),
     tasks:[...totals].map(([kind,n])=>({kind,queued:Math.min(n,TASK_WINDOW),reserve:Math.max(0,n-TASK_WINDOW)}))});
 }
 
