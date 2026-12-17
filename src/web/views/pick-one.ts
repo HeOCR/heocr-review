@@ -131,7 +131,7 @@ export function pickOneView(scope:PickScope,signedOut:()=>void):ReviewScreen {
         row.querySelectorAll("button").forEach(b=>b.classList.toggle("po-saved",b.textContent===alt));
       },"act po-mark"));
       return row;
-    }).filter((row):row is HTMLElement=>row!==null);
+    }).filter((row):row is HTMLDivElement=>row!==null);
     const save=()=>{ const value=fix.value.trim(); void choose("wrong",value && value!==item.a?value:undefined); };
     const panel=h("div",{class:"po-fix-panel",hidden:true},
       h("p",{class:"po-intro"},tr("בחרו את הסימן הנכון או תקנו את השורה, ואז שמרו.","Pick the right mark or fix the line, then save.")),
