@@ -3,7 +3,8 @@ import {mkdtempSync,realpathSync,rmSync,writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {expect,it} from "vitest";
-import {prepare,tarEntries} from "../../scripts/import-pick-one";
+import {prepare,roundSql,tarEntries} from "../../scripts/import-pick-one";
+import {sourceSql} from "../../scripts/pick-one-round";
 import {marked,validSpans} from "../../src/shared/pick-one";
 
 const sha=(b:Uint8Array)=>createHash("sha256").update(b).digest("hex");
@@ -68,8 +69,30 @@ it("imports only verified crops, spans and index pins, with tar offsets",()=>{
     (c:string[])=>[item(1,c[0]!,{display_gemini:""})],
     (c:string[])=>[item(1,c[1]!,{crop:`crops/${c[0]}.png`})],
     (c:string[])=>[item(1,c[0]!,{choices:["A","B"]})],
+    (c:string[])=>[item(1,c[0]!,{scan_url:"https://example.org/download/x/x.pdf"})],
+    (c:string[])=>[item(1,c[0]!,{scan_url:"http://archive.org/download/x/x.pdf"})],
   ]) {
     const bad=bundle(make);
     try { expect(()=>prepare(bad.root,bad.pkg,"demo-round")).toThrow(); } finally { rmSync(bad.root,{recursive:true}); }
   }
+});
+
+const scan="https://archive.org/download/demo00book/demo00book.pdf";
+it("stores each item's archive.org scan, skips lines the owner answered, and writes round settings",()=>{
+  const b=bundle(c=>[item(1,c[0]!,{scan_url:scan}),item(2,c[1]!,{scan_url:scan})]);
+  try {
+    const [p]=prepare(b.root,b.pkg,"demo-round",undefined,new Set(["page-l2"]));
+    expect(p).toMatchObject({items:1,skipped:1,sources:1});
+    expect(p!.statements).toHaveLength(2);
+    expect(p!.statements[1]).toContain(`'${scan}'`);
+    expect(p!.statements.join("\n")).not.toContain("page-l2");
+    // The stored tar backfills the same links on a round imported before scans were kept.
+    const sql=sourceSql("demo-round",0,new Uint8Array(b.tar),sha(b.tar));
+    expect(sql).toEqual([1,2].map(n=>`UPDATE pick_items SET source_url='${scan}' WHERE round='demo-round' AND slice=0 AND id='demo-0000${n}';`));
+    expect(()=>sourceSql("demo-round",0,new Uint8Array(b.tar),"0".repeat(64))).toThrow(/sha256/);
+  } finally { rmSync(b.root,{recursive:true}); }
+  expect(()=>prepare("/nonexistent","0".repeat(64),"public")).toThrow();
+  expect(roundSql("demo-round")).toEqual(["INSERT OR IGNORE INTO pick_rounds(round) VALUES ('demo-round');"]);
+  expect(roundSql("demo-round",{public:"pby",dashRule:true})[1]).toBe(
+    "UPDATE pick_rounds SET credit_he='פרויקט בן־יהודה',credit_en='Project Ben-Yehuda',public=1,dash_rule=1 WHERE round='demo-round';");
 });

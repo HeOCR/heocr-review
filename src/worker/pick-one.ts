@@ -1,77 +1,133 @@
-import { isChoice, PICK_ITEM, PICK_NOTE_MAX, PICK_ROUND, pickObject, type PickItem } from "../shared/pick-one";
+import { OPEN_CONSENT_VERSION } from "../shared/open-contribution";
+import { isChoice, PICK_BATCH, PICK_ITEM, PICK_LEASE_MS, PICK_NOTE_MAX, PICK_ROUND, pickObject, type PickItem } from "../shared/pick-one";
 import { requireReviewer, type Ctx } from "./api";
 import { reviewOwner } from "./complete-lines";
 import { hex } from "./crypto";
 import { assertSameOrigin, HttpError, json, readJson } from "./http";
+import { hasOpenConsent, openContributionEnabled } from "./open-contribution";
 import { enforce, LIMITS } from "./ratelimit";
 
-// Every failure looks the same to a non-owner: the task does not exist.
+// Every failure looks the same from outside: the item does not exist.
 const missing = () => new HttpError(404,"not_found");
 
-interface Row {
-  id:string; slice:number; ord:number; reading_a:string; reading_gemini:string; diff:string; type:string;
-  category:string; letter_pairs:string; crop_sha256:string; crop_offset:number; crop_size:number;
-  tar_sha256:string; choice:string|null; note:string|null;
-}
-const active = "JOIN pick_slices s ON s.round=i.round AND s.slice=i.slice AND s.active=1";
-const select = `SELECT i.*,s.tar_sha256,a.choice,a.note FROM pick_items i ${active}
-  LEFT JOIN pick_answers a ON a.item_id=i.id AND a.reviewer_id=?2 WHERE i.round=?1`;
+/**
+ * Who is asking. The owner works one round at a time (public or not); a volunteer works every public round.
+ * SQL parameters: ?1 reviewer, ?2 now, ?3 round (owner) or NULL (volunteer).
+ */
+interface Scope {reviewer:string; owner:boolean; round:string|null}
+const inScope = `i.active=1 AND EXISTS (SELECT 1 FROM pick_slices s WHERE s.round=i.round AND s.slice=i.slice AND s.active=1)
+  AND (CASE WHEN ?3 IS NULL
+    THEN i.source_url IS NOT NULL AND EXISTS (SELECT 1 FROM pick_rounds r WHERE r.round=i.round AND r.public=1)
+    ELSE i.round=?3 END)`;
+const decided = "EXISTS (SELECT 1 FROM pick_valid_answers v WHERE v.item_id=i.id)";
+const held = "EXISTS (SELECT 1 FROM pick_leases l WHERE l.item_id=i.id AND l.expires_at>?2)";
+const mine = "EXISTS (SELECT 1 FROM pick_leases l WHERE l.item_id=i.id AND l.reviewer_id=?1)";
+/** In the pool: in scope, nobody decided it, nobody holds it, and this reviewer never answered it. */
+const pool = `${inScope} AND NOT ${decided} AND NOT ${held}
+  AND NOT EXISTS (SELECT 1 FROM pick_answers m WHERE m.item_id=i.id AND m.reviewer_id=?1)`;
+/** This reviewer's batch: lines leased to them and still undecided. */
+const batch = `${inScope} AND NOT ${decided} AND EXISTS (SELECT 1 FROM pick_leases l WHERE l.item_id=i.id AND l.reviewer_id=?1 AND l.expires_at>?2)`;
+const args = (s:Scope,now:number) => [s.reviewer,now,s.round] as const;
 
-async function owner(ctx:Ctx,round:string,write:boolean) {
+interface Row {
+  id:string; round:string; slice:number; ord:number; reading_a:string; reading_gemini:string; diff:string; type:string;
+  category:string; letter_pairs:string; crop_sha256:string; crop_offset:number; crop_size:number; source_url:string|null;
+  tar_sha256:string; credit_he:string|null; credit_en:string|null; dash_rule:number; public:number;
+}
+const select = `SELECT i.*,s.tar_sha256,r.credit_he,r.credit_en,r.dash_rule,r.public FROM pick_items i
+  JOIN pick_slices s ON s.round=i.round AND s.slice=i.slice JOIN pick_rounds r ON r.round=i.round`;
+
+async function owner(ctx:Ctx,round:string,write:boolean):Promise<Scope> {
   if (write) assertSameOrigin(ctx.request);
   const {id}=await requireReviewer(ctx);
   enforce(write?LIMITS.writeMinute:LIMITS.readMinute,id,ctx.now);
   if (!PICK_ROUND.test(round) || !ctx.env.TRAIN_CAPTURE_MEDIA || !await reviewOwner(ctx,id)) throw missing();
-  return id;
+  return {reviewer:id,owner:true,round};
 }
 
-/** The owner's remaining items across active rounds, for the task hub. Never computed for anyone else. */
+/** Volunteers: open contribution on, the current CC0 consent, not dropped, and not the owner (who has his own page). */
+async function volunteer(ctx:Ctx,write:boolean):Promise<Scope> {
+  if (!openContributionEnabled(ctx.env,ctx.url) || !ctx.env.TRAIN_CAPTURE_MEDIA) throw missing();
+  if (write) assertSameOrigin(ctx.request);
+  const {id}=await requireReviewer(ctx);
+  enforce(write?LIMITS.writeMinute:LIMITS.readMinute,id,ctx.now);
+  if (!await hasOpenConsent(ctx.env.DB,id) || await reviewOwner(ctx,id) ||
+      await ctx.env.DB.prepare("SELECT 1 FROM hw_rater_drops WHERE rater_id=?").bind(id).first()) throw missing();
+  return {reviewer:id,owner:false,round:null};
+}
+
+/** Hub counts: the owner gets a card per round with lines open to him; everyone else one public count. */
 export async function pickCounts(ctx:Ctx,id:string|null) {
-  if (!id || !await reviewOwner(ctx,id)) return {};
-  const {results}=await ctx.env.DB.prepare(`SELECT i.round AS round,COUNT(*) AS n FROM pick_items i ${active}
-    WHERE NOT EXISTS (SELECT 1 FROM pick_answers a WHERE a.item_id=i.id AND a.reviewer_id=?1)
-    GROUP BY i.round ORDER BY i.round`).bind(id).all<{round:string;n:number}>();
-  return results.length ? {pickRounds:results} : {};
+  const now=ctx.now;
+  if (id && await reviewOwner(ctx,id)) {
+    const {results}=await ctx.env.DB.prepare(`SELECT i.round AS round,COUNT(*) AS n FROM pick_items i
+      WHERE i.active=1 AND EXISTS (SELECT 1 FROM pick_slices s WHERE s.round=i.round AND s.slice=i.slice AND s.active=1)
+      AND NOT ${decided} AND (NOT ${held} OR ${mine}) GROUP BY i.round ORDER BY i.round`)
+      .bind(id,now).all<{round:string;n:number}>();
+    return results.length ? {pickRounds:results} : {};
+  }
+  const n=await ctx.env.DB.prepare(`SELECT COUNT(*) AS n FROM pick_items i WHERE ${inScope} AND NOT ${decided}
+    AND (NOT ${held} OR ${mine})`).bind(id??"",now,null).first<number>("n");
+  return n ? {pickLines:n} : {};
 }
 
-async function view(ctx:Ctx,id:string,round:string,row:Row):Promise<PickItem> {
-  const progress=await ctx.env.DB.prepare(`SELECT
-      (SELECT COUNT(*) FROM pick_slices WHERE round=?1 AND active=1) AS slices,
-      (SELECT COUNT(*) FROM pick_items i ${active} WHERE i.round=?1) AS total,
-      (SELECT COUNT(*) FROM pick_items i WHERE i.round=?1 AND i.slice=?3) AS sliceTotal,
-      (SELECT COUNT(*) FROM pick_answers a JOIN pick_items i ON i.id=a.item_id ${active}
-        WHERE i.round=?1 AND a.reviewer_id=?2) AS done,
-      (SELECT COUNT(*) FROM pick_answers a JOIN pick_items i ON i.id=a.item_id
-        WHERE i.round=?1 AND i.slice=?3 AND a.reviewer_id=?2) AS sliceDone`)
-    .bind(round,id,row.slice).first<{slices:number;total:number;sliceTotal:number;done:number;sliceDone:number}>();
-  return {id:row.id,a:row.reading_a,gemini:row.reading_gemini,diff:JSON.parse(row.diff),type:row.type,
-    category:row.category,letterPairs:JSON.parse(row.letter_pairs),slice:row.slice,
-    slices:progress!.slices,sliceDone:progress!.sliceDone,sliceTotal:progress!.sliceTotal,done:progress!.done,total:progress!.total,
-    ...(isChoice(row.choice)?{answer:{choice:row.choice,note:row.note??""}}:{})};
+/** Claim a random batch: a random slice with open lines, then its first open lines in order, leased atomically. */
+async function claim(ctx:Ctx,s:Scope) {
+  const now=ctx.now;
+  const slice=await ctx.env.DB.prepare(`SELECT i.round AS round,i.slice AS slice FROM pick_items i WHERE ${pool}
+    GROUP BY i.round,i.slice ORDER BY random() LIMIT 1`).bind(...args(s,now)).first<{round:string;slice:number}>();
+  if (!slice) return;
+  // One statement: a line someone else holds (or decided meanwhile) is never taken over; only expired leases are.
+  await ctx.env.DB.prepare(`INSERT INTO pick_leases(item_id,reviewer_id,claimed_at,expires_at)
+    SELECT i.id,?1,?2,?6 FROM pick_items i WHERE ${pool} AND i.round=?4 AND i.slice=?5 ORDER BY i.ord LIMIT ${PICK_BATCH}
+    ON CONFLICT(item_id) DO UPDATE SET reviewer_id=excluded.reviewer_id,claimed_at=excluded.claimed_at,expires_at=excluded.expires_at
+    WHERE pick_leases.expires_at<=excluded.claimed_at`)
+    .bind(...args(s,now),slice.round,slice.slice,now+PICK_LEASE_MS).run();
 }
 
-/** The first unanswered item in the lowest active slice, in package order. */
-export async function pickNext(ctx:Ctx,round:string) {
-  const id=await owner(ctx,round,false);
-  const row=await ctx.env.DB.prepare(select+" AND a.choice IS NULL ORDER BY i.slice,i.ord LIMIT 1").bind(round,id).first<Row>();
-  return json({item:row?await view(ctx,id,round,row):null});
+async function view(ctx:Ctx,s:Scope,row:Row):Promise<PickItem> {
+  const now=ctx.now;
+  const counts=await ctx.env.DB.prepare(`SELECT
+      (SELECT COUNT(*) FROM pick_items i WHERE ${batch}) AS batchLeft,
+      (SELECT COUNT(*) FROM pick_items i WHERE ${inScope} AND NOT ${decided} AND NOT ${held}) AS open`)
+    .bind(...args(s,now)).first<{batchLeft:number;open:number}>();
+  const item:PickItem={id:row.id,a:row.reading_a,gemini:row.reading_gemini,diff:JSON.parse(row.diff),type:row.type,
+    category:row.category,letterPairs:JSON.parse(row.letter_pairs),slice:row.slice,batchLeft:counts!.batchLeft,open:counts!.open,
+    ...(row.dash_rule?{dashRule:true}:{}),
+    ...(row.public && row.credit_he && row.credit_en && row.source_url?{credit:{he:row.credit_he,en:row.credit_en},sourceUrl:row.source_url}:{})};
+  if (!s.owner) return item;
+  const round=await ctx.env.DB.prepare(`SELECT
+      (SELECT COUNT(*) FROM pick_items i WHERE ${inScope}) AS total,
+      (SELECT COUNT(*) FROM pick_items i WHERE ${inScope} AND ${decided}) AS done`)
+    .bind(...args(s,now)).first<{total:number;done:number}>();
+  const saved=await ctx.env.DB.prepare("SELECT choice,note FROM pick_answers WHERE item_id=? AND reviewer_id=?")
+    .bind(row.id,s.reviewer).first<{choice:string;note:string}>();
+  return {...item,...round!,...(saved && isChoice(saved.choice)?{answer:{choice:saved.choice,note:saved.note}}:{})};
 }
 
-/** One item with the owner's saved answer, so Back can show and change it. */
-export async function pickItem(ctx:Ctx,round:string,item:string) {
-  const id=await owner(ctx,round,false);
-  if (!PICK_ITEM.test(item)) throw missing();
-  const row=await ctx.env.DB.prepare(select+" AND i.id=?3").bind(round,id,item).first<Row>();
+/** The next line of this reviewer's batch, claiming a new random batch when it is empty. Renews the lease. */
+async function next(ctx:Ctx,s:Scope) {
+  const now=ctx.now;
+  const first=()=>ctx.env.DB.prepare(`${select} WHERE ${batch} ORDER BY i.round,i.slice,i.ord LIMIT 1`).bind(...args(s,now)).first<Row>();
+  let row=await first();
+  if (!row) { await claim(ctx,s); row=await first(); }
+  if (!row) return json({item:null});
+  await ctx.env.DB.prepare("UPDATE pick_leases SET expires_at=? WHERE reviewer_id=? AND expires_at>?")
+    .bind(now+PICK_LEASE_MS,s.reviewer,now).run();
+  return json({item:await view(ctx,s,row)});
+}
+
+/** A line this reviewer may see: in their batch, or (owner, for Back) one he answered. */
+async function visible(ctx:Ctx,s:Scope,itemId:string) {
+  if (!PICK_ITEM.test(itemId)) throw missing();
+  const own=s.owner?" OR EXISTS (SELECT 1 FROM pick_answers m WHERE m.item_id=i.id AND m.reviewer_id=?1)":"";
+  const row=await ctx.env.DB.prepare(`${select} WHERE i.id=?4 AND ${inScope} AND ((NOT ${decided} AND ${mine})${own})`)
+    .bind(...args(s,ctx.now),itemId).first<Row>();
   if (!row) throw missing();
-  return json({item:await view(ctx,id,round,row)});
+  return row;
 }
 
-/** The crop bytes, range-read from the verified slice tar and re-hashed on every request. */
-export async function pickCrop(ctx:Ctx,round:string,item:string) {
-  const id=await owner(ctx,round,false);
-  if (!PICK_ITEM.test(item)) throw missing();
-  const row=await ctx.env.DB.prepare(select+" AND i.id=?3").bind(round,id,item).first<Row>();
-  if (!row) throw missing();
+async function crop(ctx:Ctx,row:Row) {
   const obj=await ctx.env.TRAIN_CAPTURE_MEDIA!.get(pickObject(row.tar_sha256),{range:{offset:row.crop_offset,length:row.crop_size}});
   if (!obj) throw missing();
   const bytes=new Uint8Array(await obj.arrayBuffer());
@@ -80,16 +136,41 @@ export async function pickCrop(ctx:Ctx,round:string,item:string) {
     "x-content-type-options":"nosniff","cross-origin-resource-policy":"same-origin","referrer-policy":"no-referrer"}});
 }
 
-/** Save or change the owner's choice. A note is optional free text. */
-export async function pickAnswer(ctx:Ctx,round:string,item:string) {
-  const id=await owner(ctx,round,true);
-  if (!PICK_ITEM.test(item)) throw missing();
+/**
+ * One answer decides a line. The reviewer must hold its lease (an expired one counts until someone else claims the
+ * line); the owner may also change his own earlier answer. A line someone else decided or took over returns 409.
+ */
+async function answer(ctx:Ctx,s:Scope,itemId:string) {
+  if (!PICK_ITEM.test(itemId)) throw missing();
   const {choice,note=""}=await readJson(ctx.request,8*1024);
   if (!isChoice(choice) || typeof note!=="string" || [...note].length>PICK_NOTE_MAX) throw new HttpError(400,"invalid_answer");
-  const saved=await ctx.env.DB.prepare(`INSERT INTO pick_answers(item_id,reviewer_id,choice,note,answered_at)
-    SELECT i.id,?2,?4,?5,?6 FROM pick_items i ${active} WHERE i.round=?1 AND i.id=?3
-    ON CONFLICT(item_id,reviewer_id) DO UPDATE SET choice=excluded.choice,note=excluded.note,answered_at=excluded.answered_at`)
-    .bind(round,id,item,choice,note.trim(),new Date(ctx.now).toISOString()).run();
-  if (!saved.meta.changes) throw missing();
+  const at=new Date(ctx.now).toISOString();
+  const may=`${inScope} AND i.id=?4 AND ((${mine} AND NOT ${decided})`+
+    (s.owner?" OR EXISTS (SELECT 1 FROM pick_answers m WHERE m.item_id=i.id AND m.reviewer_id=?1))":")");
+  const [saved]=await ctx.env.DB.batch([
+    ctx.env.DB.prepare(`INSERT INTO pick_answers(item_id,reviewer_id,choice,note,answered_at,owner,consent_version,licence)
+      SELECT i.id,?1,?5,?6,?7,?8,?9,?10 FROM pick_items i WHERE ${may}
+      ON CONFLICT(item_id,reviewer_id) DO UPDATE SET choice=excluded.choice,note=excluded.note,answered_at=excluded.answered_at`)
+      .bind(...args(s,ctx.now),itemId,choice,note.trim(),at,s.owner?1:0,s.owner?null:OPEN_CONSENT_VERSION,s.owner?null:"CC0-1.0"),
+    ctx.env.DB.prepare("DELETE FROM pick_leases WHERE item_id=? AND reviewer_id=?").bind(itemId,s.reviewer)]);
+  if (!saved!.meta.changes) throw new HttpError(409,"taken");
   return json({ok:true});
 }
+
+export async function pickNext(ctx:Ctx,round:string) { return next(ctx,await owner(ctx,round,false)); }
+export async function pickItem(ctx:Ctx,round:string,itemId:string) {
+  const s=await owner(ctx,round,false);
+  return json({item:await view(ctx,s,await visible(ctx,s,itemId))});
+}
+export async function pickCrop(ctx:Ctx,round:string,itemId:string) {
+  const s=await owner(ctx,round,false);
+  return crop(ctx,await visible(ctx,s,itemId));
+}
+export async function pickAnswer(ctx:Ctx,round:string,itemId:string) { return answer(ctx,await owner(ctx,round,true),itemId); }
+
+export async function pickPublicNext(ctx:Ctx) { return next(ctx,await volunteer(ctx,false)); }
+export async function pickPublicCrop(ctx:Ctx,itemId:string) {
+  const s=await volunteer(ctx,false);
+  return crop(ctx,await visible(ctx,s,itemId));
+}
+export async function pickPublicAnswer(ctx:Ctx,itemId:string) { return answer(ctx,await volunteer(ctx,true),itemId); }

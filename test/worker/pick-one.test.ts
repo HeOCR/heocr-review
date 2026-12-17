@@ -1,14 +1,19 @@
 import { env } from "cloudflare:workers";
 import { expect, it } from "vitest";
-import { pickObject } from "../../src/shared/pick-one";
+import { exportSql } from "../../scripts/lib/pick-export";
+import { OPEN_CONSENT_VERSION, openConsentHash } from "../../src/shared/open-contribution";
+import { PICK_BATCH, pickObject } from "../../src/shared/pick-one";
 import { hash } from "../../src/worker/contributor/config";
 import { handle } from "../../src/worker/index";
 import { Client } from "./helpers";
 
-const origin="http://localhost",api="/api/pick-one/demo-round/";
+const origin="http://localhost",api="/api/pick-one/demo-round/",pub="/api/pick-one/public/";
 const exec={waitUntil(){}} as unknown as ExecutionContext;
+const scan="https://archive.org/download/demo00book/demo00book.pdf";
+const consent={version:OPEN_CONSENT_VERSION,language:"he",copySha256:openConsentHash("he"),accept:true};
 
-it("serves pick-one items, verified crops and answers to the owner account only",async()=>{
+/** Owner, admin, guest, a round with slices 0 and 1 active and 2 inactive; crops at known offsets in one "tar". */
+async function setup(extra=0) {
   const admin=new Client(),owner=new Client(),guest=new Client();
   const a=await admin.signIn("pick-admin"),o=await owner.signIn("pick-owner");
   await env.DB.prepare("INSERT INTO review_owner_accounts(reviewer_id) VALUES (?)").bind(o).run();
@@ -16,54 +21,134 @@ it("serves pick-one items, verified crops and answers to the owner account only"
     method:body?"POST":"GET",body:body?JSON.stringify(body):undefined,
     headers:{cookie:c.cookie,origin,"content-type":"application/json"}}),
     {...env,RATERS_HW_ONLY:"1",OPEN_CONTRIBUTION_ENABLED:"1",ADMIN_REVIEWER_IDS:a+","+o,RESTRICTED_REFERENCE_REVIEWER_ID:o},exec);
-  // One "tar" per slice: crops sit at known offsets after a header.
-  const crops=["crop-one","crop-two","crop-three"].map(s=>new TextEncoder().encode(s));
+  const crops=["crop-one","crop-two","crop-three","crop-four"].map(s=>new TextEncoder().encode(s));
   const tar=new Uint8Array(512+crops.reduce((n,c)=>n+c.length,0));
   const offsets:number[]=[];let at=512;
   for (const c of crops) { tar.set(c,at); offsets.push(at); at+=c.length; }
   const tarSha=await hash(tar),cropSha=await Promise.all(crops.map(c=>hash(new Uint8Array(c))));
   await env.TRAIN_CAPTURE_MEDIA!.put(pickObject(tarSha),tar);
+  await env.DB.prepare("INSERT INTO pick_rounds(round) VALUES ('demo-round')").run();
   for (const [slice,active] of [[0,1],[1,1],[2,0]])
     await env.DB.prepare(`INSERT INTO pick_slices(round,slice,tar_sha256,tar_size,package_sha256,items,active) VALUES ('demo-round',?,?,?,?,1,?)`)
       .bind(slice,tarSha,tar.length,tarSha,active).run();
-  for (const [i,slice] of [0,0,1].entries())
-    await env.DB.prepare(`INSERT INTO pick_items(id,round,slice,ord,line_id,crop_sha256,crop_offset,crop_size,reading_a,reading_gemini,diff,type,category,letter_pairs)
-      VALUES (?,'demo-round',?,?,?,?,?,?,'אבג','אבד','[["replace",2,3,2,3]]','letters','letter_pair','["ג/ד ג>ד"]')`)
-      .bind("demo-"+i,slice,i,"line-"+i,cropSha[i],offsets[i],crops[i]!.length).run();
-  await env.DB.prepare(`INSERT INTO pick_items(id,round,slice,ord,line_id,crop_sha256,crop_offset,crop_size,reading_a,reading_gemini,diff,type,category,letter_pairs)
-    VALUES ('demo-hidden','demo-round',2,0,'line-x',?,512,8,'א','ב','[]','letters','rest','[]')`).bind(cropSha[0]).run();
+  for (const [i,slice] of [0,0,1,0].entries())
+    await env.DB.prepare(`INSERT INTO pick_items(id,round,slice,ord,line_id,crop_sha256,crop_offset,crop_size,reading_a,reading_gemini,diff,type,category,letter_pairs,source_url)
+      VALUES (?,'demo-round',?,?,?,?,?,?,'אבג','אבד','[["replace",2,3,2,3]]','letters','letter_pair','["ג/ד ג>ד"]',?)`)
+      .bind("demo-"+i,slice,i,"line-"+i,cropSha[i],offsets[i],crops[i]!.length,scan).run();
+  await env.DB.prepare(`INSERT INTO pick_items(id,round,slice,ord,line_id,crop_sha256,crop_offset,crop_size,reading_a,reading_gemini,diff,type,category,letter_pairs,source_url)
+    VALUES ('demo-hidden','demo-round',2,0,'line-x',?,512,8,'א','ב','[]','letters','rest','[]',?)`).bind(cropSha[0],scan).run();
+  // Extra lines in slice 1 (same crop bytes), to fill more than one batch.
+  for (let k=0;k<extra;k++)
+    await env.DB.prepare(`INSERT INTO pick_items(id,round,slice,ord,line_id,crop_sha256,crop_offset,crop_size,reading_a,reading_gemini,diff,type,category,letter_pairs,source_url)
+      VALUES (?,'demo-round',1,?,?,?,?,?,'אבג','אבד','[]','letters','rest','[]',?)`)
+      .bind("more-"+k,100+k,"line-m"+k,cropSha[2],offsets[2],crops[2]!.length,scan).run();
+  return {admin,owner,guest,request,tar,tarSha,offsets};
+}
 
-  expect((await request(guest,api+"next")).status).toBe(401);
-  for (const path of ["next","demo-0","demo-0/crop"]) expect((await request(admin,api+path)).status).toBe(404);
-  expect((await request(admin,api+"demo-0/answer",{choice:"A"})).status).toBe(404);
-  const hub=await request(admin,"/api/public-tasks");
-  expect(hub.status).toBe(200);expect(await hub.json()).not.toHaveProperty("pickRounds");
-  expect(await (await request(owner,"/api/public-tasks")).json()).toMatchObject({pickRounds:[{round:"demo-round",n:3}]});
+type Item={item:{id:string;batchLeft:number;open:number;done?:number;total?:number;answer?:unknown}|null};
+const ids=async(r:Response)=>((await r.json()) as Item).item?.id ?? null;
 
-  expect(await (await request(owner,api+"next")).json()).toMatchObject({item:{id:"demo-0",a:"אבג",gemini:"אבד",
-    diff:[["replace",2,3,2,3]],slice:0,slices:2,sliceDone:0,sliceTotal:2,done:0,total:3}});
-  const crop=await request(owner,api+"demo-1/crop");
-  expect(crop.status).toBe(200);expect(crop.headers.get("cache-control")).toContain("no-store");
-  expect(new TextDecoder().decode(await crop.arrayBuffer())).toBe("crop-two");
-  for (const path of ["demo-hidden","demo-hidden/crop"]) expect((await request(owner,api+path)).status).toBe(404);
-  expect((await request(owner,api+"demo-hidden/answer",{choice:"A"})).status).toBe(404);
+it("keeps a private round to the owner: his own batch, verified crops, answers he can change",async()=>{
+  const {admin,owner,guest,request,tar,tarSha,offsets}=await setup();
+  {
+    expect((await request(guest,api+"next")).status).toBe(401);
+    for (const path of ["next","demo-0","demo-0/crop"]) expect((await request(admin,api+path)).status).toBe(404);
+    expect((await request(admin,api+"demo-0/answer",{choice:"A"})).status).toBe(404);
+    const listed=await (await request(admin,"/api/public-tasks")).json();
+    expect(listed).not.toHaveProperty("pickRounds");expect(listed).not.toHaveProperty("pickLines");
+    expect(await (await request(owner,"/api/public-tasks")).json()).toMatchObject({pickRounds:[{round:"demo-round",n:4}]});
+    // A batch is one slice's open lines in order; with one slice per batch here, it is slice 0 or slice 1.
+    const first=await (await request(owner,api+"next")).json() as Item;
+    expect(["demo-0","demo-2"]).toContain(first.item!.id);
+    expect(first.item).toMatchObject({done:0,total:4,open:4-first.item!.batchLeft});
+    const crop=await request(owner,api+first.item!.id+"/crop");
+    expect(crop.status).toBe(200);expect(crop.headers.get("cache-control")).toContain("no-store");
+    for (const path of ["demo-hidden","demo-hidden/crop"]) expect((await request(owner,api+path)).status).toBe(404);
+    for (const bad of [{choice:"B"},{choice:"A",note:"x".repeat(1001)},{choice:"A",note:3}])
+      expect((await request(owner,api+first.item!.id+"/answer",bad)).status).toBe(400);
+    // Answer everything, then change one answer through Back.
+    const seen:string[]=[];
+    for (let id=await ids(await request(owner,api+"next")); id; id=await ids(await request(owner,api+"next"))) {
+      seen.push(id);
+      expect((await request(owner,api+id+"/answer",{choice:"neither",note:" blurred "})).status).toBe(200);
+    }
+    expect(seen.sort()).toEqual(["demo-0","demo-1","demo-2","demo-3"]);
+    expect((await request(owner,api+"demo-0/answer",{choice:"Gemini"})).status).toBe(200);
+    expect(await (await request(owner,api+"demo-0")).json()).toMatchObject({item:{answer:{choice:"Gemini",note:""},done:4}});
+    expect(await (await request(owner,"/api/public-tasks")).json()).not.toHaveProperty("pickRounds");
+    // A changed byte in storage is never served.
+    const broken=tar.slice();broken[offsets[0]!]=0;
+    await env.TRAIN_CAPTURE_MEDIA!.put(pickObject(tarSha),broken);
+    expect((await request(owner,api+"demo-0/crop")).status).toBe(404);
+    const rows=await env.DB.prepare("SELECT item_id,choice,owner FROM pick_answers ORDER BY item_id").all();
+    expect(rows.results).toEqual([{item_id:"demo-0",choice:"Gemini",owner:1},{item_id:"demo-1",choice:"neither",owner:1},
+      {item_id:"demo-2",choice:"neither",owner:1},{item_id:"demo-3",choice:"neither",owner:1}]);
+  }
+});
 
-  for (const bad of [{choice:"B"},{choice:"A",note:"x".repeat(1001)},{choice:"A",note:3}])
-    expect((await request(owner,api+"demo-0/answer",bad)).status).toBe(400);
-  expect((await request(owner,api+"demo-0/answer",{choice:"neither",note:" blurred "})).status).toBe(200);
-  expect(await (await request(owner,api+"next")).json()).toMatchObject({item:{id:"demo-1",sliceDone:1,done:1}});
-  expect((await request(owner,api+"demo-0/answer",{choice:"Gemini"})).status).toBe(200);
-  expect(await (await request(owner,api+"demo-0")).json()).toMatchObject({item:{answer:{choice:"Gemini",note:""}}});
-  expect((await request(owner,api+"demo-1/answer",{choice:"A"})).status).toBe(200);
-  expect(await (await request(owner,api+"next")).json()).toMatchObject({item:{id:"demo-2",slice:1,sliceDone:0,sliceTotal:1,done:2}});
-  expect((await request(owner,api+"demo-2/answer",{choice:"A"})).status).toBe(200);
-  expect(await (await request(owner,api+"next")).json()).toEqual({item:null});
-  expect(await (await request(owner,"/api/public-tasks")).json()).not.toHaveProperty("pickRounds");
+it("gives every volunteer a different leased batch; one answer decides; abandoned leases expire",async()=>{
+  const {owner,guest,request}=await setup(PICK_BATCH);
+  {
+    const [v1,v2,v3,late]=[new Client(),new Client(),new Client(),new Client()];
+    const who:string[]=[];
+    for (const [i,c] of [v1,v2,v3,late].entries()) who.push(await c.signIn("volunteer-"+i));
+    for (const c of [v1,v2,v3]) expect((await request(c,"/api/me/open-consent",consent)).status).toBe(200);
+    // Shay answered demo-1 before the round opened: it stays his.
+    const mine=await ids(await request(owner,api+"next"));
+    expect(mine).not.toBeNull();
+    // Closed round: nothing public.
+    expect(await (await request(v1,pub+"next")).json()).toEqual({item:null});
+    expect(await (await request(v1,"/api/public-tasks")).json()).not.toHaveProperty("pickLines");
+    await env.DB.prepare(`UPDATE pick_rounds SET public=1,dash_rule=1,credit_he='פרויקט בן־יהודה',credit_en='Project Ben-Yehuda'`).run();
+    expect((await request(guest,pub+"next")).status).toBe(401);
+    expect((await request(late,pub+"next")).status).toBe(404);
+    expect((await request(owner,pub+"next")).status).toBe(404);
 
-  // A changed byte in storage is never served.
-  const broken=tar.slice();broken[offsets[0]!]=0;
-  await env.TRAIN_CAPTURE_MEDIA!.put(pickObject(tarSha),broken);
-  expect((await request(owner,api+"demo-0/crop")).status).toBe(404);
-  const rows=await env.DB.prepare("SELECT item_id,choice FROM pick_answers ORDER BY item_id").all();
-  expect(rows.results).toEqual([{item_id:"demo-0",choice:"Gemini"},{item_id:"demo-1",choice:"A"},{item_id:"demo-2",choice:"A"}]);
+    // Every reviewer holds a disjoint batch; together they cover each line once.
+    const held=async(id:string)=>(await env.DB.prepare("SELECT item_id FROM pick_leases WHERE reviewer_id=? ORDER BY item_id").bind(id).all<{item_id:string}>())
+      .results.map(r=>r.item_id);
+    const ownerId=(await env.DB.prepare("SELECT reviewer_id FROM review_owner_accounts").first<string>("reviewer_id"))!;
+    const first=await (await request(v1,pub+"next")).json() as {item:Record<string,unknown>};
+    expect(first.item).toMatchObject({dashRule:true,sourceUrl:scan,credit:{en:"Project Ben-Yehuda"}});
+    expect(first.item).not.toHaveProperty("answer");expect(first.item).not.toHaveProperty("total");
+    await request(v2,pub+"next");
+    const batches=[await held(ownerId),await held(who[0]!),await held(who[1]!)];
+    expect(batches.every(b=>b.length>0)).toBe(true);
+    const all=batches.flat();
+    expect(new Set(all).size).toBe(all.length);
+    // Total 4 + PICK_BATCH lines in two slices: once slice 0 and slice 1 are both taken, nothing is left for v3.
+    expect(all.length).toBe(4+PICK_BATCH);
+    expect(await (await request(v3,pub+"next")).json()).toEqual({item:null});
+    expect(await (await request(v3,"/api/public-tasks")).json()).not.toHaveProperty("pickLines");
+
+    // Nobody sees or answers a line in someone else's batch.
+    const other=batches[2]![0]!;
+    expect((await request(v1,pub+other+"/crop")).status).toBe(404);
+    expect((await request(v1,pub+other+"/answer",{choice:"A"})).status).toBe(409);
+    const v1line=batches[1]![0]!;
+    expect((await request(v1,pub+v1line+"/crop")).status).toBe(200);
+    expect((await request(v1,pub+v1line+"/answer",{choice:"A",note:"clear"})).status).toBe(200);
+    expect((await request(v1,pub+v1line+"/answer",{choice:"Gemini"})).status).toBe(409);
+    expect((await request(owner,api+v1line+"/answer",{choice:"Gemini"})).status).toBe(409);
+
+    // v2 walks away: once the lease runs out (PICK_LEASE_MS after their last request), v3 gets those lines, and v2's late answer is refused.
+    await env.DB.prepare("UPDATE pick_leases SET expires_at=? WHERE reviewer_id=?").bind(Date.now()-1,who[1]).run();
+    const v3first=await ids(await request(v3,pub+"next"));
+    expect(batches[2]).toContain(v3first);
+    expect((await request(v2,pub+v3first+"/answer",{choice:"A"})).status).toBe(409);
+    expect((await request(v3,pub+v3first+"/answer",{choice:"neither"})).status).toBe(200);
+
+    // Export: one deciding answer per line, with its source; a dropped volunteer's line returns to the pool.
+    const exported=async()=>[...(await env.DB.prepare(exportSql("demo-round",0)).all()).results,
+      ...(await env.DB.prepare(exportSql("demo-round",1)).all()).results] as Array<Record<string,unknown>>;
+    expect((await request(owner,api+mine+"/answer",{choice:"A"})).status).toBe(200);
+    const rows=await exported();
+    expect(rows.map(r=>[r.item_id,r.source,r.licence]).sort()).toEqual([[mine,"owner",null],[v1line,"public","CC0-1.0"],
+      [v3first,"public","CC0-1.0"]].sort());
+    expect(rows.every(r=>!("reviewer_id" in r))).toBe(true);
+    expect(rows.find(r=>r.source==="public")).toMatchObject({consent_version:OPEN_CONSENT_VERSION});
+    await env.DB.prepare("INSERT INTO hw_rater_drops(rater_id,dropped_at) VALUES (?,0)").bind(who[0]).run();
+    expect((await exported()).map(r=>r.item_id)).not.toContain(v1line);
+    expect((await request(v1,pub+"next")).status).toBe(404);
+  }
 });

@@ -6,7 +6,7 @@ import type { ReviewScreen } from "./common";
 
 const tr=(he:string,en:string)=>lang()==="he"?he:en;
 const n=(x:number)=>x.toLocaleString("en-US");
-export const pickTitle=()=>tr("בחירת קריאה · פרטי","Pick the reading · private");
+export const pickTitle=(owner=true)=>owner?tr("בחירת קריאה · פרטי","Pick the reading · private"):tr("בחירת קריאה","Pick the reading");
 const btn=(label:string,run:()=>void,cls="act")=>h("button",{class:cls,type:"button",onclick:run},label);
 
 /** One reading with the characters that differ from the other reading highlighted. */
@@ -16,14 +16,20 @@ function reading(label:string,text:string,spans:Array<[number,number]>,choice:Pi
     h("p",{class:"po-text",dir:"rtl",lang:"he"},...marked(text,spans).map(part=>part.diff?h("mark",{},part.text):part.text)));
 }
 
-/** Owner-only: look at the crop and pick A, Gemini or neither. One slice at a time, no typing except an optional note. */
-export function pickOneView(round:string,signedOut:()=>void):ReviewScreen {
+export type PickScope = {kind:"owner"; round:string} | {kind:"public"};
+
+/**
+ * Look at the crop and pick A, Gemini or neither, with an optional note. Each reviewer gets a random batch of lines
+ * that nobody else sees; one answer decides a line. The owner works per round and can go Back to change his answers.
+ */
+export function pickOneView(scope:PickScope,signedOut:()=>void):ReviewScreen {
+  const owner=scope.kind==="owner";
   const root=h("section",{class:"pick-one"});
-  const api="/api/pick-one/"+round;
-  const heading=h("h1",{},pickTitle());
+  const api="/api/pick-one/"+(owner?scope.round:"public");
+  const heading=h("h1",{},pickTitle(owner));
   const home=()=>h("a",{href:"#tasks"},tr("לכל המשימות","All tasks"));
   const history:string[]=[];
-  let active=true,busy=false,slice:number|null=null,onKey:((e:KeyboardEvent)=>void)|null=null;
+  let active=true,busy=false,onKey:((e:KeyboardEvent)=>void)|null=null;
   const unbind=()=>{ if(onKey) document.removeEventListener("keydown",onKey); onKey=null; };
 
   function failed(error:unknown,retry:()=>void) {
@@ -32,23 +38,31 @@ export function pickOneView(round:string,signedOut:()=>void):ReviewScreen {
     mount(root,heading,h("p",{role:"alert"},tr("השורה לא זמינה.","Line unavailable.")),btn(tr("ניסיון נוסף","Retry"),retry),home());
   }
 
-  async function load(path:string,back=false) {
+  async function load(path:string) {
     unbind();
     mount(root,heading,h("p",{role:"status"},tr("טוענים שורה…","Loading line…")));
     try {
       const {item}=await get<{item:PickItem|null}>(api+path);
       if(!active) return;
-      if(!item) return mount(root,heading,h("p",{},tr("כל השורות הושלמו.","All lines are done.")),home());
-      // Announce a finished slice once, when the queue first moves past it (not after Back).
-      if(!back && slice!==null && item.slice>slice && !item.answer) {
-        const finished=slice;
-        slice=item.slice;
-        return mount(root,heading,h("p",{role:"status"},tr(`חלק ${finished+1} הושלם.`,`Slice ${finished+1} is done.`)),
-          btn(tr("להמשיך לחלק הבא","Continue to the next slice"),()=>show(item)),home());
-      }
-      slice=Math.max(slice??item.slice,item.slice);
+      if(!item) return mount(root,heading,h("p",{},tr("אין כרגע שורות פתוחות. תודה!","No open lines right now. Thank you!")),home());
       show(item);
-    } catch(error) { failed(error,()=>void load(path,back)); }
+    } catch(error) { failed(error,()=>void load(path)); }
+  }
+
+  function progress(item:PickItem) {
+    const parts=[tr(`${n(item.batchLeft)} שורות בחבילה שלכם`,`${n(item.batchLeft)} lines in your batch`),
+      tr(`${n(item.open)} פתוחות`,`${n(item.open)} open`)];
+    if(owner && item.total) parts.push(tr(`${n(item.done??0)} / ${n(item.total)} הוכרעו`,`${n(item.done??0)} / ${n(item.total)} decided`));
+    return h("p",{class:"po-progress"},parts.join(" · "));
+  }
+
+  function context(item:PickItem) {
+    const parts:HTMLElement[]=[];
+    if(item.dashRule) parts.push(h("p",{class:"po-rule"},
+      tr("אם ההבדל היחיד הוא מקף או קו מפריד, בחרו ב־Gemini.","If the only difference is a dash or maqaf, choose Gemini.")));
+    if(item.credit && item.sourceUrl) parts.push(h("p",{class:"po-credit"},tr("מקור: ","Source: ")+(lang()==="he"?item.credit.he:item.credit.en)+" · ",
+      h("a",{href:item.sourceUrl,target:"_blank",rel:"noopener noreferrer"},tr("הסריקה ב־archive.org","the scan on archive.org"))));
+    return parts;
   }
 
   function show(item:PickItem) {
@@ -64,10 +78,12 @@ export function pickOneView(round:string,signedOut:()=>void):ReviewScreen {
       busy=true; status.textContent="";
       try {
         await post(api+"/"+encodeURIComponent(item.id)+"/answer",{choice,note:note.value});
-        history.push(item.id);
+        if(owner) history.push(item.id);
         if(active) await load("/next");
       } catch(error) {
         if(error instanceof ApiFailure && error.status===401) return signedOut();
+        // The batch expired and someone else took this line: move on.
+        if(error instanceof ApiFailure && error.status===409) { if(active) await load("/next"); return; }
         status.textContent=tr("השמירה נכשלה. אפשר לנסות שוב.","Not saved. Try again.");
       } finally { busy=false; }
     };
@@ -77,16 +93,13 @@ export function pickOneView(round:string,signedOut:()=>void):ReviewScreen {
       if(item.answer?.choice===c) b.classList.add("po-saved");
       return b;
     }));
-    const progress=h("p",{class:"po-progress"},
-      tr(`חלק ${item.slice+1} מתוך ${item.slices}`,`Slice ${item.slice+1} of ${item.slices}`)+" · "+
-      tr(`${n(item.sliceDone)} / ${n(item.sliceTotal)} בחלק`,`${n(item.sliceDone)} / ${n(item.sliceTotal)} in this slice`)+" · "+
-      tr(`${n(item.done)} / ${n(item.total)} בסך הכול`,`${n(item.done)} / ${n(item.total)} overall`));
-    const meter=h("progress",{class:"po-meter",max:item.sliceTotal,value:item.sliceDone});
-    const back=history.length?btn(tr("חזרה","Back"),()=>void load("/"+encodeURIComponent(history.pop()!),true),"act po-back"):null;
+    const back=owner && history.length?btn(tr("חזרה","Back"),()=>void load("/"+encodeURIComponent(history.pop()!)),"act po-back"):null;
     const saved=item.answer?h("p",{class:"po-saved-note"},tr("יש תשובה שמורה. בחירה חדשה תחליף אותה.","Saved answer shown. A new choice replaces it.")):null;
     const meta=h("p",{class:"po-meta",dir:"ltr"},item.id+" · "+item.type);
-    mount(root,heading,progress,meter,h("div",{class:"po-crop-wrap"},crop),
-      reading("A",item.a,aSpans,"A","1"),reading("Gemini",item.gemini,gSpans,"Gemini","2"),
+    mount(root,heading,...(owner?[]:[h("p",{class:"po-intro"},
+      tr("בחרו את הקריאה שתואמת בדיוק את השורה בתמונה.","Choose the reading that matches the line in the image exactly."))]),
+      progress(item),h("div",{class:"po-crop-wrap"},crop),
+      reading("A",item.a,aSpans,"A","1"),reading("Gemini",item.gemini,gSpans,"Gemini","2"),...context(item),
       buttons,note,status,...(saved?[saved]:[]),h("div",{class:"po-foot"},back,meta),home());
     onKey=e=>{
       if(e.target===note || e.altKey || e.ctrlKey || e.metaKey) return;

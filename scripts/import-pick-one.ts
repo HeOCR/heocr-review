@@ -1,14 +1,17 @@
 /**
- * Owner-only pick-one slices: verify the package index pin, every slice tar and every crop, then store each tar
- * privately in TRAIN_CAPTURE_MEDIA (one object per slice, range-read by the Worker) and activate its items.
+ * Pick-one slices: verify the package index pin, every slice tar and every crop, then store each tar privately in
+ * TRAIN_CAPTURE_MEDIA (one object per slice, range-read by the Worker) and activate its items.
+ * Lines the owner has already answered in any round are skipped, so his answers stay his.
+ * --public --credit pby opens the round to volunteers (each item needs an archive.org scan_url); --dash-rule shows the
+ * dash/maqaf rule; --supersede OLD_ROUND retires OLD_ROUND's items the owner has not answered once the new round is active.
  * npx tsx scripts/import-pick-one.ts --bundle DIR --package-sha256 SHA --round ROUND [--slices 0-20] [--dry-run]
- *   [--target production --yes-production]
+ *   [--public --credit pby] [--dash-rule] [--supersede OLD_ROUND] [--target production --yes-production]
  */
 import {createHash} from "node:crypto";
 import {mkdtempSync,readFileSync,rmSync,statSync,writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join,resolve} from "node:path";
-import {PICK_CHOICES,PICK_ITEM,PICK_ROUND,pickObject,validSpans} from "../src/shared/pick-one";
+import {PICK_CHOICES,PICK_ITEM,PICK_ROUND,PICK_SOURCE,pickObject,validSpans} from "../src/shared/pick-one";
 import {parseArgs,str,target,type Target} from "./lib/args";
 import {assertOpenSource} from "./lib/guard";
 import {lit} from "./lib/sql";
@@ -37,9 +40,29 @@ export function tarEntries(tar:Uint8Array):TarEntry[] {
 }
 
 interface Slice {slice:string; tar:string; sha256:string; size:number; items:number; first_item:string; last_item:string}
-export interface Prepared {slice:number; tar:string; sha256:string; size:number; statements:string[]; items:number}
+export interface Prepared {slice:number; tar:string; sha256:string; size:number; statements:string[]; items:number; skipped:number; sources:number}
 
-export function prepareSlice(dir:string,entry:Slice,round:string,pkg:string,seen:Set<string>):Prepared {
+/** Who public items credit. The scan link comes from each item. */
+export const CREDITS={pby:{he:"פרויקט בן־יהודה",en:"Project Ben-Yehuda"}} as const;
+export interface RoundSettings {public?:keyof typeof CREDITS; dashRule?:boolean}
+
+/** The round's row: always present (the Worker joins on it); public and the dash rule only when asked. */
+export function roundSql(round:string,set:RoundSettings={}) {
+  const credit=set.public?CREDITS[set.public]:null;
+  return [`INSERT OR IGNORE INTO pick_rounds(round) VALUES (${lit(round)});`,
+    ...(credit||set.dashRule!==undefined?[`UPDATE pick_rounds SET ${[
+      ...(credit?[`credit_he=${lit(credit.he)}`,`credit_en=${lit(credit.en)}`,"public=1"]:[]),
+      ...(set.dashRule!==undefined?[`dash_rule=${set.dashRule?1:0}`]:[])].join(",")} WHERE round=${lit(round)};`]:[])];
+}
+
+/** The archive.org scan an item came from, or null. Anything else is refused. */
+export function sourceUrl(it:{scan_url?:unknown},id:string) {
+  if (it.scan_url===undefined || it.scan_url===null) return null;
+  if (typeof it.scan_url!=="string" || it.scan_url.length>500 || !PICK_SOURCE.test(it.scan_url)) throw new Error("bad scan_url for "+id);
+  return it.scan_url;
+}
+
+export function prepareSlice(dir:string,entry:Slice,round:string,pkg:string,seen:Set<string>,answered=new Set<string>()):Prepared {
   const m=/^slice-(\d{2,3})$/.exec(entry.slice);
   if (!m || entry.tar!==entry.slice+".tar" || !HEX.test(entry.sha256)) throw new Error("bad index entry "+entry.slice);
   const n=Number(m[1]), path=join(dir,entry.tar);
@@ -50,6 +73,7 @@ export function prepareSlice(dir:string,entry:Slice,round:string,pkg:string,seen
   const jsonl=members.get(entry.slice+".jsonl");
   if (!jsonl) throw new Error("missing "+entry.slice+".jsonl");
   const lines=Buffer.from(tar.subarray(jsonl.offset,jsonl.offset+jsonl.size)).toString("utf8").split("\n").filter(Boolean);
+  let skipped=0,sources=0;
   const statements=[`INSERT INTO pick_slices(round,slice,tar_sha256,tar_size,package_sha256,items,active)
     VALUES (${[round,n,entry.sha256,entry.size,pkg,lines.length].map(lit).join(",")},0);`];
   lines.forEach((line,ord)=>{
@@ -65,16 +89,19 @@ export function prepareSlice(dir:string,entry:Slice,round:string,pkg:string,seen
     if (JSON.stringify(it.choices)!==JSON.stringify(PICK_CHOICES) || typeof it.line_id!=="string" || !it.line_id ||
         typeof it.type!=="string" || typeof it.category!=="string" ||
         !Array.isArray(it.letter_pairs) || !it.letter_pairs.every((p:unknown)=>typeof p==="string")) throw new Error("bad fields for "+id);
-    statements.push(`INSERT INTO pick_items(id,round,slice,ord,line_id,crop_sha256,crop_offset,crop_size,reading_a,reading_gemini,diff,type,category,letter_pairs)
+    const source=sourceUrl(it,id);
+    if (answered.has(it.line_id)) { skipped++; return; }
+    if (source) sources++;
+    statements.push(`INSERT INTO pick_items(id,round,slice,ord,line_id,crop_sha256,crop_offset,crop_size,reading_a,reading_gemini,diff,type,category,letter_pairs,source_url)
       VALUES (${[id,round,n,ord,it.line_id,it.crop_sha256,crop.offset,crop.size,a,g,JSON.stringify(it.diff),it.type,it.category,
-        JSON.stringify(it.letter_pairs)].map(lit).join(",")});`);
+        JSON.stringify(it.letter_pairs),source].map(lit).join(",")});`);
   });
   if (lines.length!==entry.items || JSON.parse(lines[0]!).item_id!==entry.first_item || JSON.parse(lines.at(-1)!).item_id!==entry.last_item)
     throw new Error(entry.slice+" items differ from the index");
-  return {slice:n,tar:path,sha256:entry.sha256,size:entry.size,statements,items:lines.length};
+  return {slice:n,tar:path,sha256:entry.sha256,size:entry.size,statements,items:lines.length-skipped,skipped,sources};
 }
 
-export function prepare(dir:string,pkg:string,round:string,range?:string) {
+export function prepare(dir:string,pkg:string,round:string,range?:string,answered=new Set<string>()) {
   const root=openPath(dir);
   assertOpenSource(root);
   if (!HEX.test(pkg) || !PICK_ROUND.test(round)) throw new Error("--package-sha256 and --round are required");
@@ -84,7 +111,7 @@ export function prepare(dir:string,pkg:string,round:string,range?:string) {
   const [lo,hi]=(range??`0-${index.slices.length-1}`).split("-").map(Number);
   if (!Number.isInteger(lo) || !Number.isInteger(hi ?? lo)) throw new Error("--slices is N or N-M");
   const seen=new Set<string>(), within=(e:Slice)=>{ const n=Number(e.slice.replace(/^slice-/,"")); return n>=lo! && n<=(hi??lo)!; };
-  return index.slices.filter(within).map(e=>prepareSlice(root,e,round,pkg,seen));
+  return index.slices.filter(within).map(e=>prepareSlice(root,e,round,pkg,seen,answered));
 }
 
 async function store(t:Target,round:string,p:Prepared) {
@@ -102,7 +129,7 @@ async function store(t:Target,round:string,p:Prepared) {
     wrangler(["r2","object","get",key,"--file",back,...targetFlags(t)],opts);
     if (sha(readFileSync(back))!==p.sha256) throw new Error(`slice ${p.slice}: private readback failed`);
     const sql=join(tmp,"slice.sql");
-    const body=(existing?[]:p.statements).join("\n")+
+    const body=[...roundSql(round),...(existing?[]:p.statements)].join("\n")+
       `\nUPDATE pick_slices SET active=1 WHERE round=${lit(round)} AND slice=${p.slice} AND tar_sha256=${lit(p.sha256)};`;
     writeFileSync(sql,body,{mode:0o600});
     d1File(t,sql);
@@ -115,12 +142,30 @@ async function store(t:Target,round:string,p:Prepared) {
 
 async function main() {
   const {flags}=parseArgs(process.argv.slice(2)),t=target(flags);
+  const credit=flags.public===true?str(flags,"credit"):undefined;
+  if (credit!==undefined && !(credit in CREDITS)) throw new Error("--credit must be one of "+Object.keys(CREDITS).join(", "));
+  const supersede=typeof flags.supersede==="string"?flags.supersede:undefined;
+  if (supersede!==undefined && !PICK_ROUND.test(supersede)) throw new Error("bad --supersede");
+  // Lines the owner answered in any round stay his: they are not imported again.
+  const answered=new Set((d1Query<{line_id:string}>(t,`SELECT DISTINCT i.line_id FROM pick_answers a
+    JOIN pick_items i ON i.id=a.item_id WHERE a.owner=1`)[0] ?? []).map(r=>r.line_id));
   const round=str(flags,"round"), slices=prepare(str(flags,"bundle"),str(flags,"package-sha256"),round,
-    typeof flags.slices==="string"?flags.slices:undefined);
-  console.log({round,slices:slices.map(s=>s.slice),items:slices.reduce((n,s)=>n+s.items,0)});
+    typeof flags.slices==="string"?flags.slices:undefined,answered);
+  const sum=(f:(p:Prepared)=>number)=>slices.reduce((n,s)=>n+f(s),0);
+  console.log({round,slices:slices.map(s=>s.slice),items:sum(p=>p.items),skippedOwnerAnswered:sum(p=>p.skipped),
+    withScan:sum(p=>p.sources),public:credit??false,dashRule:flags["dash-rule"]===true,supersede:supersede??null});
+  if (credit && sum(p=>p.sources)<sum(p=>p.items)) throw new Error("--public needs a scan_url on every item");
   if (flags["dry-run"]===true) return;
   await budget(t,slices.reduce((n,s)=>n+s.statements.length*3,0));
   for (const p of slices) await store(t,round,p);
+  const after=[...roundSql(round,{...(credit?{public:credit as keyof typeof CREDITS}:{}),
+    ...(flags["dash-rule"]===true?{dashRule:true}:{})}),
+    ...(supersede?[`UPDATE pick_items SET active=0 WHERE round=${lit(supersede)}
+      AND NOT EXISTS (SELECT 1 FROM pick_answers a WHERE a.item_id=pick_items.id AND a.owner=1);`]:[])];
+  const tmp=mkdtempSync(join(tmpdir(),"pick-one-"));
+  try { writeFileSync(join(tmp,"round.sql"),after.join("\n"),{mode:0o600}); d1File(t,join(tmp,"round.sql")); }
+  finally { rmSync(tmp,{recursive:true}); }
+  console.log(d1Query(t,`SELECT round,public,dash_rule,credit_en FROM pick_rounds WHERE round IN (${lit(round)},${lit(supersede??round)})`)[0]);
 }
 if (process.argv[1] && resolve(process.argv[1])===resolve(import.meta.filename))
   main().catch(e=>{console.error("pick-one import failed:",e instanceof Error?e.message.slice(0,500):"error");process.exitCode=1;});
