@@ -242,3 +242,25 @@ it("serves type-the-line rounds on their own card: the typed line is cleaned and
   expect((await request(owner,api+mine+"/answer",{choice:"submit",fix:"בראשית ברא אלהים"})).status).toBe(200);
   expect(await (await request(owner,api+mine)).json()).toMatchObject({item:{kind:"type",answer:{choice:"submit",fix:"בראשית ברא אלהים"}}});
 });
+
+it("finds the open slice when most slices are done, past the first probes",async()=>{
+  const {owner,request}=await setup();
+  // Twelve more active slices, each with one line the owner already decided: probes find nothing there.
+  for (let slice=10;slice<22;slice++) {
+    const row=await env.DB.prepare("SELECT tar_sha256 t,tar_size n FROM pick_slices WHERE round='demo-round' AND slice=0").first<{t:string;n:number}>();
+    await env.DB.prepare(`INSERT INTO pick_slices(round,slice,tar_sha256,tar_size,package_sha256,items,active) VALUES ('demo-round',?,?,?,?,1,1)`)
+      .bind(slice,row!.t,row!.n,row!.t).run();
+    await env.DB.prepare(`INSERT INTO pick_items(id,round,slice,ord,line_id,crop_sha256,crop_offset,crop_size,reading_a,reading_gemini,diff,type,category,letter_pairs,source_url)
+      SELECT 'done-'||?1,round,?1,0,'line-d'||?1,crop_sha256,crop_offset,crop_size,reading_a,reading_gemini,diff,type,category,letter_pairs,source_url FROM pick_items WHERE id='demo-0'`)
+      .bind(slice).run();
+    await env.DB.prepare(`INSERT INTO pick_answers(item_id,reviewer_id,choice,note,answered_at,owner) SELECT 'done-'||?,reviewer_id,'A','','t',1 FROM review_owner_accounts`)
+      .bind(slice).run();
+  }
+  // Only slice 1's line is left open.
+  for (const id of ["demo-0","demo-1","demo-3"])
+    await env.DB.prepare(`INSERT INTO pick_answers(item_id,reviewer_id,choice,note,answered_at,owner) SELECT ?,reviewer_id,'A','','t',1 FROM review_owner_accounts`).bind(id).run();
+  for (let k=0;k<8;k++) {
+    await env.DB.prepare("DELETE FROM pick_leases").run();
+    expect(await ids(await request(owner,api+"next"))).toBe("demo-2");
+  }
+});
