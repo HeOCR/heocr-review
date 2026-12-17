@@ -7,12 +7,25 @@ export interface LineHints {
   expected:number; checkCount:boolean; sources:("extracted"|"proposal"|"projection")[];
   /** Owner-only context. These previously accepted boxes never enter the revision. */
   done?:Quad[];
-  reasons?:("cer"|"ref_order_unresolved"|"off_capture"|"edge_clip")[];
+  reasons?:("cer"|"ref_order_unresolved"|"off_capture"|"edge_clip"|null)[];
+  /** Complete-page packages: expected texts with no box yet (type what is written), and the package ids per line. */
+  missing?:string[];
+  refs?:string[];
+  item?:string;
+  /** The package's page size when the stored page was scaled down; exports scale answers back to it. */
+  sourcePx?:[number,number];
+  /** EXIF orientation of the package's raw pixels (3, 6 or 8) when the stored page was turned upright. */
+  orientation?:number;
   outside?:number;
   recapture?:boolean;
 }
 export interface LinePage extends Revision { id:string; width:number; height:number; hints?:LineHints }
 export const frame = (w:number,h:number):Quad => [[0,0],[w,0],[w,h],[0,h]];
+/** Unmirrored EXIF orientations (1, 3, 6, 8): a point in the raw w×h pixels to the upright image, and back. */
+export const uprightPoint = (o:number,w:number,h:number):(p:Point)=>Point =>
+  o===3?([x,y])=>[w-x,h-y]:o===6?([x,y])=>[h-y,x]:o===8?([x,y])=>[y,w-x]:p=>p;
+export const rawPoint = (o:number,w:number,h:number):(p:Point)=>Point =>
+  o===3?([x,y])=>[w-x,h-y]:o===6?([x,y])=>[y,h-x]:o===8?([x,y])=>[w-y,x]:p=>p;
 export const lineObject = (pin:string) => "complete-lines/v1/"+pin;
 export const isPin = (s:unknown):s is string => typeof s==="string" && /^[a-f0-9]{64}$/.test(s);
 

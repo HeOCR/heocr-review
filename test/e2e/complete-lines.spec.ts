@@ -113,3 +113,47 @@ for(const lang of ["he","en"]) test("complete a page in "+lang,async({page})=>{
   expect(drawn[2][1]/projection.height).toBeCloseTo(.61,2);
   await expect(page.locator(".lc-stage")).toHaveCount(0);
 });
+
+test("the owner places a page package's missing lines",async({page})=>{
+  await page.setViewportSize({width:360,height:900});
+  const id="b".repeat(64);
+  const initial={id,width:600,height:800,corners:frame(600,800),
+    hints:{expected:3,checkCount:true,sources:["extracted","proposal"],refs:["b1","h1"],item:"demo-own-1-00001",missing:["שורה חסרה","עוד שורה חסרה"]},
+    lines:[{source:0,text:"שורה קיימת",box:[[80,130],[490,130],[490,170],[80,170]]},{source:1,text:"הצעה",box:[[80,230],[490,230],[490,270],[80,270]]}]};
+  const png=await sharp({create:{width:600,height:800,channels:3,background:"white"}}).png().toBuffer();
+  let saved:Revision|undefined;
+  await page.route("**/api/config",async route=>{
+    const response=await route.fetch();
+    await route.fulfill({response,json:{...await response.json(),openContribution:true}});
+  });
+  await page.route("**/api/me",r=>r.fulfill({json:{reviewerId:"rv_00000002",isAdmin:true,hwOnly:false,termsCurrent:true,openConsentCurrent:true}}));
+  await page.route("**/api/batches",r=>r.fulfill({json:{batches:[]}}));
+  await page.route("**/api/hw-rating",r=>r.fulfill({json:{sessions:[]}}));
+  await page.route("**/api/public-tasks",r=>r.fulfill({json:{tasks:[],publicPages:0,privatePages:1}}));
+  await page.route("**/api/complete-lines/owner/next",r=>r.fulfill({json:{page:saved?null:initial}}));
+  await page.route("**/api/complete-lines/owner/"+id+"/image",r=>r.fulfill({body:png,contentType:"image/png"}));
+  await page.route("**/api/complete-lines/owner/"+id+"/answer",r=>{saved=r.request().postDataJSON();return r.fulfill({json:{ok:true}});});
+  await page.goto("/app/?lang=he#task/lines/owner");
+  const field=page.locator(".lc-input textarea"),missing=page.locator(".lc-missing button");
+  await expect(missing).toHaveText(["שורה חסרה","עוד שורה חסרה"]);
+  // An existing box keeps its text.
+  await missing.first().click();
+  await expect(field).toHaveValue("שורה קיימת");
+  await expect(page.locator(".lc-status")).toContainText("הוספת שורה");
+  await page.getByRole("button",{name:"הוספת שורה",exact:true}).click();
+  const box=(await page.locator(".lc-stage canvas").boundingBox())!;
+  const cdp=await page.context().newCDPSession(page);
+  for(const [type,u,v] of [["touchStart",.14,.5],["touchMove",.8,.56],["touchEnd",.8,.56]] as const)
+    await cdp.send("Input.dispatchTouchEvent",{type,touchPoints:type==="touchEnd"?[]:[{x:box.x+box.width*u,y:box.y+box.height*v}]});
+  await cdp.detach();
+  await missing.first().click();
+  await expect(field).toHaveValue("שורה חסרה");
+  await expect(missing.first()).toHaveAttribute("aria-pressed","true");
+  await field.fill("שורה חסרה, כפי שנכתבה");
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  await page.screenshot({path:"test-results/complete-page-missing.png",fullPage:true});
+  await page.getByRole("checkbox").check();
+  await page.getByRole("button",{name:"שמירה והמשך",exact:true}).click();
+  await expect.poll(()=>saved?.lines.length).toBe(3);
+  expect(saved!.lines.map(l=>[l.source,l.text])).toEqual([[0,"שורה קיימת"],[1,"הצעה"],[null,"שורה חסרה, כפי שנכתבה"]]);
+});

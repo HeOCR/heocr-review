@@ -542,6 +542,9 @@ main.doc:has(.line-completion) { max-width: 1280px; padding-block-start: 16px; }
 .lc-list { display: grid; gap: 4px; overflow: auto; max-height: 43vh; }
 .rv .lc-list .act { display: block; text-align: start; overflow-wrap: anywhere; font-weight: 500; }
 .lc-help, .lc-status { font-size: .93rem; margin: 0; }
+.lc-missing { display: grid; gap: 4px; margin-block: 6px; }
+.rv .lc-missing .act { display: block; text-align: start; overflow-wrap: anywhere; font-weight: 500; border-style: dashed; }
+.rv .lc-missing .act[aria-pressed="true"] { opacity: .6; border-style: solid; }
 .lc-status:empty { display: none; }
 @media (max-width: 740px) {
   .lc-work { grid-template-columns: minmax(0,1fr); gap: 8px; }
