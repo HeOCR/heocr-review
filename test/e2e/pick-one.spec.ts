@@ -56,3 +56,26 @@ for (const lang of ["he","en"]) test("owner picks readings in "+lang,async({page
   expect(Object.fromEntries(answers)).toEqual({"demo-00001":{choice:"Gemini",note:"note"},
     "demo-00002":{choice:"neither",note:""},"demo-00003":{choice:"neither",note:""}});
 });
+
+test("the note field is readable in every theme",async({page})=>{
+  const item={id:"demo-00001",a:"אבג",gemini:"אבד",diff:[["replace",2,3,2,3]],type:"letters",category:"letter_pair",letterPairs:[],
+    slice:0,slices:1,sliceDone:0,sliceTotal:1,done:0,total:1};
+  await page.route("**/api/config",async route=>{
+    const response=await route.fetch();
+    await route.fulfill({response,json:{...await response.json(),openContribution:true}});
+  });
+  await page.route("**/api/me",r=>r.fulfill({json:{reviewerId:"rv_00000002",isAdmin:true,termsCurrent:true,openConsentCurrent:true}}));
+  await page.route("**/api/pick-one/demo-round/next",r=>r.fulfill({json:{item}}));
+  await page.route("**/api/pick-one/demo-round/*/crop",r=>r.fulfill({status:404}));
+  const colours=()=>page.locator(".po-note").evaluate(el=>{const s=getComputedStyle(el);return [s.backgroundColor,s.color];});
+  // A light page on a dark system: the case that drew a dark grey field under dark text.
+  await page.emulateMedia({colorScheme:"dark"});
+  await page.goto("/app/?lang=en#task/pick/demo-round");
+  await expect(page.locator(".po-note")).toBeVisible();
+  await page.evaluate(()=>document.documentElement.setAttribute("data-theme","light"));
+  expect(await colours()).toEqual(["rgb(255, 255, 255)","rgb(12, 18, 34)"]);
+  await page.evaluate(()=>document.documentElement.removeAttribute("data-theme"));
+  expect(await colours()).toEqual(["rgb(20, 20, 20)","rgb(236, 235, 232)"]);
+  await page.emulateMedia({colorScheme:"light"});
+  expect(await colours()).toEqual(["rgb(255, 255, 255)","rgb(12, 18, 34)"]);
+});
