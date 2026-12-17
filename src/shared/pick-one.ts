@@ -7,6 +7,8 @@ export const PICK_ROUND = /^(?!public$)[a-z0-9][a-z0-9-]{2,63}$/;
 export const PICK_BATCH = 25;
 /** A batch nobody touches for this long goes back to the pool. Each request renews it. */
 export const PICK_LEASE_MS = 20*60*1000;
+/** Volunteers see open lines counted up to this many ("1,000+"): an exact count would read every line on each request. */
+export const PICK_COUNT_CAP = 1000;
 /** Public items link to their scan; only archive.org pages are accepted. */
 export const PICK_SOURCE = /^https:\/\/archive\.org\/(?:download|details)\/[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._%()-]+)*$/;
 export const PICK_ITEM = /^[A-Za-z0-9][A-Za-z0-9._-]{2,79}$/;
@@ -25,7 +27,7 @@ export interface PickItem {
   slice: number;
   /** Lines left in this reviewer's batch, this one included. */
   batchLeft: number;
-  /** Lines nobody has answered or holds. */
+  /** Lines nobody has answered or holds; for volunteers at most PICK_COUNT_CAP+1, meaning "more than the cap". */
   open: number;
   /** Owner only: lines decided in the round, by anyone, and the round's size. */
   done?: number;
