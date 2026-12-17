@@ -297,7 +297,13 @@ function editor(root:HTMLElement,heading:HTMLElement,page:LinePage,image:HTMLIma
       const n=page.hints.expected;
       const done=page.hints.done;
       const outside=page.hints.outside??0;
-      count.textContent=done?tr(
+      // Whole-page tasks with lines already in training: no dashed suggestions, only green boxes to leave alone.
+      const suggested=page.hints.sources.some(s=>s!=="extracted");
+      count.textContent=done && !suggested?tr(
+        "צפי של עוד "+n+" שורות. "+done.length+" שורות שכבר במאגר האימון מסומנות בירוק: אל תסמנו אותן שוב.",
+        "Expected "+n+" more lines. "+done.length+" lines already in training have green outlines: don't mark them again."
+      )+(outside?tr(" מחוץ לצילום "+outside+" שורות נוספות."," Another "+outside+" lines fall outside the photo."):""):
+        done?tr(
         "לבדיקה "+n+" שורות מקווקוות. בירוק "+done.length+" שורות שכבר אושרו. בדקו את שני קצות השורה. הסירו שורה שאינה קריאה במלואה.",
         "Review "+n+" dashed lines. "+done.length+" accepted lines have solid green outlines. Check both ends. Remove any line you cannot read in full."
       )+(outside?tr(" מחוץ לצילום "+outside+" שורות נוספות."," Another "+outside+" lines fall outside the photo."):""):
