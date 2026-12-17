@@ -1,6 +1,9 @@
 /**
- * The owner's pick-one answers for one round as JSON lines: item_id, line_id, crop_sha256, choice, note, answered_at.
- * Private: no endpoint serves this. Refuses to overwrite an existing file.
+ * Pick-one answers for one round as JSON lines, one per answer: item_id, line_id, crop_sha256, choice, note, answered_at,
+ * source ("owner" or "public"), votes (public votes on the item), status of the item ("owner", "public" when two
+ * public votes agree, "disputed", "open") and, for public answers, consent_version and licence (CC0-1.0).
+ * Reviewer ids are never exported; votes from dropped raters are left out. Private: no endpoint serves this.
+ * Refuses to overwrite an existing file.
  * npx tsx scripts/export-pick-one.ts --round ROUND --out NEW_FILE [--target production --yes-production]
  */
 import {existsSync,writeFileSync} from "node:fs";
@@ -8,9 +11,11 @@ import {resolve} from "node:path";
 import {PICK_ROUND} from "../src/shared/pick-one";
 import {parseArgs,str,target} from "./lib/args";
 import {lit} from "./lib/sql";
+import {exportSql} from "./lib/pick-export";
 import {d1Query} from "./lib/wrangler";
 
-interface Row {item_id:string; line_id:string; crop_sha256:string; choice:string; note:string; answered_at:string}
+interface Row {item_id:string; line_id:string; crop_sha256:string; choice:string; note:string; answered_at:string;
+  source:"owner"|"public"; votes:number; status:string; consent_version:string|null; licence:string|null}
 
 function main() {
   const {flags}=parseArgs(process.argv.slice(2)),t=target(flags);
@@ -19,13 +24,12 @@ function main() {
   if (existsSync(out)) throw new Error("--out exists; choose a new file");
   const slices=d1Query<{slice:number}>(t,`SELECT slice FROM pick_slices WHERE round=${lit(round)} ORDER BY slice`)[0] ?? [];
   const rows:Row[]=[];
-  for (const {slice} of slices) rows.push(...(d1Query<Row>(t,`SELECT a.item_id,i.line_id,i.crop_sha256,a.choice,a.note,a.answered_at
-    FROM pick_answers a JOIN pick_items i ON i.id=a.item_id
-    WHERE i.round=${lit(round)} AND i.slice=${slice}
-    AND a.reviewer_id IN (SELECT reviewer_id FROM review_owner_accounts) ORDER BY i.ord`)[0] ?? []));
+  for (const {slice} of slices) rows.push(...(d1Query<Row>(t,exportSql(round,slice))[0] ?? []));
   writeFileSync(out,rows.map(r=>JSON.stringify(r)).join("\n")+(rows.length?"\n":""),{mode:0o600,flag:"wx"});
-  const by=Object.fromEntries(["A","Gemini","neither"].map(c=>[c,rows.filter(r=>r.choice===c).length]));
-  console.log({round,answers:rows.length,...by,out});
+  const count=(f:(r:Row)=>boolean)=>rows.filter(f).length;
+  const items=(s:string)=>new Set(rows.filter(r=>r.status===s).map(r=>r.item_id)).size;
+  console.log({round,answers:rows.length,owner:count(r=>r.source==="owner"),public:count(r=>r.source==="public"),
+    items:{owner:items("owner"),public:items("public"),disputed:items("disputed"),open:items("open")},out});
 }
 if (process.argv[1] && resolve(process.argv[1])===resolve(import.meta.filename)) {
   try { main(); } catch(e) { console.error("pick-one export failed:",e instanceof Error?e.message:"error"); process.exitCode=1; }

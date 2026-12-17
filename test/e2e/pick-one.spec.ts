@@ -35,6 +35,9 @@ for (const lang of ["he","en"]) test("owner picks readings in "+lang,async({page
   });
   await page.goto("/app/?lang="+lang+"#tasks");
   await page.locator('a[href="#task/pick/demo-round"]').click();
+  // His default queue is disputes and kept slices; "all lines" walks the package in order.
+  await expect(page.locator(".po-progress")).toContainText(mobile?"בתור":"in the queue");
+  await page.getByRole("button",{name:mobile?"כל השורות לפי הסדר":"All lines in order"}).click();
   await expect(page.locator(".po-reading mark")).toHaveText(["ג","ד"]);
   await expect(page.locator(".po-progress")).toContainText(mobile?"חלק 1 מתוך 2":"Slice 1 of 2");
   await expect(page.locator(".po-crop")).toBeVisible();
@@ -78,4 +81,50 @@ test("the note field is readable in every theme",async({page})=>{
   expect(await colours()).toEqual(["rgb(20, 20, 20)","rgb(236, 235, 232)"]);
   await page.emulateMedia({colorScheme:"light"});
   expect(await colours()).toEqual(["rgb(255, 255, 255)","rgb(12, 18, 34)"]);
+});
+
+for (const lang of ["he","en"]) test("a volunteer picks readings in "+lang,async({page})=>{
+  const mobile=lang==="he";
+  await page.setViewportSize({width:mobile?360:1150,height:860});
+  const scan="https://archive.org/download/demo00book/demo00book.pdf";
+  const png=await sharp(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="900" height="60"><rect width="900" height="60" fill="#fff"/>'+
+    '<path d="M40 30h700" stroke="#222" stroke-width="9"/></svg>')).png().toBuffer();
+  const item=(n:number,left:number)=>({id:"pby-0000"+n,a:"בית־ספר",gemini:"בית-ספר",diff:[["replace",3,4,3,4]],type:"letters",category:"dash",
+    letterPairs:[],slice:0,slices:0,sliceDone:0,sliceTotal:0,done:0,total:0,left,dashRule:true,sourceUrl:scan,
+    credit:{he:"פרויקט בן־יהודה",en:"Project Ben-Yehuda"}});
+  const queue=[item(1,3),item(2,2),item(3,1)],answers:Array<[string,unknown]>=[];
+  await page.route("**/api/config",async route=>{
+    const response=await route.fetch();
+    await route.fulfill({response,json:{...await response.json(),openContribution:true}});
+  });
+  await page.route("**/api/me",r=>r.fulfill({json:{reviewerId:"rv_00000009",isAdmin:false,hwOnly:true,termsCurrent:true,openConsentCurrent:true}}));
+  await page.route("**/api/public-tasks",r=>r.fulfill({json:{tasks:[],pickLines:3}}));
+  await page.route("**/api/pick-one/public/**",r=>{
+    const path=new URL(r.request().url()).pathname.split("/").slice(4);
+    if (path[0]==="next") return r.fulfill({json:{item:queue[0]??null}});
+    if (path[1]==="crop") return r.fulfill({body:png,contentType:"image/png"});
+    answers.push([path[0]!,r.request().postDataJSON()]);
+    queue.shift();
+    // Two others settled the second line meanwhile: the page moves on.
+    return path[0]==="pby-00002" ? r.fulfill({status:409,json:{error:"already_settled"}}) : r.fulfill({json:{ok:true}});
+  });
+  await page.goto("/app/?lang="+lang+"#tasks");
+  await page.locator('a[href="#task/pick/public"]').click();
+  await expect(page.locator(".po-rule")).toContainText(mobile?"מקף":"dash or maqaf");
+  const link=page.locator(".po-credit a");
+  await expect(link).toHaveAttribute("href",scan);
+  await expect(page.locator(".po-credit")).toContainText(mobile?"פרויקט בן־יהודה":"Project Ben-Yehuda");
+  await expect(page.locator(".po-progress")).toContainText(mobile?"3 שורות פתוחות":"3 lines open");
+  await expect(page.locator(".po-keep, .po-back, .po-modes")).toHaveCount(0);
+  await page.screenshot({path:`test-results/pick-one-public-${lang}.png`});
+  await page.getByRole("button",{name:"2 · Gemini"}).click();
+  await expect(page.locator(".po-meta")).toContainText("pby-00002");
+  await page.keyboard.press("1");
+  await expect(page.locator(".po-meta")).toContainText("pby-00003");
+  await page.locator(".po-note").fill("smudge");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("3");
+  await expect(page.getByText(mobile?"כל השורות הושלמו.":"All lines are done.")).toBeVisible();
+  expect(answers).toEqual([["pby-00001",{choice:"Gemini",note:""}],["pby-00002",{choice:"A",note:""}],
+    ["pby-00003",{choice:"neither",note:"smudge"}]]);
 });

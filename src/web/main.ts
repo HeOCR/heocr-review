@@ -359,9 +359,11 @@ async function route(): Promise<void> {
       dispose=view.dispose;
       return;
     }
-    const pick=/^task\/pick\/([a-z0-9][a-z0-9-]{2,63})$/.exec(hash);
+    const pick=/^task\/pick\/([a-z0-9][a-z0-9-]{2,63})(?:\?mode=all)?$/.exec(hash);
     if (pick) {
-      const view=pickOneView(pick[1]!,signedOut);
+      // "public" is the volunteers' stream under the CC0 consent; any other round is the owner's queue.
+      if (pick[1]==="public" && !me.openConsentCurrent) return show("doc",openConsentView());
+      const view=pickOneView(pick[1]==="public"?{kind:"public"}:{kind:"owner",round:pick[1]!},signedOut);
       show("doc",view.el);
       dispose=view.dispose;
       return;

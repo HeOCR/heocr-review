@@ -31,12 +31,12 @@ export function hubCard(href:string,name:string,ic:IconName,left:number|null,est
 }
 
 type Round={id:string;kind:TaskKind;n:number};
-type Catalogue={tasks:TaskSummary[];rounds?:Round[];ratingItems?:number;plenaryLines?:number;publicPages?:number;privatePages?:number;pickRounds?:{round:string;n:number}[]};
+type Catalogue={tasks:TaskSummary[];rounds?:Round[];ratingItems?:number;plenaryLines?:number;publicPages?:number;privatePages?:number;pickRounds?:{round:string;n:number}[];pickLines?:number};
 export function publicTaskList(me?:MeResponse|null) {
   const root=h("div",{class:"stream-list","aria-live":"polite"},t("loading"));
   async function load() {
     try {
-      const {tasks,rounds,ratingItems,plenaryLines,publicPages,privatePages,pickRounds}=await get<Catalogue>(api);
+      const {tasks,rounds,ratingItems,plenaryLines,publicPages,privatePages,pickRounds,pickLines}=await get<Catalogue>(api);
       const links=TASK_KINDS.flatMap<HTMLElement>(kind => {
         const entry=tasks.find(item => item.kind===kind);
         if (!entry?.queued) return [];
@@ -55,7 +55,9 @@ export function publicTaskList(me?:MeResponse|null) {
         Math.ceil(minutes.correct*Math.min(plenaryLines,TASK_SET)/TASK_SET)));
       if (publicPages) links.unshift(hubCard("#task/lines",linesTitle(false),"add-line",publicPages,8));
       if (privatePages) links.unshift(hubCard("#task/lines/owner",linesTitle(true),"add-line",privatePages,8));
-      // Owner-only; the server returns these rounds to no other account. About two seconds per line.
+      // Public lines: about three seconds each for a volunteer reading the short rule. Never sent to the owner.
+      if (pickLines) links.push(hubCard("#task/pick/public",pickTitle(false),"exact",pickLines,Math.ceil(Math.min(pickLines,TASK_SET)*3/60)));
+      // Owner-only: his queue of disputes and kept slices. About two seconds per line.
       for (const {round,n} of [...(pickRounds??[])].reverse())
         links.unshift(hubCard("#task/pick/"+round,pickTitle()+" · "+round,"exact",n,Math.ceil(Math.min(n,1000)*2/60)));
       mount(root,...links);

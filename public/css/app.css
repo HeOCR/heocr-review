@@ -694,6 +694,12 @@ button.hub-card { text-align: start; cursor: pointer; font: inherit; }
 .po-note { width: 100%; box-sizing: border-box; font: inherit; font-size: max(16px, 1rem); padding: 8px;
   background: var(--bg); color: var(--text); border: 1px solid var(--control-line); border-radius: 5px; resize: vertical; }
 .po-status:empty { display: none; }
+.po-intro, .po-modes { margin: 0; }
+.po-modes .link { background: none; border: 0; padding: 0; font: inherit; color: var(--accent); text-decoration: underline; cursor: pointer; }
+.po-rule { margin: 0; padding: 6px 10px; border-inline-start: 3px solid var(--accent); background: var(--accent-soft); border-radius: 4px; }
+.po-credit, .po-votes { margin: 0; color: var(--muted); font-size: .85rem; }
+.po-credit a { color: inherit; }
+.po-votes.po-disputed { color: var(--text); font-weight: 600; }
 .po-foot { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
 
 /* Native form controls follow the theme the page shows, not only the system setting.

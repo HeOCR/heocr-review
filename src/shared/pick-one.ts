@@ -2,7 +2,12 @@
 export const PICK_CHOICES = ["A","Gemini","neither"] as const;
 export type PickChoice = typeof PICK_CHOICES[number];
 export const PICK_NOTE_MAX = 1000;
-export const PICK_ROUND = /^[a-z0-9][a-z0-9-]{2,63}$/;
+export const PICK_ROUND = /^(?!public$)[a-z0-9][a-z0-9-]{2,63}$/;
+/** Votes that settle a public item when they agree. */
+export const PICK_QUORUM = 2;
+/** Public items link to their scan; only archive.org pages are accepted. */
+export const PICK_SOURCE = /^https:\/\/archive\.org\/(?:download|details)\/[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._%()-]+)*$/;
+export type PickMode = "queue" | "all";
 export const PICK_ITEM = /^[A-Za-z0-9][A-Za-z0-9._-]{2,79}$/;
 
 /** `[op, aStart, aEnd, gStart, gEnd]`, code-point offsets, end-exclusive. */
@@ -23,6 +28,17 @@ export interface PickItem {
   done: number;
   total: number;
   answer?: {choice: PickChoice; note: string};
+  /** Public items: who to credit and the scan page. */
+  credit?: {he: string; en: string};
+  sourceUrl?: string;
+  /** Show the dash rule: if the readings differ only in a dash or maqaf, Gemini's dash is right. */
+  dashRule?: boolean;
+  /** Owner view: public votes so far, the slice's keep flag, and why the item is in the queue. */
+  votes?: PickChoice[];
+  kept?: boolean;
+  disputed?: boolean;
+  /** Public view: lines still open to this volunteer. */
+  left?: number;
 }
 
 export function pickObject(tarSha256: string) {
