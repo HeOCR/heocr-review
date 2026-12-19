@@ -69,7 +69,7 @@ export function pickOneView(scope:PickScope,signedOut:()=>void):ReviewScreen {
     if(item.dashRule) parts.push(h("p",{class:"po-rule"},
       tr("אם ההבדל היחיד הוא מקף או קו מפריד, בחרו ב־Gemini.","If the only difference is a dash or maqaf, choose Gemini.")));
     if(item.credit && item.sourceUrl) parts.push(h("p",{class:"po-credit"},tr("מקור: ","Source: ")+(lang()==="he"?item.credit.he:item.credit.en)+" · ",
-      h("a",{href:item.sourceUrl,target:"_blank",rel:"noopener noreferrer"},tr("הסריקה ב־archive.org","the scan on archive.org"))));
+      h("a",{href:item.sourceUrl,target:"_blank",rel:"noopener noreferrer"},item.sourceUrl.startsWith("https://commons.wikimedia.org/")?tr("דף הקובץ ב־Wikimedia Commons","the file page on Wikimedia Commons"):tr("הסריקה ב־archive.org","the scan on archive.org"))));
     return parts;
   }
 

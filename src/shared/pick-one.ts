@@ -22,8 +22,8 @@ export const PICK_BATCH = 25;
 export const PICK_LEASE_MS = 20*60*1000;
 /** Volunteers see open lines counted up to this many ("1,000+"): an exact count would read every line on each request. */
 export const PICK_COUNT_CAP = 1000;
-/** Public items link to their scan; only archive.org pages are accepted. */
-export const PICK_SOURCE = /^https:\/\/archive\.org\/(?:download|details)\/[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._%()-]+)*$/;
+/** Public items link to their scan; only archive.org pages and Wikimedia Commons file pages are accepted. */
+export const PICK_SOURCE = /^https:\/\/(?:archive\.org\/(?:download|details)\/[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._%()-]+)*|commons\.wikimedia\.org\/wiki\/File:[A-Za-z0-9._%()',!~+:-]+)$/;
 export const PICK_ITEM = /^[A-Za-z0-9][A-Za-z0-9._-]{2,79}$/;
 
 /** `[op, aStart, aEnd, gStart, gEnd]`, code-point offsets, end-exclusive. */
