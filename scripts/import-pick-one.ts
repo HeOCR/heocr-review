@@ -3,7 +3,7 @@
  * TRAIN_CAPTURE_MEDIA (one object per slice, range-read by the Worker) and activate its items.
  * Lines the owner has already answered in any round are skipped, so his answers stay his. So are lines live in another
  * active round (other than the one superseded): no line is ever offered twice.
- * --public --credit pby opens the round to volunteers (each item needs an archive.org scan_url); --dash-rule shows the
+ * --public --credit pby opens the round to volunteers (each item needs an archive.org or Wikimedia Commons scan_url; --credit commons for Commons); --dash-rule shows the
  * dash/maqaf rule; --supersede OLD_ROUND retires OLD_ROUND's items the owner has not answered once the new round is active.
  * --confirm imports a confirm-mark round: each item has one reading (display_gemini equal to display_a), choices
  * correct/wrong/unsure, and diff spans that cover only the uncertain marks. --type imports a type-the-line round: the
@@ -52,7 +52,7 @@ interface Slice {slice:string; tar:string; sha256:string; size:number; items:num
 export interface Prepared {slice:number; tar:string; sha256:string; size:number; statements:string[]; items:number; skipped:number; live:number; sources:number}
 
 /** Who public items credit. The scan link comes from each item. */
-export const CREDITS={pby:{he:"פרויקט בן־יהודה",en:"Project Ben-Yehuda"}} as const;
+export const CREDITS={pby:{he:"פרויקט בן־יהודה",en:"Project Ben-Yehuda"},commons:{he:"ויקישיתוף (Wikimedia Commons)",en:"Wikimedia Commons"}} as const;
 export interface RoundSettings {public?:keyof typeof CREDITS; dashRule?:boolean; kind?:PickKind}
 
 /** The round's row: always present (the Worker joins on it, kind included); public and the dash rule only when asked. */
@@ -64,7 +64,7 @@ export function roundSql(round:string,set:RoundSettings={}) {
       ...(set.dashRule!==undefined?[`dash_rule=${set.dashRule?1:0}`]:[])].join(",")} WHERE round=${lit(round)};`]:[])];
 }
 
-/** The archive.org scan an item came from, or null. Anything else is refused. */
+/** The archive.org or Wikimedia Commons scan an item came from, or null. Anything else is refused. */
 export function sourceUrl(it:{scan_url?:unknown},id:string) {
   if (it.scan_url===undefined || it.scan_url===null) return null;
   if (typeof it.scan_url!=="string" || it.scan_url.length>500 || !PICK_SOURCE.test(it.scan_url)) throw new Error("bad scan_url for "+id);

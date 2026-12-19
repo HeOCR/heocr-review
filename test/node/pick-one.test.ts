@@ -3,7 +3,7 @@ import {mkdtempSync,realpathSync,rmSync,writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {expect,it} from "vitest";
-import {prepare,roundSql,tarEntries} from "../../scripts/import-pick-one";
+import {prepare,roundSql,sourceUrl,tarEntries} from "../../scripts/import-pick-one";
 import {sourceSql} from "../../scripts/pick-one-round";
 import {cleanTyped,markOptions,marked,validConfirm,validSpans,validTyped} from "../../src/shared/pick-one";
 
@@ -99,6 +99,13 @@ it("stores each item's archive.org scan, skips lines the owner answered, and wri
   expect(roundSql("demo-round")).toEqual(["INSERT OR IGNORE INTO pick_rounds(round,kind) VALUES ('demo-round','pick');"]);
   expect(roundSql("demo-round",{public:"pby",dashRule:true})[1]).toBe(
     "UPDATE pick_rounds SET credit_he='פרויקט בן־יהודה',credit_en='Project Ben-Yehuda',public=1,dash_rule=1 WHERE round='demo-round';");
+});
+
+it("accepts Wikimedia Commons file pages as public sources and credits them",()=>{
+  expect(sourceUrl({scan_url:"https://commons.wikimedia.org/wiki/File:A_letter_from_Chaim_Berlin_to_Aryeh_Levin._1910.jpg"},"x")).toMatch(/commons/);
+  for (const bad of ["http://commons.wikimedia.org/wiki/File:A.jpg","https://commons.wikimedia.org/w/index.php?title=File:A.jpg","https://commons.wikimedia.org/wiki/File:a.jpg#x","https://evil.example/wiki/File:A.jpg"])
+    expect(()=>sourceUrl({scan_url:bad},"x")).toThrow();
+  expect(roundSql("r",{public:"commons"})[1]).toContain("credit_en='Wikimedia Commons'");
 });
 
 it("accepts confirm-mark packages only with one reading, mark-only spans and the confirm choices",()=>{
