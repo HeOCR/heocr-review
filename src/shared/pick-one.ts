@@ -4,9 +4,15 @@ export const PICK_CHOICES = ["A","Gemini","neither"] as const;
 export const CONFIRM_CHOICES = ["correct","wrong","unsure"] as const;
 /** Type-the-line rounds: the crop and the best reading, prefilled; the person types the whole line. */
 export const TYPE_CHOICES = ["submit","unreadable","not_one_line"] as const;
-export type PickKind = "pick"|"confirm"|"type";
-export const PICK_KINDS: readonly PickKind[] = ["pick","confirm","type"];
-export type PickChoice = typeof PICK_CHOICES[number] | typeof CONFIRM_CHOICES[number] | typeof TYPE_CHOICES[number];
+/** Pick 1 of 4: one of 3-4 candidate readings (o1..o4), none of them, or can't tell. Several people answer each item. */
+export const CHOOSE_CHOICES = ["o1","o2","o3","o4","neither","unsure"] as const;
+/** Answers that close a "choose" item: 3 per item, and up to 30 for a known-answer item (which tests the volunteers). */
+export const CHOOSE_ANSWERS = 3;
+export const CHOOSE_GOLD_ANSWERS = 30;
+export const CHOOSE_CANDIDATE_MAX = 60;
+export type PickKind = "pick"|"confirm"|"type"|"choose";
+export const PICK_KINDS: readonly PickKind[] = ["pick","confirm","type","choose"];
+export type PickChoice = typeof PICK_CHOICES[number] | typeof CONFIRM_CHOICES[number] | typeof TYPE_CHOICES[number] | typeof CHOOSE_CHOICES[number];
 /** Niqqud and Hebrew marks offered under the typing field: phone keyboards rarely have them. */
 export const NIQQUD_KEYS = ["\u05B0","\u05B1","\u05B2","\u05B3","\u05B4","\u05B5","\u05B6","\u05B7","\u05B8","\u05B9","\u05BB",
   "\u05BC","\u05C1","\u05C2","\u05BF","\u05BE","\u05F3","\u05F4"] as const;
@@ -48,7 +54,10 @@ export interface PickItem {
   answer?: {choice: PickChoice; note: string; fix?: string};
   /** "confirm": one reading (a, the same as gemini) whose diff spans are the uncertain marks.
    *  "type": a, the same as gemini, is the best reading, prefilled for typing; diff spans (if any) are its doubtful parts. */
-  kind?: "confirm"|"type";
+  kind?: "confirm"|"type"|"choose";
+  /** "choose": the 3-4 candidates, shown as they are, and the line they sit in (optional). The known answer never leaves the server. */
+  candidates?: string[];
+  context?: string;
   /** Public items: who to credit and the scan page. */
   credit?: {he: string; en: string};
   sourceUrl?: string;
@@ -62,7 +71,14 @@ export function pickObject(tarSha256: string) {
 
 export function isChoice(value: unknown, kind: PickKind="pick"): value is PickChoice {
   return typeof value==="string" &&
-    ((kind==="confirm"?CONFIRM_CHOICES:kind==="type"?TYPE_CHOICES:PICK_CHOICES) as readonly string[]).includes(value);
+    ((kind==="confirm"?CONFIRM_CHOICES:kind==="type"?TYPE_CHOICES:kind==="choose"?CHOOSE_CHOICES:PICK_CHOICES) as readonly string[]).includes(value);
+}
+
+/** 3-4 distinct NFC candidate strings, each 1-60 code points, none with line breaks. */
+export function validCandidates(value: unknown): value is string[] {
+  return Array.isArray(value) && value.length>=3 && value.length<=4 &&
+    value.every(c=>typeof c==="string" && c===c.normalize("NFC") && c.trim()===c && !/[\r\n]/.test(c) &&
+      [...c].length>=1 && [...c].length<=CHOOSE_CANDIDATE_MAX) && new Set(value).size===value.length;
 }
 
 /** A typed line as stored: NFC (niqqud in canonical order), no invisible direction marks, one line, single spaces. */

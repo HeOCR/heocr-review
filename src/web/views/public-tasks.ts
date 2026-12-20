@@ -35,12 +35,12 @@ export function hubCard(href:string,name:string,ic:IconName,left:number|null,est
 
 type Round={id:string;kind:TaskKind;n:number};
 type Catalogue={tasks:TaskSummary[];rounds?:Round[];ratingItems?:number;plenaryLines?:number;publicPages?:number;privatePages?:number;pickRounds?:{round:string;n:number}[];pickLines?:number;
-  confirmLines?:number;typeLines?:number};
+  confirmLines?:number;typeLines?:number;chooseLines?:number};
 export function publicTaskList(me?:MeResponse|null) {
   const root=h("div",{class:"stream-list","aria-live":"polite"},t("loading"));
   async function load() {
     try {
-      const {tasks,rounds,ratingItems,plenaryLines,publicPages,privatePages,pickRounds,pickLines,confirmLines,typeLines}=await get<Catalogue>(api);
+      const {tasks,rounds,ratingItems,plenaryLines,publicPages,privatePages,pickRounds,pickLines,confirmLines,typeLines,chooseLines}=await get<Catalogue>(api);
       const links=TASK_KINDS.flatMap<HTMLElement>(kind => {
         const entry=tasks.find(item => item.kind===kind);
         if (!entry?.queued) return [];
@@ -66,6 +66,9 @@ export function publicTaskList(me?:MeResponse|null) {
         Math.ceil(Math.min(confirmLines,PICK_BATCH)*4/60),true));
       if (typeLines) links.push(hubCard("#task/type/public",kindTitle("type"),"edit",typeLines,
         Math.ceil(Math.min(typeLines,PICK_BATCH)*30/60),true));
+      // About five seconds an item; three people answer each.
+      if (chooseLines) links.push(hubCard("#task/choose/public",kindTitle("choose"),"exact",chooseLines,
+        Math.ceil(Math.min(chooseLines,PICK_BATCH)*5/60),true));
       // Owner-only: a card per round, taking batches from the same pool. About two seconds a line.
       for (const {round,n} of [...(pickRounds??[])].reverse())
         links.unshift(hubCard("#task/pick/"+round,pickTitle()+" · "+round,"exact",n,Math.ceil(Math.min(n,PICK_BATCH)*2/60)));

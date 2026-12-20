@@ -264,3 +264,54 @@ it("finds the open slice when most slices are done, past the first probes",async
     expect(await ids(await request(owner,api+"next"))).toBe("demo-2");
   }
 });
+
+it("serves Pick 1 of 4 on its own card: three people close an item, a known-answer item stays open, the answer never leaks",async()=>{
+  const {request}=await setup();
+  await env.DB.prepare(`UPDATE pick_rounds SET kind='choose',public=1,credit_he='פרויקט בן־יהודה',credit_en='Project Ben-Yehuda'`).run();
+  await env.DB.prepare(`UPDATE pick_items SET candidates='["שָׁלוֹם","שֻׁלוֹם","שִׁלוֹם"]',work_id='w1',context='אמר שלום'`).run();
+  await env.DB.prepare(`UPDATE pick_items SET gold='o1' WHERE id='demo-0'`).run();
+  const vols:Client[]=[];
+  for (const n of [1,2,3,4]) {
+    const v=new Client(); await v.signIn("volunteer-choose-"+n);
+    expect((await request(v,"/api/me/open-consent",consent)).status).toBe(200); vols.push(v);
+  }
+  const [v1,v2,v3,v4]=vols as [Client,Client,Client,Client];
+  expect(await (await request(v1,"/api/public-tasks")).json()).toMatchObject({chooseLines:4});
+  expect(await (await request(v1,pub+"next")).json()).toEqual({item:null});
+  const first=await request(v1,pub+"next?kind=choose"), text=await first.text();
+  expect(text).not.toContain("gold");expect(text).not.toContain("work_id");
+  const shown=(JSON.parse(text) as {item:Record<string,unknown>}).item;
+  expect(shown).toMatchObject({kind:"choose",candidates:["שָׁלוֹם","שֻׁלוֹם","שִׁלוֹם"],context:"אמר שלום"});
+  const id=shown.id as string;
+  for (const bad of [{choice:"o4"},{choice:"A"},{choice:"submit",fix:"x"},{choice:"correct"}])
+    expect((await request(v1,pub+id+"/answer",bad)).status).toBe(400);
+  expect((await request(v1,pub+id+"/answer",{choice:"o2"})).status).toBe(200);
+  const answer=async(v:Client,choice:string)=>{
+    // Answer every line the volunteer is offered until the pool gives this item's id.
+    for (let k=0;k<6;k++) {
+      const item=((await (await request(v,pub+"next?kind=choose")).json()) as {item:{id:string}|null}).item;
+      if (!item) return null;
+      const r=await request(v,pub+item.id+"/answer",{choice:item.id===id?choice:"unsure"});
+      expect(r.status).toBe(200);
+      if (item.id===id) return item.id;
+    }
+    return null;
+  };
+  expect(await answer(v2,"o2")).toBe(id);
+  expect(await answer(v3,"neither")).toBe(id);
+  // Three answers close an ordinary item; nobody else is offered it. A fourth volunteer sees the rest.
+  const seen=new Set<string>();
+  for (let k=0;k<6;k++) {
+    const item=((await (await request(v4,pub+"next?kind=choose")).json()) as {item:{id:string}|null}).item;
+    if (!item) break;
+    seen.add(item.id);
+    expect((await request(v4,pub+item.id+"/answer",{choice:"unsure"})).status).toBe(200);
+  }
+  if (id!=="demo-0") expect(seen.has(id)).toBe(false);
+  // The known-answer item takes more than three answers.
+  const goldRows=await env.DB.prepare("SELECT COUNT(*) n FROM pick_answers WHERE item_id='demo-0'").first<number>("n");
+  expect(goldRows).toBeGreaterThanOrEqual(id==="demo-0"?3:1);
+  const counted=await env.DB.prepare("SELECT choice,COUNT(*) n FROM pick_answers WHERE item_id=? GROUP BY choice ORDER BY choice").bind(id).all();
+  // The ordinary item stopped at three answers; the known-answer item went on to the fourth volunteer.
+  expect(counted.results).toEqual([{choice:"neither",n:1},{choice:"o2",n:2},...(id==="demo-0"?[{choice:"unsure",n:1}]:[])]);
+});

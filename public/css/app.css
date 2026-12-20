@@ -693,6 +693,9 @@ button.hub-card { text-align: start; cursor: pointer; font: inherit; }
 .po-choices { display: flex; flex-wrap: wrap; gap: 8px; }
 .po-choice { min-width: 7.5em; font-size: 1.05rem; }
 .po-choice.po-saved { outline: 2px solid var(--accent); }
+.po-candidates { display: grid; gap: 8px; }
+.po-candidate { font-size: 1.5rem; padding: 10px 14px; text-align: center; }
+.po-context { color: var(--muted, inherit); }
 .po-note { width: 100%; box-sizing: border-box; font: inherit; font-size: max(16px, 1rem); padding: 8px;
   background: var(--bg); color: var(--text); border: 1px solid var(--control-line); border-radius: 5px; resize: vertical; }
 .po-status:empty { display: none; }

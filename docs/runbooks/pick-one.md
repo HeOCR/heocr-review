@@ -23,6 +23,30 @@ A public round goes to volunteers at `/app/#task/pick/public`, as one more card 
 - A public line needs an `https://archive.org/` `scan_url` from the package. The page credits the round's source (for PBY rounds, Project Ben-Yehuda) and links to the scan.
 - When the round's `dash_rule` is on, the page shows the dash rule: if the readings differ only in a dash or maqaf, choose Gemini.
 
+## Pick 1 of 4 (kind `choose`)
+
+A public round of kind `choose` is its own task card (`#task/choose/public`, `?kind=choose`). The volunteer sees the crop, 3 or 4 candidate strings (the whole word for a niqqud question) and "None of these" / "Can't tell". The keys are 1-4, 5 and 6.
+
+- **Several answers per item.** An item closes after 3 answers from different people. A known-answer item (`gold`) stays open for up to 30 answers: it is how a volunteer's accuracy is measured. Nobody is shown an item they answered; the owner's answer counts as one of the three.
+- **Known answers.** About 10% of items carry `gold` (a 0-based candidate index or `"neither"`), only where the answer is certain. It is stored in `pick_items.gold` and never sent to a client.
+- **Items.** Each item in `slice-NN.jsonl` has `item_id`, `line_id`, `crop`, `crop_sha256`, `scan_url`, `type`, `category`, `letter_pairs`, `candidates`, `work_id`, and optionally `context` (the line, at most 2000 characters) and `gold`. There is no `choices`, `display_a`, `display_gemini` or `diff`.
+- **Never DEV/TEST works.** Import takes `--choose --exclude-works FILE` (one `work_id` per line, `#` comments; required even if the list is empty). An item from a listed work refuses the import. The list comes from eval's registry once it exists.
+
+```sh
+npx tsx scripts/import-pick-one.ts --bundle "$DIR" --package-sha256 "$INDEX_SHA" --round ROUND --choose \
+  --exclude-works EXCLUDED.txt --public --credit pby --dry-run
+```
+
+The dry run prints `knownAnswer`, the number of gold items; aim for about a tenth.
+
+Results are combined, not exported per answer:
+
+```sh
+npx tsx scripts/export-pick-choose.ts --round ROUND --out NEW_FILE [--min 0.9] --target production --yes-production
+```
+
+This runs a one-coin Dawid-Skene model (each rater's accuracy, set by the known-answer items, weights their answers; "Can't tell" counts for nothing) and writes one line per item: `item_id`, `line_id`, `work_id`, `crop_sha256`, `candidates`, `answer` (the winning candidate, or null for "none"), `probability`, `answers`, `decided` (probability at least `--min`) and `licence`. Known-answer items and reviewer ids are not exported.
+
 ## Owner use
 
 The owner's page `/app/#task/pick/ROUND` takes batches from the same pool as the volunteers, one round at a time. It works for private rounds too.

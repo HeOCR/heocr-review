@@ -1,5 +1,5 @@
 import { OPEN_CONSENT_VERSION } from "../shared/open-contribution";
-import { cleanTyped, isChoice, PICK_BATCH, PICK_COUNT_CAP, PICK_FIX_MAX, PICK_ITEM, PICK_KINDS, PICK_LEASE_MS, PICK_NOTE_MAX, PICK_ROUND,
+import { CHOOSE_ANSWERS, CHOOSE_GOLD_ANSWERS, cleanTyped, isChoice, PICK_BATCH, PICK_COUNT_CAP, PICK_FIX_MAX, PICK_ITEM, PICK_KINDS, PICK_LEASE_MS, PICK_NOTE_MAX, PICK_ROUND,
   pickObject, type PickItem, type PickKind } from "../shared/pick-one";
 import { requireReviewer, type Ctx } from "./api";
 import { reviewOwner } from "./complete-lines";
@@ -27,7 +27,9 @@ const inScope = `i.active=1 AND EXISTS (SELECT 1 FROM pick_slices s WHERE s.roun
 const publicLines = `FROM pick_rounds r CROSS JOIN pick_slices s CROSS JOIN pick_items i
   WHERE s.round=r.round AND s.active=1 AND i.round=s.round AND i.slice=s.slice AND ${publicKind}
   AND i.active=1 AND i.source_url IS NOT NULL`;
-const decided = "EXISTS (SELECT 1 FROM pick_valid_answers v WHERE v.item_id=i.id)";
+/** One answer decides a line; a "choose" item needs CHOOSE_ANSWERS (a known-answer item CHOOSE_GOLD_ANSWERS) from different people. */
+const decided = `(SELECT COUNT(*) FROM pick_valid_answers v WHERE v.item_id=i.id)>=CASE WHEN i.candidates IS NULL THEN 1
+  WHEN i.gold IS NOT NULL THEN ${CHOOSE_GOLD_ANSWERS} ELSE ${CHOOSE_ANSWERS} END`;
 const held = "EXISTS (SELECT 1 FROM pick_leases l WHERE l.item_id=i.id AND l.expires_at>?2)";
 const mine = "EXISTS (SELECT 1 FROM pick_leases l WHERE l.item_id=i.id AND l.reviewer_id=?1)";
 /** In the pool: in scope, nobody decided it, nobody holds it, and this reviewer never answered it. */
@@ -39,7 +41,7 @@ const args = (s:Scope,now:number) => [s.reviewer,now,s.round] as const;
 
 interface Row {
   id:string; round:string; slice:number; ord:number; reading_a:string; reading_gemini:string; diff:string; type:string;
-  category:string; letter_pairs:string; crop_sha256:string; crop_offset:number; crop_size:number; source_url:string|null;
+  category:string; letter_pairs:string; candidates:string|null; context:string|null; crop_sha256:string; crop_offset:number; crop_size:number; source_url:string|null;
   tar_sha256:string; credit_he:string|null; credit_en:string|null; dash_rule:number; public:number; kind:PickKind;
 }
 const select = `SELECT i.*,s.tar_sha256,r.credit_he,r.credit_en,r.dash_rule,r.public,r.kind FROM pick_items i
@@ -129,6 +131,7 @@ async function view(ctx:Ctx,s:Scope,row:Row):Promise<PickItem> {
   const item:PickItem={id:row.id,a:row.reading_a,gemini:row.reading_gemini,diff:JSON.parse(row.diff),type:row.type,
     category:row.category,letterPairs:JSON.parse(row.letter_pairs),slice:row.slice,batchLeft:counts!.batchLeft,open:counts!.open,
     ...(row.dash_rule && row.kind==="pick"?{dashRule:true}:{}),...(row.kind!=="pick"?{kind:row.kind}:{}),
+    ...(row.kind==="choose" && row.candidates?{candidates:JSON.parse(row.candidates) as string[],...(row.context?{context:row.context}:{})}:{}),
     ...(row.public && row.credit_he && row.credit_en && row.source_url?{credit:{he:row.credit_he,en:row.credit_en},sourceUrl:row.source_url}:{})};
   if (!s.owner) return item;
   const round=await ctx.env.DB.prepare(`SELECT
@@ -181,9 +184,13 @@ async function crop(ctx:Ctx,row:Row) {
 async function answer(ctx:Ctx,s:Scope,itemId:string) {
   if (!PICK_ITEM.test(itemId)) throw missing();
   const {choice,note="",fix=null}=await readJson(ctx.request,24*1024);
-  const kind=await ctx.env.DB.prepare("SELECT r.kind FROM pick_items i JOIN pick_rounds r ON r.round=i.round WHERE i.id=?")
-    .bind(itemId).first<PickKind>("kind");
-  if (!kind) throw missing();
+  const meta=await ctx.env.DB.prepare("SELECT r.kind AS kind,i.candidates AS candidates FROM pick_items i JOIN pick_rounds r ON r.round=i.round WHERE i.id=?")
+    .bind(itemId).first<{kind:PickKind;candidates:string|null}>();
+  if (!meta) throw missing();
+  const kind=meta.kind;
+  // A candidate answer must name one of this item's candidates.
+  if (kind==="choose" && typeof choice==="string" && /^o[1-4]$/.test(choice) && Number(choice[1])>(meta.candidates?(JSON.parse(meta.candidates) as string[]).length:0))
+    throw new HttpError(400,"invalid_answer");
   const fixed=typeof fix==="string" ? (choice==="submit" ? cleanTyped(fix) : fix.trim()) : fix;
   const carries=choice==="wrong" || choice==="submit";
   if (!isChoice(choice,kind) || typeof note!=="string" || [...note].length>PICK_NOTE_MAX ||
