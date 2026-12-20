@@ -28,7 +28,7 @@ export function chooseFields(it:{candidates?:unknown;work_id?:unknown;context?:u
   if (!validCandidates(it.candidates)) throw new Error("bad candidates for "+id);
   if (typeof it.work_id!=="string" || !it.work_id || it.work_id.length>80) throw new Error("bad work_id for "+id);
   if (excluded.has(it.work_id)) throw new Error("work excluded (DEV/TEST): "+it.work_id+" in "+id);
-  const context=it.context===undefined||it.context===null?null:it.context;
+  const context=it.context===undefined||it.context===null||it.context===""?null:it.context;
   if (context!==null && (typeof context!=="string" || !context.length || [...context].length>2000)) throw new Error("bad context for "+id);
   const n=it.candidates.length, g=it.gold;
   const gold=g===undefined||g===null?null:g==="neither"?"neither":Number.isInteger(g) && (g as number)>=0 && (g as number)<n?"o"+((g as number)+1):undefined;
@@ -109,7 +109,7 @@ export function prepareSlice(dir:string,entry:Slice,round:string,pkg:string,seen
         sha(tar.subarray(crop.offset,crop.offset+crop.size))!==it.crop_sha256) throw new Error("crop check failed for "+id);
     const choose=kind==="choose"?chooseFields(it,id,excluded):null;
     const a=choose?choose.candidates[0]!:it.display_a, g=choose?choose.candidates[1]!:it.display_gemini;
-    if (choose) it.diff=[];
+    if (choose) { it.diff=[]; if (Array.isArray(it.letter_pairs)) it.letter_pairs=it.letter_pairs.map((q:unknown)=>Array.isArray(q)&&q.every((x:unknown)=>typeof x==='string')?q.join('→'):q); }
     if (typeof a!=="string" || typeof g!=="string" || !a.length || !g.length || [...a].length>2000 || [...g].length>2000 ||
         !(choose || SPANS[kind as "pick"](it.diff,a,g))) throw new Error("bad readings or diff for "+id);
     if ((!choose && JSON.stringify(it.choices)!==JSON.stringify(CHOICES[kind as "pick"])) || typeof it.line_id!=="string" || !it.line_id ||
