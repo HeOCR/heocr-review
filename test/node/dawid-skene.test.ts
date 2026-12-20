@@ -45,7 +45,8 @@ it("validates candidates and the import fields: 3-4 distinct NFC strings, work n
   expect(chooseFields(ok,"i",new Set())).toMatchObject({workId:"w1",gold:null,context:null});
   expect(chooseFields({...ok,gold:2,context:"שורה"},"i",new Set()).gold).toBe("o3");
   expect(chooseFields({...ok,gold:"neither"},"i",new Set()).gold).toBe("neither");
-  for (const bad of [{...ok,gold:3},{...ok,gold:-1},{...ok,gold:"x"},{...ok,work_id:""},{...ok,work_id:5},{...ok,context:""},{candidates:["א","ב"],work_id:"w"}])
+  for (const bad of [{...ok,gold:3},{...ok,gold:-1},{...ok,gold:"x"},{...ok,work_id:""},{...ok,work_id:5},{candidates:["א","ב"],work_id:"w"}])
     expect(()=>chooseFields(bad as never,"i",new Set())).toThrow();
+  expect(chooseFields({...ok,context:""},"i",new Set()).context).toBeNull();
   expect(()=>chooseFields(ok,"i",new Set(["w1"]))).toThrow(/excluded/);
 });
