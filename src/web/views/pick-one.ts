@@ -11,7 +11,8 @@ const count=(x:number)=>x>PICK_COUNT_CAP?n(PICK_COUNT_CAP)+"+":n(x);
 export const pickTitle=(owner=true)=>owner?tr("בחירת קריאה · פרטי","Pick the reading · private"):tr("בחירת קריאה","Pick the reading");
 /** Each public kind is its own task card; the owner's round page shows whichever kind its lines are. */
 export const kindTitle=(kind:PickKind,owner=false)=>kind==="pick"?pickTitle(owner):
-  (kind==="confirm"?tr("בדיקת מקפים ומירכאות","Check dashes and quotes"):tr("הקלדת השורה","Type the line"))+(owner?tr(" · פרטי"," · private"):"");
+  (kind==="confirm"?tr("בדיקת מקפים ומירכאות","Check dashes and quotes"):kind==="choose"?tr("בחירה מתוך כמה","Pick 1 of 4"):
+    tr("הקלדת השורה","Type the line"))+(owner?tr(" · פרטי"," · private"):"");
 const btn=(label:string,run:()=>void,cls="act")=>h("button",{class:cls,type:"button",onclick:run},label);
 
 /** One reading with the characters that differ from the other reading highlighted. */
@@ -98,6 +99,7 @@ export function pickOneView(scope:PickScope,signedOut:()=>void):ReviewScreen {
     };
     if(item.kind==="confirm") return confirmMark(item,crop,aSpans,note,status,choose);
     if(item.kind==="type") return typeLine(item,crop,aSpans,note,status,choose);
+    if(item.kind==="choose") return chooseOne(item,crop,note,status,choose);
     const choices:Array<[PickChoice,string,string]>=[["A","A","1"],["Gemini","Gemini","2"],["neither",tr("אף אחת","Neither"),"3"]];
     const buttons=h("div",{class:"po-choices"},...choices.map(([c,label,key])=>{
       const b=btn(key+" · "+label,()=>void choose(c),"act po-choice");
@@ -116,6 +118,37 @@ export function pickOneView(scope:PickScope,signedOut:()=>void):ReviewScreen {
       if(e.target===note || e.altKey || e.ctrlKey || e.metaKey) return;
       const pick=choices.find(([,,key])=>key===e.key);
       if(pick){ e.preventDefault(); void choose(pick[0]); }
+    };
+    document.addEventListener("keydown",onKey);
+  }
+
+  /**
+   * Pick 1 of 4: look at the crop and press the candidate that matches it exactly, "None of these" or "Can't tell".
+   * Several people answer each item; the candidates are shown as they are, and the keys 1-4, 5 and 6 answer.
+   */
+  function chooseOne(item:PickItem,crop:HTMLElement,note:HTMLTextAreaElement,status:HTMLElement,
+    choose:(choice:PickChoice,fix?:string)=>Promise<void>) {
+    const candidates=item.candidates??[];
+    const options:Array<[PickChoice,string,string]>=[...candidates.map((text,k):[PickChoice,string,string]=>[("o"+(k+1)) as PickChoice,text,String(k+1)]),
+      ["neither",tr("אף אחת מאלה","None of these"),"5"],["unsure",tr("לא ברור","Can't tell"),"6"]];
+    const buttons=h("div",{class:"po-candidates"},...options.map(([c,label,key])=>{
+      const word=c.startsWith("o");
+      const b=h("button",{class:"act po-choice"+(word?" po-candidate":""),type:"button",...(word?{dir:"rtl",lang:"he"}:{}),
+        onclick:()=>void choose(c)},word?label:key+" · "+label);
+      if(item.answer?.choice===c) b.classList.add("po-saved");
+      return b;
+    }));
+    const back=owner && history.length?btn(tr("חזרה","Back"),()=>void load("/"+encodeURIComponent(history.pop()!)),"act po-back"):null;
+    mount(root,heading,h("p",{class:"po-intro"},tr("בחרו את הקריאה שתואמת בדיוק את מה שבתמונה.","Choose the reading that matches the image exactly.")),
+      progress(item),h("div",{class:"po-crop-wrap"},crop),
+      ...(item.context?[h("p",{class:"po-context",dir:"rtl",lang:"he"},item.context)]:[]),...context(item),
+      buttons,note,status,
+      ...(item.answer?[h("p",{class:"po-saved-note"},tr("יש תשובה שמורה. בחירה חדשה תחליף אותה.","Saved answer shown. A new choice replaces it."))]:[]),
+      h("div",{class:"po-foot"},back,h("p",{class:"po-meta",dir:"ltr"},item.id+" · "+item.type)),home());
+    onKey=e=>{
+      if(e.target===note || e.altKey || e.ctrlKey || e.metaKey) return;
+      const hit=options.find(([,,key])=>key===e.key);
+      if(hit){ e.preventDefault(); void choose(hit[0]); }
     };
     document.addEventListener("keydown",onKey);
   }

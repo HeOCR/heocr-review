@@ -360,10 +360,10 @@ async function route(): Promise<void> {
       return;
     }
     // Two more public kinds of line, each its own task card, under the same CC0 consent.
-    const kindCard=/^task\/(marks|type)\/public$/.exec(hash);
+    const kindCard=/^task\/(marks|type|choose)\/public$/.exec(hash);
     if (kindCard) {
       if (!me.openConsentCurrent) return show("doc",openConsentView());
-      const view=pickOneView({kind:"public",task:kindCard[1]==="marks"?"confirm":"type"},signedOut);
+      const view=pickOneView({kind:"public",task:kindCard[1]==="marks"?"confirm":kindCard[1]==="choose"?"choose":"type"},signedOut);
       show("doc",view.el);
       dispose=view.dispose;
       return;
