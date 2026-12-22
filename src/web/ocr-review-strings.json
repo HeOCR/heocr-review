@@ -17,6 +17,7 @@
   "ocr_note": ["הערה", "Note"],
   "ocr_save_note": ["שמירת הערה", "Save note"],
   "ocr_note_saved": ["ההערה נשמרה", "Note saved"],
+  "ocr_note_tick": ["✓ נשמר", "✓ Saved"],
   "ocr_draft_check_q": ["האם טקסט הטיוטה נכון?", "Is the draft text right?"],
   "ocr_draft": ["טקסט הטיוטה", "Draft text"],
   "ocr_draft_empty": ["אין טקסט בטיוטה: האם השורה ריקה?", "The draft has no text: is the line blank?"],
