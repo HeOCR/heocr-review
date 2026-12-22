@@ -283,10 +283,20 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
     const line = trial.unit === "line";
     let shownAt: number | null = null;
     const latency = () => Math.min(86_400_000, Math.max(0, Math.round(performance.now() - (shownAt ?? performance.now()))));
+    // The note saves by itself (about 1 s after the last keystroke, and on blur) without drawing the trial again:
+    // each write bumps the trial's revision, so the next write carries the revision the last one returned.
+    let rev = trial.revision;
+    let chain: Promise<void> = Promise.resolve();
+    let saveTimer: ReturnType<typeof setTimeout> | undefined;
     const send = (extra: Record<string, unknown>) => {
       if (busy || shownAt === null) return;
-      void save(`${base}/t/${trial.position}/answer`, {
-        revision: trial.revision, latency_ms: latency(), ...(noteField ? { note: noteField.value } : {}), ...extra,
+      clearTimeout(saveTimer);
+      // An answer waits for a note write in flight, then carries the note text and the newest revision.
+      void chain.then(() => {
+        if (busy || disposed) return;
+        return save(`${base}/t/${trial.position}/answer`, {
+          revision: rev, latency_ms: latency(), ...(noteField ? { note: noteField.value } : {}), ...extra,
+        });
       });
     };
 
@@ -325,15 +335,36 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
       ? h("textarea", { id: "hw-note", rows: 2, maxlength: HW_NOTE_MAX_LENGTH, dir: "auto", disabled: true },
         trial.note ?? review?.note ?? "") : null;
     noteField = note;
+    const tick = h("span", { class: "hw-note-tick", role: "status" });
+    let noteSaved = trial.note ?? review?.note ?? "";
+    const autosave = () => {
+      clearTimeout(saveTimer);
+      chain = chain.then(async () => {
+        if (!note || shownAt === null || disposed || busy || note.value.trim() === noteSaved.trim()) return;
+        const value = note.value;
+        try {
+          const updated = await post<HwQueue>(`${base}/t/${trial.position}/answer`,
+            { revision: rev, latency_ms: latency(), note_only: true, note: value });
+          if (updated.current?.position === trial.position) { rev = updated.current.revision; noteSaved = value; }
+          if (!disposed && note.value === value) tick.textContent = t("ocr_note_tick");
+        } catch (error) {
+          if (error instanceof ApiFailure && error.status === 401) return hooks.signedOut();
+          if (!disposed) tick.textContent = t("sr_retry");
+        }
+      });
+    };
+    note?.addEventListener("input", () => { tick.textContent = ""; clearTimeout(saveTimer); saveTimer = setTimeout(autosave, 1000); });
+    note?.addEventListener("blur", autosave);
     const notes = note ? h("div", { class: "hw-notes" },
-      h("label", { for: "hw-note" }, t("ocr_note")),
+      h("label", { for: "hw-note" }, t("ocr_note"), " ", tick),
       note,
       button(t("ocr_save_note"), null, () => {
         if (shownAt === null) return;
         const value = note.value;
         if (fixField) keptFix = { position: trial.position, text: fixField.value };
-        void save(`${base}/t/${trial.position}/answer`,
-          { revision: trial.revision, latency_ms: latency(), note_only: true, note: value }, value, shownAt);
+        clearTimeout(saveTimer);
+        void chain.then(() => save(`${base}/t/${trial.position}/answer`,
+          { revision: rev, latency_ms: latency(), note_only: true, note: value }, value, shownAt ?? undefined));
       }, "act quiet")) : null;
     // A flag takes one more tap: why the sample is broken (keys 1–5 while the reasons show; Esc or X closes them).
     let picking = false;
