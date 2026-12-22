@@ -136,6 +136,7 @@ it("stores a photo without its location in the training bucket, under the day an
   const listed = await bucket.list({ prefix: "contrib/contrib-fixture/2026-12-06/" + code + "/", include: ["customMetadata"] });
   expect(listed.objects).toHaveLength(1);
   const m = listed.objects[0]!.customMetadata!;
+  expect(m.writer).toBe("unknown");
   expect([m.package, m.originalFilename, m.mime, m.consentLanguage, m.adult]).toEqual(["P-10-03", "IMG_0001.jpg", "image/jpeg", "he", "confirmed"]);
   expect(m.consentSha256).toBe(await hash(settings.consent.text.he));
   expect(m.adultSha256).toBe(await hash(settings.adult.he));
@@ -293,6 +294,7 @@ it("stores handwriting uploads in training under the general consent, even witho
   }>();
   expect([result.bucket, result.count]).toEqual(["train", 2]);
   expect(result.files.map(file => file.consent_language).sort()).toEqual(["en", "he"]);
+  for (const file of result.files) expect(file).toMatchObject({ writer: "unknown" });
   for (const file of result.files) {
     expect([file.package, file.consent_version, file.consent_sha256]).toEqual(["W-05-10", settings.consent.version,
       await hash(settings.consent.text[file.consent_language])]);
@@ -321,6 +323,7 @@ it("moves one misfiled object from training to the sealed bucket for the operato
   expect(await hash(new Uint8Array(await copy!.arrayBuffer()))).toBe(item!.customMetadata!.sanitizedSha256);
   const listed = await (await get("/api/contribute/operator/export?day=2026-12-06&bucket=sealed", token)).json<{ files: Record<string, unknown>[] }>();
   expect([listed.files[0]!.moved_from, listed.files[0]!.moved_reason]).toEqual(["train", "misfiled_handwriting"]);
+  expect(listed.files[0]!.writer).toBe("unknown");
   expect(listed.files[0]!.received_at).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
   for (const field of ["original_filename", "make", "model", "removed_tags", "download"]) expect(listed.files[0]).not.toHaveProperty(field);
   expect((await get("/api/contribute/operator/export?day=2026-12-06&bucket=sealed")).status).toBe(404);

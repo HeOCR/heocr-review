@@ -31,7 +31,9 @@ it("binds exact capture references, ignores the values sheet and rejects unknown
   const match = (code:string, row = intake) => bindPrintPack(Buffer.from(json),Buffer.from(admission),row,[
     {key,file_page:1,code},{key,file_page:2,code:"FI-VALUES"},
   ]);
-  expect(match("FI-A01")).toMatchObject({train_record:"forms-inv-fill",auxiliary_pages:1,captures:[
+  expect(match("FI-A01")).toMatchObject({train_record:"forms-inv-fill",auxiliary_pages:1,captures:[ // the mark must survive the match
+    expect.objectContaining({writer:"unknown"})]});
+  expect(match("FI-A01")).toMatchObject({captures:[
     {source_pdf_page:1,reference_sha256:sha("ref1"),page_code:"FI-A01"},
   ]});
   expect(() => match("TT1-001")).toThrow(/does not match/);

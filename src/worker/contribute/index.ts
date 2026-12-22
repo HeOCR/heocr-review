@@ -38,6 +38,9 @@ export function contributeEvent(value: string | undefined): ContributeEvent | nu
   } catch { return null; }
 }
 
+/** Nobody signs in here, so a file's writer is never known. Intake must not count one as a new person, or put its
+ * handwriting in training or DEV: it may come from a DEV writer. The upload code groups files; it is not a writer. */
+const WRITER = "unknown";
 const PHOTO_BYTES = 20*1024*1024;
 /** Reading the body holds the whole file, so a PDF stays well inside a Worker's memory. */
 const PDF_BYTES = 30*1024*1024;
@@ -178,7 +181,7 @@ async function upload(ctx: Ctx, bucket: R2Bucket, sealed: R2Bucket | undefined, 
   if (await both(mine,event.perCodeDaily)>=event.perCodeDaily) return fail(429,"code_daily_limit");
   if (await both(dayPrefix,event.dailyCap)>=event.dailyCap) return fail(429,"daily_limit");
   const metadata = {
-    code, package:named ?? "", originalFilename, originalSha256, sanitizedSha256, mime:stored.mime,
+    writer:WRITER, code, package:named ?? "", originalFilename, originalSha256, sanitizedSha256, mime:stored.mime,
     make:stored.make, model:stored.model, removedTags:JSON.stringify(stored.removed),
     consentVersion:consent.version, consentLanguage:language, consentSha256:await hash(consent.text[language]),
     adult:"confirmed", adultSha256:await hash(event.adult[language]), receivedAt:new Date(now).toISOString(),
@@ -238,7 +241,7 @@ async function operator(ctx: Ctx, bucket: R2Bucket, sealed: R2Bucket | undefined
       for (const item of page.objects) {
         const m = item.customMetadata ?? {};
         const row = {
-          key:item.key, code:m.code, package:m.package || null, original_sha256:m.originalSha256,
+          key:item.key, writer:WRITER, code:m.code, package:m.package || null, original_sha256:m.originalSha256,
           sanitized_sha256:m.sanitizedSha256, bytes:item.size, mime:m.mime, received_at:m.receivedAt,
           consent_version:m.consentVersion, consent_language:m.consentLanguage, consent_sha256:m.consentSha256,
           adult:m.adult, adult_sha256:m.adultSha256, metadata_stripped:m.mime !== "application/pdf",

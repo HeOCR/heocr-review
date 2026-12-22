@@ -57,6 +57,11 @@ stripped (false for PDF), and a download path (`/api/contribute/operator/file?ke
 sanitized hash, reads the page codes, strips PDF metadata and routes pages to training. Never forward the bearer; never
 publish captures before intake.
 
+**Writer unknown.** Nobody signs in on `/contribute`, so every row of the export, every stored file and every matched
+capture says `writer: "unknown"` (the export says it for files stored before this mark too). Handwriting with an unknown
+writer, filled forms included, does not go into handwriting training or DEV and is not counted as a new person: it may
+come from a DEV writer. The upload code groups files from one device; it does not identify a writer.
+
 **The sealed bucket's list.** `GET /api/contribute/operator/export?day=YYYY-MM-DD&bucket=sealed` with the same bearer returns
 the same rows for the sealed bucket, without file name, make, model, removed tags or download path (and with `moved_from`,
 `moved_at`, `moved_reason` for a moved file). No route downloads a sealed file. Both exports report the general consent policy.
