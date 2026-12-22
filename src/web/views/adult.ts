@@ -14,6 +14,9 @@ export const ADULT_COPY = {
     sheetHint: `בדפי ההעתקה יש ${ADULT_SHEETS} דפים ממוספרים וגם דף ריק אחרון. אפשר לכתוב דף אחד או כמה.`,
     another: "משפט אחר", writeOn: "העתיקו את המשפט בכתב ידכם, שורה אחת או שתיים, על נייר רגיל.",
     free: "ועוד דף אחד חופשי משלכם: פתק, מכתב או רשימה, על נייר רגיל, בכתב ידכם, לפחות עשר שורות. בלי פרטים אישיים או רגישים.",
+    paperHint: "כל נייר מתאים, ועדיף דף מפנקס רגיל עם שורות. עט כחול או שחור, שניהם בסדר.",
+    optional: "פרטים אפשריים (לא חובה)", ink: "צבע העט", inkBlue: "כחול", inkBlack: "שחור", notebookQ: "דף מפנקס עם שורות?", twoSidedQ: "הדף כתוב משני הצדדים?",
+    unset: "לא צוין", yes: "כן", no: "לא",
     step2: "2. מצלמים ושולחים", kind: "מה בצילום", kSheet: "דף מדפי ההעתקה", kPrompt: "המשפט שעל המסך", kFree: "דף חופשי",
     sheetNo: "מספר הדף (למעלה בדף, למשל 3/38)", photo: "צילום הדף, ישר מלמעלה ובאור טוב",
     privacy: "בצילום רואים רק את הדף, בלי שמות, פרטים אישיים או אנשים.", send: "שליחה",
@@ -29,6 +32,9 @@ export const ADULT_COPY = {
     sheetHint: `The copy sheets have ${ADULT_SHEETS} numbered pages and a blank last one. Write one page or several.`,
     another: "Another sentence", writeOn: "Copy the sentence in your own handwriting, one or two lines, on ordinary paper.",
     free: "Plus one free page of your own: a note, letter or list, on ordinary paper, in your handwriting, at least ten lines. Nothing personal or sensitive.",
+    paperHint: "Any paper is welcome, and a page from an ordinary lined notebook is best. A blue or black pen are both fine.",
+    optional: "Optional details", ink: "Ink", inkBlue: "Blue", inkBlack: "Black", notebookQ: "Lined notebook page?", twoSidedQ: "Written on both sides?",
+    unset: "Not specified", yes: "Yes", no: "No",
     step2: "2. Photograph and send", kind: "What is in the photo", kSheet: "A copy-sheet page", kPrompt: "The sentence on screen", kFree: "A free page",
     sheetNo: "Sheet number (printed at the top, e.g. 3/38)", photo: "Photo of the page, straight from above, in good light",
     privacy: "The photo shows only the page, with no names, personal details or people.", send: "Send",
@@ -49,6 +55,10 @@ export function adultView(signedOut: () => void) {
   const sheetLabel = h("label", {}, copy.sheetNo, " ", sheet);
   const file = h("input", { type: "file", accept: "image/*", required: true });
   const privacy = h("input", { type: "checkbox", required: true });
+  const choice = (...options: [string, string][]) => h("select", {}, h("option", { value: "" }, copy.unset), ...options.map(([v, l]) => h("option", { value: v }, l)));
+  const ink = choice(["blue", copy.inkBlue], ["black", copy.inkBlack]);
+  const notebook = choice(["yes", copy.yes], ["no", copy.no]);
+  const twoSided = choice(["yes", copy.yes], ["no", copy.no]);
   const send = h("button", { type: "submit", class: "act primary" }, copy.send);
   const draw = () => {
     current = prompts.length ? prompts[Math.floor(Math.random() * prompts.length)]! : null;
@@ -72,7 +82,8 @@ export function adultView(signedOut: () => void) {
       if (stopped) return;
       if (!photo) { notice.textContent = copy.bad; return; }
       const response = await fetch(`${ADULT_API}/photo`, { method: "POST", body: photo.blob, headers: {
-        "content-type": "image/jpeg", "x-adult-kind": k, "x-adult-ref": ref, "x-adult-privacy": "confirmed" } });
+        "content-type": "image/jpeg", "x-adult-kind": k, "x-adult-ref": ref, "x-adult-privacy": "confirmed",
+        "x-adult-ink": ink.value, "x-adult-notebook": notebook.value, "x-adult-two-sided": twoSided.value } });
       if (response.status === 401) return signedOut();
       if (!response.ok) { notice.textContent = response.status === 400 || response.status === 415 ? copy.bad : copy.retry; return; }
       const result = await response.json() as AdultUpload;
@@ -87,6 +98,8 @@ export function adultView(signedOut: () => void) {
       send.disabled = false;
     }
   } }, h("label", {}, copy.kind, " ", kind), sheetLabel, h("label", {}, copy.photo, " ", file),
+    h("fieldset", {}, h("legend", {}, copy.optional), h("label", {}, copy.ink, " ", ink), " ", h("label", {}, copy.notebookQ, " ", notebook), " ",
+      h("label", {}, copy.twoSidedQ, " ", twoSided)),
     h("label", {}, privacy, " ", copy.privacy), send, notice);
 
   async function refresh() {
@@ -107,7 +120,7 @@ export function adultView(signedOut: () => void) {
     h("section", { class: "card" }, h("h2", {}, copy.step1),
       h("p", {}, h("a", { href: ADULT_PDF, class: "act primary", download: "" }, copy.sheets)), h("p", { class: "muted" }, copy.sheetHint),
       h("p", {}, copy.or), promptBox, idLine, h("p", { class: "muted" }, copy.writeOn),
-      h("button", { type: "button", class: "act quiet", onclick: draw }, copy.another), h("p", {}, copy.free)),
+      h("button", { type: "button", class: "act quiet", onclick: draw }, copy.another), h("p", {}, copy.free), h("p", { class: "muted" }, copy.paperHint)),
     h("section", { class: "card" }, h("h2", {}, copy.step2), form));
   return { el, dispose: () => { stopped = true; } };
 }

@@ -14,6 +14,10 @@ import { UnsupportedPhoto } from "./ph1/exif";
 import { sanitizePhoto } from "./ph1/photo";
 import { enforce, LIMITS } from "./ratelimit";
 
+/** An optional header: absent or empty is null, one of `allowed` is itself, anything else is false. */
+const optional = (value: string | null, allowed: string[]) => (!value ? null : allowed.includes(value) ? value : false);
+const yes = (value: string | null) => (value === null ? null : value === "yes" ? 1 : 0);
+
 const noStore = { "cache-control": "private, no-store" };
 
 const writers = async (db: D1Database) =>
@@ -55,6 +59,9 @@ export async function adultUpload(ctx: Ctx): Promise<Response> {
     if (!adultPromptId.test(ref) || !knownPrompt(ref)) throw new HttpError(400, "adult_prompt");
     promptIds = [ref];
   }
+  const ink = optional(h.get("x-adult-ink"), ["blue", "black"]), notebook = optional(h.get("x-adult-notebook"), ["yes", "no"]),
+    twoSided = optional(h.get("x-adult-two-sided"), ["yes", "no"]);
+  if (ink === false || notebook === false || twoSided === false) throw new HttpError(400, "adult_details");
   if (h.get("x-adult-privacy") !== "confirmed") throw new HttpError(400, "adult_privacy");
   if (h.get("content-type") !== "image/jpeg") throw new HttpError(415, "adult_photo");
   const incoming = await readBytes(ctx.request, ADULT_MAX_BYTES, "adult_photo");
@@ -72,11 +79,12 @@ export async function adultUpload(ctx: Ctx): Promise<Response> {
   await enrolOpenIntake(ctx, { writer: { id: writerId, writerAccount: actor }, consent });
   const metadata = { adult: "confirmed", writer: writerId, kind, sheet: sheet === null ? "" : String(sheet), promptIds: promptIds.join(","),
     free: kind === "free" ? "yes" : "no", sheetVersion: ADULT_SHEET_VERSION, consentVersion: OPEN_CONSENT_VERSION, sha256,
-    receivedAt: new Date(ctx.now).toISOString(), screening: "pending", admin: admin ? "1" : "0" };
+    receivedAt: new Date(ctx.now).toISOString(), screening: "pending", admin: admin ? "1" : "0",
+    ink: ink || "", notebook: notebook || "", twoSided: twoSided || "" };
   const stored = await bucket.put(key, bytes, { onlyIf: { etagDoesNotMatch: "*" }, customMetadata: metadata,
     httpMetadata: { contentType: "image/jpeg", cacheControl: "private, no-store" } });
-  await ctx.env.DB.prepare(`INSERT OR IGNORE INTO adult_uploads(id,writer_id,kind,sheet,prompt_ids,free,sha256,r2_key,received_at,admin)
-    VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)`)
-    .bind(randomId("au-", 8), writerId, kind, sheet, JSON.stringify(promptIds), kind === "free" ? 1 : 0, sha256, key, ctx.now, admin ? 1 : 0).run();
+  await ctx.env.DB.prepare(`INSERT OR IGNORE INTO adult_uploads(id,writer_id,kind,sheet,prompt_ids,free,sha256,r2_key,received_at,admin,ink,notebook,two_sided)
+    VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)`)
+    .bind(randomId("au-", 8), writerId, kind, sheet, JSON.stringify(promptIds), kind === "free" ? 1 : 0, sha256, key, ctx.now, admin ? 1 : 0, ink, yes(notebook), yes(twoSided)).run();
   return json({ received: true, duplicate: !stored } satisfies AdultUpload, stored ? 201 : 200, noStore);
 }
