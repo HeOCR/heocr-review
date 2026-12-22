@@ -1,5 +1,5 @@
 import { estimateNotebookLines, notebookCode, NOTEBOOK_API, NOTEBOOK_MAX_BYTES,
-  type NotebookPage, type GenreChoice, type NotebookUpload } from "../../shared/notebook";
+  type NotebookChoices, type NotebookPage, type NotebookUpload } from "../../shared/notebook";
 import { ApiFailure, get, post } from "../api";
 import { handwritingPDF } from "./handwriting-pdf";
 import { h } from "../dom";
@@ -17,6 +17,7 @@ export const NOTEBOOK_COPY = {
     badPhoto: "לא הצלחנו לקרוא את הצילום. בחרו תמונה ברורה בפורמט JPEG או PNG.",
     already: "כבר התקבל צילום לקוד הזה.", retry: "לא הצלחנו להשלים את הפעולה. אפשר לנסות שוב.",
     unavailable: "כתיבה במחברת אינה זמינה כרגע.",
+    sheetsFirst: "הכנו לכם שלושה דפים משלכם. נשמח שתכתבו קודם אותם.", sheetsLink: "לשלושת הדפים שלכם",
   },
   en: {
     title: "Notebook mode", printTitle: "Print and handwrite", label: "Genre", choose: "Choose a genre", another: "Another random page",
@@ -29,6 +30,7 @@ export const NOTEBOOK_COPY = {
     badPhoto: "We couldn’t read this photo. Choose a clear JPEG or PNG.",
     already: "A photo has already been received for this code.", retry: "That didn’t go through. Please try again.",
     unavailable: "Notebook mode is currently unavailable.",
+    sheetsFirst: "We prepared three sheets just for you. Please write those first.", sheetsLink: "Go to your three sheets",
   },
 } as const;
 
@@ -75,6 +77,7 @@ export function notebookView(signedOut: () => void, printSize = 0) {
   const upload = h("button", { type: "submit", class: "act primary", disabled: true }, copy.upload);
   const existing = h("button", { type: "button", class: "act", disabled: true }, copy.open);
   const prompt = h("section", { class: "card", hidden: true });
+  const sheets = h("section", { class: "card", hidden: true }, h("p", {}, copy.sheetsFirst), h("p", {}, h("a", { href: "#adult" }, copy.sheetsLink)));
   let catalogSha256 = "", stopped = false;
 
   function busy(active: boolean) {
@@ -189,14 +192,15 @@ export function notebookView(signedOut: () => void, printSize = 0) {
   }}, h("label", {}, copy.code, " ", code), existing,
   h("label", {}, printSize ? copy.printPhoto : copy.photo, " ", file), h("label", {}, privacy, " ", copy.privacy), upload, uploadNotice);
 
-  void get<{ catalogSha256: string; choices: GenreChoice[] }>(NOTEBOOK_API).then(result => {
+  void get<NotebookChoices>(NOTEBOOK_API).then(result => {
     if (stopped) return;
     catalogSha256 = result.catalogSha256;
+    sheets.hidden = !result.sheetsFirst;
     choices.replaceChildren(h("option", {value:"", disabled:true, selected:true}, copy.choose), ...result.choices.map(item => h("option", { value: item.id }, item.title[language])));
     busy(false);
   }).catch(fail);
 
-  return { el: h("div", {}, h("h1", {}, printSize ? copy.printTitle : copy.title), h("p", {}, printSize ? copy.printInstructions : copy.instructions),
+  return { el: h("div", {}, h("h1", {}, printSize ? copy.printTitle : copy.title), sheets, h("p", {}, printSize ? copy.printInstructions : copy.instructions),
     h("p", {}, h("a", { href: `/write/${printSize ? "print" : "notebook"}?lang=${language === "he" ? "en" : "he"}&size=${printSize}`, lang: language === "he" ? "en" : "he" },
       language === "he" ? "English" : "עברית"), " · ",
       h("a", { href: printSize ? "#notebook" : "#print-handwriting" }, printSize ? copy.title : copy.printTitle)),

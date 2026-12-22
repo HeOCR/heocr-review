@@ -4,6 +4,8 @@ export const NOTEBOOK_MAX_BYTES = 6 * 1024 * 1024;
 
 export type Labels = { he: string; en: string };
 export type GenreChoice = { id: string; title: Labels };
+/** sheetsFirst: this writer still has sheets of their own waiting on the adult page. */
+export interface NotebookChoices { catalogSha256: string; choices: GenreChoice[]; sheetsFirst: boolean }
 export interface NotebookPrompt {
   page_id: string;
   genre: string;

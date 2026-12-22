@@ -1,8 +1,9 @@
-import { notebookLineFlag, NOTEBOOK_MAX_BYTES, type NotebookPage, type NotebookUpload } from "../shared/notebook";
+import { notebookLineFlag, NOTEBOOK_MAX_BYTES, type NotebookChoices, type NotebookPage, type NotebookUpload } from "../shared/notebook";
 import type { ContributorSplit } from "../shared/contributor";
 import { OPEN_CONSENT_VERSION } from "../shared/open-contribution";
 import { requireReviewer, type Ctx } from "./api";
 import { isAdmin } from "./admins";
+import { packFor } from "./adult-packs";
 import { gone, hash, quarantinePrefix, submissionBucket } from "./contributor/config";
 import { enrolOpenIntake, openEnrolmentSplit, openTrainConsent, openTrainWriterId } from "./contributor/open-intake";
 import { randomId } from "./crypto";
@@ -36,9 +37,11 @@ async function ownedManifest(ctx: Ctx, writerId: string, code: string) {
 }
 
 export async function notebookPrompts(ctx: Ctx): Promise<Response> {
-  const { bucket } = await access(ctx);
-  const admitted = await catalog(ctx, bucket);
-  return json({ catalogSha256: admitted.catalogSha256, choices: admitted.choices }, 200, noStore);
+  const { bucket, writerId } = await access(ctx);
+  const [admitted, pack] = await Promise.all([catalog(ctx, bucket), packFor(ctx.env, writerId)]);
+  // A pack writer's notebook pages cannot be used (docs/runbooks/public-handwriting.md), so the page points to their sheets.
+  return json({ catalogSha256: admitted.catalogSha256, choices: admitted.choices,
+    sheetsFirst: pack?.some(sheet => !sheet.sent) ?? false } satisfies NotebookChoices, 200, noStore);
 }
 
 export async function notebookIssue(ctx: Ctx): Promise<Response> {

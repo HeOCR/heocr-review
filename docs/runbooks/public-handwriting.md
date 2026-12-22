@@ -86,6 +86,9 @@ against `lines_sha`; if one is missing, the page shows its general sheets and lo
 - A place with no photo from this page for 14 days, or whose writer withdrew, goes to the next adult, with the same lines.
 - The page and its API never say how the photos are used. A pack photo is `kind='pack'` in `adult_uploads`; `prompt_ids`
   names its lines, for example `HW0011-03`.
+- The notebook and print pages give a pack writer TRAIN sentences, so what they write there is DEV by writer and TRAIN by
+  text, and cannot be used for either. While any of their three sheets is unsent, those pages say that the sheets come
+  first, with a link.
 - `/contribute` has no sign-in, so a photo sent there cannot be tied to a pack writer.
 
 ## Provision and release
