@@ -444,6 +444,7 @@ async function purge(ctx: Ctx, receipt: string) {
   }
   await ctx.env.DB.batch([
     ctx.env.DB.prepare("DELETE FROM contributor_submissions WHERE writer_id=?").bind(row.writer_id),
+    ctx.env.DB.prepare("DELETE FROM adult_uploads WHERE writer_id=?").bind(row.writer_id),
     ctx.env.DB.prepare("UPDATE contributor_enrolments SET purged_at=? WHERE writer_id=? AND purged_at IS NULL").bind(now(ctx),row.writer_id),
   ]);
   return json({purged:true});

@@ -29,6 +29,10 @@ export async function adultCount(ctx: Ctx): Promise<Response> {
   return json({ goal: ADULT_GOAL, writers: await writers(ctx.env.DB) }, 200, { "cache-control": "public, max-age=60" });
 }
 
+/** A withdrawal covers every handwriting photo of the account, so this page must refuse one as the notebook does. */
+const withdrawn = async (db: D1Database, writerId: string) => Boolean(await db.prepare(
+  "SELECT 1 FROM contributor_enrolments WHERE writer_id=? AND withdrawn_at IS NOT NULL").bind(writerId).first());
+
 async function access(ctx: Ctx) {
   if (!adultConfigured(ctx.env, ctx.url)) throw gone();
   if (ctx.request.method === "POST") assertSameOrigin(ctx.request);
@@ -47,6 +51,8 @@ export async function adultState(ctx: Ctx): Promise<Response> {
 
 export async function adultUpload(ctx: Ctx): Promise<Response> {
   const { admin, bucket, consent, actor, writerId } = await access(ctx);
+  const db = ctx.env.DB;
+  if (await withdrawn(db, writerId)) throw new HttpError(403, "withdrawn");
   const h = ctx.request.headers;
   const kind = h.get("x-adult-kind") as AdultKind | null, ref = h.get("x-adult-ref") ?? "";
   if (kind !== "sheet" && kind !== "prompt" && kind !== "free") throw new HttpError(400, "adult_kind");
@@ -83,8 +89,14 @@ export async function adultUpload(ctx: Ctx): Promise<Response> {
     ink: ink || "", notebook: notebook || "", twoSided: twoSided || "" };
   const stored = await bucket.put(key, bytes, { onlyIf: { etagDoesNotMatch: "*" }, customMetadata: metadata,
     httpMetadata: { contentType: "image/jpeg", cacheControl: "private, no-store" } });
-  await ctx.env.DB.prepare(`INSERT OR IGNORE INTO adult_uploads(id,writer_id,kind,sheet,prompt_ids,free,sha256,r2_key,received_at,admin,ink,notebook,two_sided)
-    VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)`)
+  // A withdrawal may land while the photo is stored: then neither the row nor the photo stays.
+  await db.prepare(`INSERT OR IGNORE INTO adult_uploads(id,writer_id,kind,sheet,prompt_ids,free,sha256,r2_key,received_at,admin,ink,notebook,two_sided)
+    SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13
+    WHERE NOT EXISTS (SELECT 1 FROM contributor_enrolments WHERE writer_id=?2 AND withdrawn_at IS NOT NULL)`)
     .bind(randomId("au-", 8), writerId, kind, sheet, JSON.stringify(promptIds), kind === "free" ? 1 : 0, sha256, key, ctx.now, admin ? 1 : 0, ink, yes(notebook), yes(twoSided)).run();
+  if (await withdrawn(db, writerId)) {
+    if (stored) await bucket.delete(key);
+    throw new HttpError(403, "withdrawn");
+  }
   return json({ received: true, duplicate: !stored } satisfies AdultUpload, stored ? 201 : 200, noStore);
 }
