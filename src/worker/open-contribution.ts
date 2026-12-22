@@ -13,6 +13,11 @@ export function notebookConfigured(env: Env, url: URL) {
     pin.test(env.NOTEBOOK_CATALOG_SHA256 ?? "") && pin.test(env.NOTEBOOK_ADMISSION_SHA256 ?? ""));
 }
 
+/** The adult handwriting drive: open contribution is on and the training photo bucket is bound. */
+export function adultConfigured(env: Env, url: URL) {
+  return openContributionEnabled(env, url) && Boolean(env.TRAIN_CAPTURE_MEDIA);
+}
+
 export async function hasOpenConsent(db: D1Database, reviewer: string) {
   return Boolean(await db.prepare(`SELECT 1 FROM open_contribution_consents WHERE reviewer_id=?1 AND version=?2
     AND ((language='he' AND copy_sha256=?3) OR (language='en' AND copy_sha256=?4))`)

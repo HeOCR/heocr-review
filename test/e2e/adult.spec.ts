@@ -1,0 +1,39 @@
+import { expect, test } from "@playwright/test";
+import sharp from "sharp";
+import { ADULT_API } from "../../src/shared/adult";
+
+test.use({ viewport: { width: 390, height: 844 } });
+
+test("an adult sees the plan, the counter and a prompt, and sends a photo of a sheet from a phone", async ({ page }) => {
+  await page.route("**/api/config", async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...await response.json(), openContribution: true, adult: true } });
+  });
+  await page.route("**/api/auth/dev", route => route.fulfill({ json: { reviewerId: "rv_00000002", hwOnly: true, openConsentCurrent: true } }));
+  await page.route(`**${ADULT_API}`, route => route.fulfill({ json: { goal: 40, writers: 7, sheets: 38,
+    prompts: [{ id: "ad1-001", text: "משפט לדוגמה להעתקה בכתב יד." }] } }));
+  const sent: Record<string, string>[] = [];
+  await page.route(`**${ADULT_API}/photo`, async route => {
+    sent.push(route.request().headers());
+    await route.fulfill({ status: 201, json: { received: true, duplicate: false } });
+  });
+  await page.goto("/app/?lang=en#adult");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page.getByRole("heading", { name: /Adult handwriting/ })).toBeVisible();
+  await expect(page.getByText("7 writers so far, goal 40")).toBeVisible();
+  await expect(page.getByText("משפט לדוגמה להעתקה בכתב יד.")).toBeVisible();
+  await expect(page.getByText("ad1-001")).toBeVisible();
+  await expect(page.getByText(/Plus one free page of your own/)).toBeVisible();
+  await expect(page.getByRole("link", { name: /Download the copy sheets/ })).toHaveAttribute("href", /adult_drive_v1\.2\.pdf$/);
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(overflow).toBeLessThanOrEqual(0);                                           // no sideways scroll on a phone
+
+  const raster = await sharp({ create: { width: 60, height: 80, channels: 3, background: "white" } }).png().toBuffer();
+  await page.getByLabel("Sheet number (printed at the top, e.g. 3/38)").fill("3");
+  await page.getByLabel(/Photo of the page/).setInputFiles({ name: "invented.png", mimeType: "image/png", buffer: raster });
+  await page.getByRole("checkbox", { name: /photo shows only the page/ }).check();
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(page.getByText(/Thank you! The photo was received/)).toBeVisible();
+  expect(sent[0]).toMatchObject({ "x-adult-kind": "sheet", "x-adult-ref": "3", "x-adult-privacy": "confirmed", "content-type": "image/jpeg" });
+  await page.screenshot({ path: test.info().outputPath("adult-phone.png"), fullPage: true });
+});

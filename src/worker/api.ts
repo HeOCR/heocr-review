@@ -25,7 +25,7 @@ import type { IdentityProvider } from "./auth/provider";
 import { reviewerIdentityTag } from "./auth/pseudonym";
 import { finishGithub, githubEnabled, githubSubject } from "./auth/github";
 import { OPEN_CONSENT_VERSION, openConsentHash } from "../shared/open-contribution";
-import { hasOpenConsent, notebookConfigured, openContributionEnabled } from "./open-contribution";
+import { adultConfigured, hasOpenConsent, notebookConfigured, openContributionEnabled } from "./open-contribution";
 import { openIntakeConfigured } from "./contributor/open-intake";
 import { clearSessionCookie, createSessionCookie, readSession } from "./auth/session";
 import { randomId } from "./crypto";
@@ -105,6 +105,7 @@ export async function config(ctx: Ctx): Promise<Response> {
     ...(openContributionEnabled(ctx.env,ctx.url) ? {openContribution:true} : {}),
     ...(openIntakeConfigured(ctx) ? {openIntake:true} : {}),
     ...(notebookConfigured(ctx.env,ctx.url) ? {notebook:true} : {}),
+    ...(adultConfigured(ctx.env,ctx.url) ? {adult:true} : {}),
     ...(ctx.env.CONTRIBUTOR_APP_ENABLED === "1" && canonicalContributorOrigin(ctx.env, ctx.url) ? { contributorEnabled: true } : {}),
   };
   return json(body);

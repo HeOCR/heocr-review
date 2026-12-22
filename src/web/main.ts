@@ -23,6 +23,7 @@ import { pageReviewView } from "./views/page";
 import { reviewView } from "./views/review";
 import { settingsView } from "./views/settings";
 import { signInView } from "./views/signin";
+import { ADULT_COPY, adultView } from "./views/adult";
 import { NOTEBOOK_COPY, notebookView } from "./views/notebook";
 import { pagePasteTrainView } from "./views/page_paste_train";
 import { synthRealismView } from "./views/synth_realism";
@@ -267,13 +268,15 @@ function openTaskPicker(unassigned = false): Node[] {
     h("p",{class:"muted"},t("hub_intro",{n:TASK_SET})),publicTaskList(me),
     ...(me?.openConsentCurrent && (me.refCorrect || me.isAdmin) ? [assignedCards(me)] : []),
     h("div",{class:"stream-list hub-contribute"},
+      ...(config.adult && !me?.isAdmin ? [hubCard("#adult",ADULT_COPY[lang()].hub,"edit",null,10)] : []),
       hubCard("#uploads",t("hub_pages"),"page",null,10),...(unassigned ? [] : contributionCard())),
     ...(unassigned && config.contributorEnabled ? [guardianChoice(true)] : [])];
 
 }
 
 function uploads(): Node[] {
-  const tasks = [hubCard("/contribute?lang="+lang(),t("hub_photo"),"page",null,3)];
+  const tasks = [...(config.adult && !me?.isAdmin ? [hubCard("#adult",ADULT_COPY[lang()].hub,"edit",null,10)] : []),
+    hubCard("/contribute?lang="+lang(),t("hub_photo"),"page",null,3)];
   if (config.notebook && !me?.isAdmin) tasks.push(
     hubCard("#notebook",t("hub_notebook"),"edit",null,20),
     hubCard("#print-handwriting",t("hub_print"),"copy",null,20));
@@ -386,6 +389,14 @@ async function route(): Promise<void> {
       return;
     }
     if (me.hwOnly) return show("doc",...openTaskPicker());
+  }
+  if (hash === "adult") {
+    if (!config.adult || me.isAdmin) return show("doc", h("p", { role: "status" }, ADULT_COPY[lang()].unavailable));
+    if (!me.openConsentCurrent) return show("doc", openConsentView());
+    const view = adultView(signedOut);
+    show("doc", view.el);
+    dispose = view.dispose;
+    return;
   }
   if (hash === "notebook" || printRoute(hash)) {
     if (!config.notebook || me.isAdmin) return show("doc", h("p", { role: "status" }, NOTEBOOK_COPY[lang()].unavailable));

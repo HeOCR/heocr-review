@@ -32,7 +32,7 @@ export const NOTEBOOK_COPY = {
   },
 } as const;
 
-async function preparePhoto(file: File) {
+export async function preparePhoto(file: File) {
   if (file.size > 20 * 1024 * 1024) throw new Error("photo too large");
   const image = await createImageBitmap(file, { imageOrientation: "from-image" });
   try {
