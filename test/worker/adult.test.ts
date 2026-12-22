@@ -82,7 +82,7 @@ it("takes an adult photo with the adult flag, a hashed writer key, prompt ids an
 
   // Optional details: stored when given, null when not, refused when invalid.
   const details = { "x-adult-ink": "blue", "x-adult-notebook": "yes", "x-adult-two-sided": "no" };
-  const photo2 = photoFixture("jpg").slice(); photo2[photo2.length - 3] ^= 1;
+  const photo2 = photoFixture("jpg").slice(); photo2[photo2.length - 3]! ^= 1;
   expect((await call({}, alice, ADULT_API + "/photo", photo2, sheet("5", { "x-adult-ink": "red" }))).status).toBe(400);
   expect((await call({}, alice, ADULT_API + "/photo", photo2, sheet("5", details))).status).toBe(201);
   const row = await env.DB.prepare("SELECT ink, notebook, two_sided FROM adult_uploads WHERE writer_id = ?1 AND sheet = 5").bind(writer).first();
