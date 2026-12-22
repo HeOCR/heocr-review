@@ -736,6 +736,13 @@ textarea, input:not([type]), input[type="text"], input[type="search"], input[typ
   background-color: var(--bg); color: var(--text);
 }
 
-/* The adult page: a writer's own sheets, read from a phone while copying onto paper. */
+/* The adult page, used from a phone: room between the cards, and controls a thumb can hit. */
+.adult > * + * { margin-top: 12px; }
+.adult input[type="file"], .adult input[type="file"]::file-selector-button { min-height: 44px; }
+.adult input[type="file"] { max-width: 100%; }
+.adult fieldset { min-width: 0; margin: 12px 0; }
+.adult-sheet { border-top: 1px solid var(--control-line); }
+.adult-sheet summary::after { content: "▾"; margin-inline-start: auto; }
+.adult-sheet[open] summary::after { content: "▴"; }
 .adult-sheet ol { margin: 8px 0 16px; padding-inline-start: 2.2em; font-size: 1.125rem; line-height: 1.7; overflow-wrap: anywhere; }
 .adult-sheet li + li { margin-top: 10px; }

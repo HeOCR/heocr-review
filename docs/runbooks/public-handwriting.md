@@ -73,6 +73,21 @@ deleted, so no line goes to two codes:
 Tell eval which codes were reissued and pulled (an amendment notice). A TRAIN
 reissue does not wait on eval.
 
+## Packs on the adult page
+
+Migration 0071 gave 24 unissued one-sheet DEV codes to the adult page (`#adult`): 8 places, 3 sheets of 10 lines each. It
+set `pulled_at` on them, so the code route never issues them. The lines are read from the staging bucket and checked
+against `lines_sha`; if one is missing, the page shows its general sheets and logs an error.
+
+- The first 8 adults who open the page after sign-in and consent get a place, in `adult_pack_writers`. Admins and anyone
+  who already has an enrolment do not.
+- A row there is permanent. Everything that account sends (this page, notebook and print pages, forms) gets
+  `split='dev'` on its enrolment and goes to `CONTRIBUTOR_DEV_MEDIA`, not the TRAIN bucket. Never delete a row.
+- A place with no photo from this page for 14 days, or whose writer withdrew, goes to the next adult, with the same lines.
+- The page and its API never say how the photos are used. A pack photo is `kind='pack'` in `adult_uploads`; `prompt_ids`
+  names its lines, for example `HW0011-03`.
+- `/contribute` has no sign-in, so a photo sent there cannot be tied to a pack writer.
+
 ## Provision and release
 
 Add two permanent private R2 bindings to the launch configuration

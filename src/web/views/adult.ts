@@ -14,6 +14,7 @@ export const ADULT_COPY = {
     sheetHint: `בדפי ההעתקה יש ${ADULT_SHEETS} דפים ממוספרים וגם דף ריק אחרון. אפשר לכתוב דף אחד או כמה.`,
     another: "משפט אחר", writeOn: "העתיקו את המשפט בכתב ידכם, שורה אחת או שתיים, על נייר רגיל.",
     free: "ועוד דף אחד חופשי משלכם: פתק, מכתב או רשימה, על נייר רגיל, בכתב ידכם, לפחות עשר שורות. בלי פרטים אישיים או רגישים.",
+    packTitle: "כתב יד של מבוגרים: שלושה דפים, בטלפון",
     packIntro: "הכנו לכם שלושה דפים, עשר שורות בכל דף. העתיקו כל דף בכתב ידכם על נייר נפרד, שורה מתחת לשורה, ואז צלמו ושלחו אותו.",
     packTime: "אפשר לעצור ולחזור: הדפים יחכו לכם כאן. נשמח לקבל את הצילום הראשון בתוך שבועיים.",
     packSheet: (n: number, sent: boolean) => `דף ${n}${sent ? " (נשלח, תודה)" : ""}`,
@@ -35,6 +36,7 @@ export const ADULT_COPY = {
     sheetHint: `The copy sheets have ${ADULT_SHEETS} numbered pages and a blank last one. Write one page or several.`,
     another: "Another sentence", writeOn: "Copy the sentence in your own handwriting, one or two lines, on ordinary paper.",
     free: "Plus one free page of your own: a note, letter or list, on ordinary paper, in your handwriting, at least ten lines. Nothing personal or sensitive.",
+    packTitle: "Adult handwriting: three sheets, on your phone",
     packIntro: "We prepared three sheets for you, ten lines each. Copy each sheet in your own handwriting onto its own piece of paper, line under line, then photograph and send it.",
     packTime: "You can stop and come back: the sheets stay here for you. We would be glad to get the first photo within two weeks.",
     packSheet: (n: number, sent: boolean) => `Sheet ${n}${sent ? " (sent, thank you)" : ""}`,
@@ -68,6 +70,7 @@ export function adultView(signedOut: () => void) {
   const promptBox = h("blockquote", { dir: "rtl", lang: "he", class: "adult-prompt" });
   const idLine = h("small", { dir: "ltr" });
   const notice = h("p", { role: "status", "aria-live": "polite" });
+  const title = h("h1", {}, copy.title);
   const kind = h("select");
   const what = h("section", { class: "card" }, h("h2", {}, copy.step1));
   const sheet = h("input", { type: "number", min: 1, max: ADULT_SHEETS, inputmode: "numeric", dir: "ltr" });
@@ -94,6 +97,7 @@ export function adultView(signedOut: () => void) {
     kind.replaceChildren(...[...options, ["free", copy.kFree] as const].map(([value, label]) => h("option", { value }, label)));
     kind.value = !pack ? "sheet" : next < 0 ? "free" : `pack:${next + 1}`;
     sync();
+    title.textContent = pack ? copy.packTitle : copy.title;
     what.replaceChildren(h("h2", {}, copy.step1), ...(pack ? [
       h("p", {}, copy.packIntro), h("p", { class: "muted" }, copy.packTime),
       ...pack.map((s, i) => h("details", { class: "adult-sheet", open: i === next }, h("summary", {}, copy.packSheet(i + 1, s.sent)),
@@ -142,7 +146,7 @@ export function adultView(signedOut: () => void) {
   } }, h("label", {}, copy.kind, " ", kind), sheetLabel, h("label", {}, copy.photo, " ", file),
     h("fieldset", {}, h("legend", {}, copy.optional), h("label", {}, copy.ink, " ", ink), " ", h("label", {}, copy.notebookQ, " ", notebook), " ",
       h("label", {}, copy.twoSidedQ, " ", twoSided)),
-    h("label", {}, privacy, " ", copy.privacy), send, notice);
+    h("label", { class: "check" }, privacy, h("span", {}, copy.privacy)), send, notice);
 
   async function refresh() {
     try {
@@ -162,7 +166,7 @@ export function adultView(signedOut: () => void) {
   }
   void refresh();
 
-  const el = h("div", { class: "adult" }, h("h1", {}, copy.title), h("p", {}, copy.intro), counter,
+  const el = h("div", { class: "adult" }, title, h("p", {}, copy.intro), counter,
     what,
     h("section", { class: "card" }, h("h2", {}, copy.step2), form));
   return { el, dispose: () => { stopped = true; } };
