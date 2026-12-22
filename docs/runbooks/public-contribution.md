@@ -57,6 +57,18 @@ stripped (false for PDF), and a download path (`/api/contribute/operator/file?ke
 sanitized hash, reads the page codes, strips PDF metadata and routes pages to training. Never forward the bearer; never
 publish captures before intake.
 
+**Writer unknown.** Nobody signs in on `/contribute`, so every row of the export, every stored file and every matched
+capture says `writer: "unknown"` (the export says it for files stored before this mark too). The upload code groups files
+from one device; it does not identify a writer. The adult page's packs (#229) make 8 people DEV writers, and one of them
+may also send handwriting here. For handwriting, filled forms included, `received_at` decides (heocr-lead, 2026-12-22):
+
+- Before #229 went live: it cannot come from one of the 8, so it may go to TRAIN as usual, after the normal check against
+  known writers.
+- From then on: hold it. Do not use it in TRAIN or DEV, and do not reject or delete it. heocr-lead decides once the 8
+  places are filled.
+
+#229 went live: not yet; write the UTC time here at the deploy.
+
 **The sealed bucket's list.** `GET /api/contribute/operator/export?day=YYYY-MM-DD&bucket=sealed` with the same bearer returns
 the same rows for the sealed bucket, without file name, make, model, removed tags or download path (and with `moved_from`,
 `moved_at`, `moved_reason` for a moved file). No route downloads a sealed file. Both exports report the general consent policy.

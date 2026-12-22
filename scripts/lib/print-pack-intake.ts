@@ -81,7 +81,8 @@ export function bindPrintPack(manifestBytes: Uint8Array, admissionBytes: Uint8Ar
     }
     seen.add(slot);
     if (page.role !== "capture") { auxiliary++; continue; }
-    captures.push({key:receipt.key, sanitized_sha256:receipt.sanitized_sha256, file_page:read.file_page, page_code:page.code,
+    // No sign-in on /contribute: handwriting here (a filled form) has no known writer, whatever the export says.
+    captures.push({writer:"unknown", key:receipt.key, sanitized_sha256:receipt.sanitized_sha256, file_page:read.file_page, page_code:page.code,
       source_pdf_page:page.pdf_page, reference_sha256:page.reference_sha256, consent_sha256:receipt.consent_sha256});
   }
   return {schema:"heocr.print_pack_intake.v1",split:"train",train_record:record,package_id:manifest.package_id,
