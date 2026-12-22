@@ -3,6 +3,7 @@ import { expect, it } from "vitest";
 import { ADULT_API, ADULT_SHEETS } from "../../src/shared/adult";
 import { sheetPromptIds } from "../../src/worker/adult-prompts";
 import { OPEN_CONSENT_VERSION, openConsentHash } from "../../src/shared/open-contribution";
+import { CONTRIBUTOR_API } from "../../src/shared/contributor";
 import { openTrainWriterId } from "../../src/worker/contributor/open-intake";
 import { quarantinePrefix } from "../../src/worker/contributor/config";
 import type { Env } from "../../src/worker/env";
@@ -89,4 +90,66 @@ it("takes an adult photo with the adult flag, a hashed writer key, prompt ids an
   expect(row).toEqual({ ink: "blue", notebook: 1, two_sided: 0 });
   const plain = await env.DB.prepare("SELECT ink, notebook, two_sided FROM adult_uploads WHERE writer_id = ?1 AND sheet = 3").bind(writer).first();
   expect(plain).toEqual({ ink: null, notebook: null, two_sided: null });
+});
+
+it("refuses a withdrawn writer's photo, also one stored while they withdraw, and a purge removes the rows and the photos", async () => {
+  const client = new Client(), operator = new Client();
+  const writer = await openTrainWriterId(await client.signIn("adult-fixture-withdrawn"));
+  const operatorId = await operator.signIn("adult-fixture-operator");
+  expect((await call({}, client, "/api/me/open-consent", agree)).status).toBe(200);
+  const bucket = env.TRAIN_CAPTURE_MEDIA!, prefix = quarantinePrefix(writer);
+  const kept = async () => ({ photos: (await bucket.list({ prefix })).objects.length,
+    rows: await env.DB.prepare("SELECT COUNT(*) AS n FROM adult_uploads WHERE writer_id=?").bind(writer).first("n") });
+  const photo = photoFixture("jpg"), other = photo.slice();
+  other[other.length - 3]! ^= 1;
+  expect((await call({}, client, ADULT_API + "/photo", photo, sheet("3"))).status).toBe(201);
+  expect(await kept()).toEqual({ photos: 1, rows: 1 });
+
+  const withdraw = () => env.DB.prepare("UPDATE contributor_enrolments SET withdrawn_at='2026-12-22' WHERE writer_id=?").bind(writer).run();
+  const racing = new Proxy(bucket, { get(target, key) {
+    if (key !== "put") { const value = Reflect.get(target, key) as unknown; return typeof value === "function" ? value.bind(target) : value; }
+    return async (...args: Parameters<R2Bucket["put"]>) => { const stored = await target.put(...args); await withdraw(); return stored; };
+  } });
+  expect((await call({ TRAIN_CAPTURE_MEDIA: racing }, client, ADULT_API + "/photo", other, sheet("4"))).status).toBe(403);
+  expect(await kept()).toEqual({ photos: 1, rows: 1 });
+  const refused = await call({}, client, ADULT_API + "/photo", other, sheet("4"));
+  expect(refused.status).toBe(403);
+  expect(await refused.json()).toMatchObject({ error: "withdrawn" });
+  expect(await kept()).toEqual({ photos: 1, rows: 1 });
+
+  const receipt = await env.DB.prepare("SELECT receipt FROM contributor_enrolments WHERE writer_id=?").bind(writer).first<string>("receipt");
+  expect((await call({ CONTRIBUTOR_APP_ENABLED: "1", ADMIN_REVIEWER_IDS: operatorId }, operator,
+    `${CONTRIBUTOR_API}/operator/withdrawals/${receipt}`, {})).status).toBe(200);
+  expect(await kept()).toEqual({ photos: 0, rows: 0 });
+  expect((await call({}, client, ADULT_API + "/photo", photo, sheet("3"))).status).toBe(403);
+  expect(await kept()).toEqual({ photos: 0, rows: 0 });
+});
+
+it("keeps the withdrawal record through a purge, so withdraw, purge, upload stays refused", async () => {
+  const client = new Client(), operator = new Client();
+  const writer = await openTrainWriterId(await client.signIn("adult-fixture-purged"));
+  const operatorId = await operator.signIn("adult-fixture-operator");
+  expect((await call({}, client, "/api/me/open-consent", agree)).status).toBe(200);
+  const photo = photoFixture("jpg"), other = photo.slice();
+  other[other.length - 3]! ^= 1;
+  expect((await call({}, client, ADULT_API + "/photo", photo, sheet("3"))).status).toBe(201);
+  const record = () => env.DB.prepare("SELECT receipt, withdrawn_at, purged_at FROM contributor_enrolments WHERE writer_id=?").bind(writer)
+    .first<{ receipt: string; withdrawn_at: string | null; purged_at: string | null }>();
+
+  await env.DB.prepare("UPDATE contributor_enrolments SET withdrawn_at='2026-12-22T10:00:00.000Z' WHERE writer_id=?").bind(writer).run();
+  const { receipt } = (await record())!;
+  for (let i = 0; i < 2; i++) {   // a repeated purge changes nothing
+    expect((await call({ CONTRIBUTOR_APP_ENABLED: "1", ADMIN_REVIEWER_IDS: operatorId }, operator,
+      `${CONTRIBUTOR_API}/operator/withdrawals/${receipt}`, {})).status).toBe(200);
+    expect(await record()).toEqual({ receipt, withdrawn_at: "2026-12-22T10:00:00.000Z", purged_at: expect.any(String) as string });
+  }
+
+  await call({}, client, "/api/me/open-consent", agree);   // accepting the terms again does not undo a withdrawal
+  for (const image of [photo, other]) {
+    const refused = await call({}, client, ADULT_API + "/photo", image, sheet("3"));
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toMatchObject({ error: "withdrawn" });
+  }
+  expect((await env.TRAIN_CAPTURE_MEDIA!.list({ prefix: quarantinePrefix(writer) })).objects).toHaveLength(0);
+  expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM adult_uploads WHERE writer_id=?").bind(writer).first("n")).toBe(0);
 });
