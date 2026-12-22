@@ -151,6 +151,23 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
     cache.delete(position);
   }
 
+  /** Whether the server took this answer or note: an answer moves on to another trial, a note is the stored one. */
+  function took(position: number, payload: Record<string, unknown>, { current }: HwQueue) {
+    return current?.position !== position || (payload.note_only === true &&
+      (current.note ?? current.review?.note ?? "") === String(payload.note).trim());
+  }
+
+  /**
+   * When the reply to an earlier note is lost, the server has a newer revision than this page and leaves the next
+   * write out. Its reply carries the newest revision, so the write goes once more with that.
+   */
+  async function write(position: number, payload: Record<string, unknown>) {
+    const path = `${base}/t/${position}/answer`;
+    const updated = await post<HwQueue>(path, payload);
+    return took(position, payload, updated) ? updated
+      : post<HwQueue>(path, { ...payload, revision: updated.current!.revision });
+  }
+
   async function load() {
     keys = null;
     paintView?.dispose();
@@ -186,7 +203,7 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
     let stalePaint = false;
     let letter: ReturnType<typeof letterPanel> | undefined;
 
-    async function save(path: string, payload: unknown, savedNote?: string, shownAt?: number) {
+    async function save(path: string, payload: Record<string, unknown>, savedNote?: string, shownAt?: number) {
       if (busy) return;
       busy = true;
       paintView?.setBusy(true);
@@ -196,7 +213,7 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
       if (undoButton) undoButton.disabled = true;
       status.textContent = "";
       try {
-        const updated = await post<HwQueue>(path, payload);
+        const updated = await (current && path.endsWith("/answer") ? write(current.position, payload) : post<HwQueue>(path, payload));
         if (!disposed) draw(updated, savedNote !== undefined && updated.current?.position === current?.position &&
           (updated.current?.note ?? updated.current?.review?.note ?? "") === savedNote.trim() ? shownAt ?? null : null);
       } catch (error) {
@@ -343,9 +360,11 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
         if (!note || shownAt === null || disposed || busy || note.value.trim() === noteSaved.trim()) return;
         const value = note.value;
         try {
-          const updated = await post<HwQueue>(`${base}/t/${trial.position}/answer`,
-            { revision: rev, latency_ms: latency(), note_only: true, note: value });
-          if (updated.current?.position === trial.position) { rev = updated.current.revision; noteSaved = value; }
+          const payload = { revision: rev, latency_ms: latency(), note_only: true, note: value };
+          const updated = await write(trial.position, payload);
+          if (updated.current?.position === trial.position) rev = updated.current.revision;
+          if (!took(trial.position, payload, updated)) throw new Error("note not saved");
+          noteSaved = value;
           if (!disposed && note.value === value) tick.textContent = t("ocr_note_tick");
         } catch (error) {
           if (error instanceof ApiFailure && error.status === 401) return hooks.signedOut();
