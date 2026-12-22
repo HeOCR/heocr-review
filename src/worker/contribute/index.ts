@@ -38,8 +38,8 @@ export function contributeEvent(value: string | undefined): ContributeEvent | nu
   } catch { return null; }
 }
 
-/** Nobody signs in here, so a file's writer is never known. Intake must not count one as a new person, or put its
- * handwriting in training or DEV: it may come from a DEV writer. The upload code groups files; it is not a writer. */
+/** Nobody signs in here, so a file's writer is never known. Its handwriting may come from a DEV writer of the adult
+ * page, so intake holds it (docs/runbooks/public-contribution.md). The upload code groups files; it is not a writer. */
 const WRITER = "unknown";
 const PHOTO_BYTES = 20*1024*1024;
 /** Reading the body holds the whole file, so a PDF stays well inside a Worker's memory. */
