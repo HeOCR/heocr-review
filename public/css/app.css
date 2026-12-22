@@ -560,6 +560,8 @@ main.doc:has(.line-completion) { max-width: 1280px; padding-block-start: 16px; }
 
 main.doc:has(.stream-list) { max-width: 920px; }
 main.doc .hub-title { margin: 0; }
+/* A file input has a fixed width of its own and pushed narrow phones sideways. */
+main.doc input[type="file"] { max-width: 100%; }
 .stream-list:not([hidden]) { grid-template-columns: repeat(2,minmax(0,1fr)); }
 .stream-list:empty { display: none; }
 .rv .hub-card, .hub-group { min-width: 0; border: 1px solid var(--line-strong); border-radius: 14px; }
