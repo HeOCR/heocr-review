@@ -79,4 +79,14 @@ it("takes an adult photo with the adult flag, a hashed writer key, prompt ids an
   const meta = await env.TRAIN_CAPTURE_MEDIA!.list({ prefix: quarantinePrefix(await openTrainWriterId(adminId)) + "adult/", include: ["customMetadata"] });
   expect(meta.objects[0]!.customMetadata).toMatchObject({ admin: "1" });
   expect(objects.objects[0]!.customMetadata).toMatchObject({ admin: "0" });
+
+  // Optional details: stored when given, null when not, refused when invalid.
+  const details = { "x-adult-ink": "blue", "x-adult-notebook": "yes", "x-adult-two-sided": "no" };
+  const photo2 = photoFixture("jpg").slice(); photo2[photo2.length - 3] ^= 1;
+  expect((await call({}, alice, ADULT_API + "/photo", photo2, sheet("5", { "x-adult-ink": "red" }))).status).toBe(400);
+  expect((await call({}, alice, ADULT_API + "/photo", photo2, sheet("5", details))).status).toBe(201);
+  const row = await env.DB.prepare("SELECT ink, notebook, two_sided FROM adult_uploads WHERE writer_id = ?1 AND sheet = 5").bind(writer).first();
+  expect(row).toEqual({ ink: "blue", notebook: 1, two_sided: 0 });
+  const plain = await env.DB.prepare("SELECT ink, notebook, two_sided FROM adult_uploads WHERE writer_id = ?1 AND sheet = 3").bind(writer).first();
+  expect(plain).toEqual({ ink: null, notebook: null, two_sided: null });
 });

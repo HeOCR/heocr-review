@@ -32,9 +32,13 @@ for (const isAdmin of [false, true]) test(`${isAdmin ? "an admin" : "an adult"} 
   const raster = await sharp({ create: { width: 60, height: 80, channels: 3, background: "white" } }).png().toBuffer();
   await page.getByLabel("Sheet number (printed at the top, e.g. 3/38)").fill("3");
   await page.getByLabel(/Photo of the page/).setInputFiles({ name: "invented.png", mimeType: "image/png", buffer: raster });
+  await expect(page.getByText(/Any paper is welcome/)).toBeVisible();
+  await page.getByLabel("Ink").selectOption("black");
+  await page.getByLabel("Written on both sides?").selectOption("yes");
   await page.getByRole("checkbox", { name: /photo shows only the page/ }).check();
   await page.getByRole("button", { name: "Send" }).click();
   await expect(page.getByText(/Thank you! The photo was received/)).toBeVisible();
-  expect(sent[0]).toMatchObject({ "x-adult-kind": "sheet", "x-adult-ref": "3", "x-adult-privacy": "confirmed", "content-type": "image/jpeg" });
+  expect(sent[0]).toMatchObject({ "x-adult-kind": "sheet", "x-adult-ref": "3", "x-adult-privacy": "confirmed", "content-type": "image/jpeg",
+    "x-adult-ink": "black", "x-adult-notebook": "", "x-adult-two-sided": "yes" });
   await page.screenshot({ path: test.info().outputPath(`adult-phone-${isAdmin ? "admin" : "adult"}.png`), fullPage: true });
 });
