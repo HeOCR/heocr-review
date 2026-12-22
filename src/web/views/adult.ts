@@ -43,6 +43,18 @@ export const ADULT_COPY = {
   },
 } as const;
 
+/**
+ * The sentence on screen, by id. A phone may reload the page while its camera is open, and the photo must carry the
+ * sentence that was copied, not a new random one.
+ */
+const SENTENCE = "heocr-review.adult-sentence";
+function keptSentence(): string | null {
+  try { return sessionStorage.getItem(SENTENCE); } catch { return null; }
+}
+function keepSentence(id: string): void {
+  try { sessionStorage.setItem(SENTENCE, id); } catch { /* storage blocked: the page still works */ }
+}
+
 export function adultView(signedOut: () => void) {
   const language = lang(), copy = ADULT_COPY[language];
   let stopped = false, prompts: AdultPrompt[] = [], current: AdultPrompt | null = null;
@@ -60,8 +72,9 @@ export function adultView(signedOut: () => void) {
   const notebook = choice(["yes", copy.yes], ["no", copy.no]);
   const twoSided = choice(["yes", copy.yes], ["no", copy.no]);
   const send = h("button", { type: "submit", class: "act primary" }, copy.send);
-  const draw = () => {
-    current = prompts.length ? prompts[Math.floor(Math.random() * prompts.length)]! : null;
+  const draw = (kept: string | null = null) => {
+    current = prompts.find(p => p.id === kept) ?? prompts[Math.floor(Math.random() * prompts.length)] ?? null;
+    if (current) keepSentence(current.id);
     promptBox.textContent = current?.text ?? "";
     idLine.textContent = current?.id ?? "";
   };
@@ -113,7 +126,7 @@ export function adultView(signedOut: () => void) {
       if (stopped) return;
       prompts = state.prompts;
       counter.textContent = copy.counter(state.writers, state.goal || ADULT_GOAL);
-      if (!current) draw();
+      if (!current) draw(keptSentence());
     } catch (error) {
       if (error instanceof ApiFailure && error.status === 401) return signedOut();
       if (!stopped) notice.textContent = copy.retry;
@@ -125,7 +138,7 @@ export function adultView(signedOut: () => void) {
     h("section", { class: "card" }, h("h2", {}, copy.step1),
       h("p", {}, h("a", { href: ADULT_PDF, class: "act primary", download: "" }, copy.sheets)), h("p", { class: "muted" }, copy.sheetHint),
       h("p", {}, copy.or), promptBox, idLine, h("p", { class: "muted" }, copy.writeOn),
-      h("button", { type: "button", class: "act quiet", onclick: draw }, copy.another), h("p", {}, copy.free), h("p", { class: "muted" }, copy.paperHint)),
+      h("button", { type: "button", class: "act quiet", onclick: () => draw() }, copy.another), h("p", {}, copy.free), h("p", { class: "muted" }, copy.paperHint)),
     h("section", { class: "card" }, h("h2", {}, copy.step2), form));
   return { el, dispose: () => { stopped = true; } };
 }

@@ -72,3 +72,33 @@ test("a person who withdrew is told so, not asked to try again", async ({ page }
   await page.getByRole("button", { name: "Send" }).click();
   await expect(page.getByText(/You have withdrawn/)).toBeVisible();
 });
+
+test("the sentence on screen stays the same when the phone reloads the page, and its id goes with the photo", async ({ page }) => {
+  await page.route("**/api/config", async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...await response.json(), openContribution: true, adult: true } });
+  });
+  await page.route("**/api/me", route => route.fulfill({ json: { reviewerId: "rv_00000002", hwOnly: true, isAdmin: false, openConsentCurrent: true } }));
+  const prompts = Array.from({ length: 200 }, (_, i) => ({ id: `ad1-${String(i + 1).padStart(3, "0")}`, text: `משפט מומצא ${i + 1}` }));
+  await page.route(`**${ADULT_API}`, route => route.fulfill({ json: { goal: 40, writers: 7, sheets: 38, prompts } }));
+  const sent: string[] = [];
+  await page.route(`**${ADULT_API}/photo`, async route => {
+    sent.push(route.request().headers()["x-adult-ref"]!);
+    await route.fulfill({ status: 201, json: { received: true, duplicate: false } });
+  });
+  await page.goto("/app/?lang=en#adult");
+  const id = page.locator(".adult small");
+  await expect(id).toHaveText(/^ad1-/);
+  const copied = await id.innerText();
+  for (let i = 0; i < 3; i++) {
+    await page.reload();
+    await expect(id).toHaveText(copied);
+  }
+  const raster = await sharp({ create: { width: 60, height: 80, channels: 3, background: "white" } }).png().toBuffer();
+  await page.getByLabel("What is in the photo").selectOption("prompt");
+  await page.getByLabel(/Photo of the page/).setInputFiles({ name: "invented.png", mimeType: "image/png", buffer: raster });
+  await page.getByRole("checkbox", { name: /photo shows only the page/ }).check();
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(page.getByText(/Thank you! The photo was received/)).toBeVisible();
+  expect(sent).toEqual([copied]);
+});
