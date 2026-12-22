@@ -2,7 +2,7 @@ import { applyD1Migrations } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { beforeEach, expect, it, vi } from "vitest";
 import { ADULT_API, type AdultState } from "../../src/shared/adult";
-import { NOTEBOOK_API, type NotebookPage } from "../../src/shared/notebook";
+import { NOTEBOOK_API, type NotebookChoices, type NotebookPage } from "../../src/shared/notebook";
 import { OPEN_CONSENT_VERSION, openConsentHash } from "../../src/shared/open-contribution";
 import { codeFor, linesKey } from "../../src/shared/public-handwriting";
 import { assignPack, PACK_HOLD_MS } from "../../src/worker/adult-packs";
@@ -104,6 +104,9 @@ it("records everything a pack writer sends as DEV: a pack sheet, a free page and
     units_sha256: "b".repeat(64), receipt_sha256: "c".repeat(64), source_commit: "d".repeat(40), roster_sha256: await hash("story0\n"),
     index_sha256: index, origin: "train_pd", scope: "writer_prompt_catalog_only" });
   const settings = { NOTEBOOK_CATALOG_SHA256: catalog, NOTEBOOK_ADMISSION_SHA256: admission };
+  // The notebook page points to the sheets until all three are sent, and never for someone without a pack.
+  const first = async (who: Client) => (await (await call(who, NOTEBOOK_API, undefined, {}, settings)).json<NotebookChoices>()).sheetsFirst;
+  expect(await first(client)).toBe(true);
   const issued = await call(client, `${NOTEBOOK_API}/pages`, { genre: "story", mode: "notebook", count: 1, catalogSha256: catalog }, {}, settings);
   expect(issued.status).toBe(200);
   const [page] = await issued.json<NotebookPage[]>();
@@ -118,6 +121,10 @@ it("records everything a pack writer sends as DEV: a pack sheet, a free page and
   expect(stored).toHaveLength(4);
   expect(stored.filter(o => o.key.includes("/adult/")).map(o => o.customMetadata!.split)).toEqual(["DEV", "DEV", "DEV"]);
   expect(await env.DB.prepare("SELECT split FROM contributor_enrolments WHERE writer_id=?").bind(writerId).first("split")).toBe("dev");
+  for (const ref of ["1", "3"]) expect((await send(client, "pack", ref, Number(ref) + 10)).status).toBe(201);
+  expect(await first(client)).toBe(false);
+  await others(7, Date.now());
+  expect(await first((await person("pack-none")).client)).toBe(false);
 });
 
 it("shows everyone after the eighth place the usual page, and their photos stay TRAIN", async () => {

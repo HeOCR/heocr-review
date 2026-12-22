@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import sharp from "sharp";
 import { ADULT_API } from "../../src/shared/adult";
+import { NOTEBOOK_API } from "../../src/shared/notebook";
 
 test.use({ viewport: { width: 390, height: 844 } });
 
@@ -155,3 +156,20 @@ for (const width of [320, 390]) for (const lang of ["he", "en"]) test(`a writer 
   await expect(sheets.first().locator("summary")).toContainText(lang === "he" ? "נשלח" : "sent");
   await fits();
 });
+
+for (const lang of ["he", "en"]) for (const route of ["notebook", "print-handwriting"]) for (const sheetsFirst of [true, false])
+  test(`the ${route} page in ${lang} ${sheetsFirst ? "sends a pack writer to their three sheets" : "says nothing about sheets to others"}`, async ({ page }) => {
+    await page.route("**/api/config", async r => {
+      const response = await r.fetch();
+      await r.fulfill({ response, json: { ...await response.json(), openContribution: true, adult: true, notebook: true } });
+    });
+    await page.route("**/api/me", r => r.fulfill({ json: { reviewerId: "rv_00000002", hwOnly: true, isAdmin: false, openConsentCurrent: true } }));
+    await page.route(`**${NOTEBOOK_API}`, r => r.fulfill({ json: { catalogSha256: "a".repeat(64), choices: [{ id: "story", title: { he: "סיפור", en: "Story" } }], sheetsFirst } }));
+    await page.goto(`/app/?lang=${lang}#${route}`);
+    await expect(page.getByRole("combobox").first()).toBeEnabled();
+    const link = page.locator('main a[href="#adult"]');
+    await expect(link).toBeVisible({ visible: sheetsFirst });
+    expect(await page.locator("main").innerText()).not.toMatch(/DEV|TRAIN/);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    if (sheetsFirst) await page.screenshot({ path: test.info().outputPath(`sheets-first-${route}-${lang}.png`) });
+  });
