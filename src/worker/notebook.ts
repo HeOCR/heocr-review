@@ -1,9 +1,10 @@
 import { notebookLineFlag, NOTEBOOK_MAX_BYTES, type NotebookPage, type NotebookUpload } from "../shared/notebook";
+import type { ContributorSplit } from "../shared/contributor";
 import { OPEN_CONSENT_VERSION } from "../shared/open-contribution";
 import { requireReviewer, type Ctx } from "./api";
 import { isAdmin } from "./admins";
-import { gone, hash, quarantinePrefix } from "./contributor/config";
-import { enrolOpenIntake, openTrainConsent, openTrainWriterId } from "./contributor/open-intake";
+import { gone, hash, quarantinePrefix, submissionBucket } from "./contributor/config";
+import { enrolOpenIntake, openEnrolmentSplit, openTrainConsent, openTrainWriterId } from "./contributor/open-intake";
 import { randomId } from "./crypto";
 import { imageFrame } from "./handwriting/image";
 import { assertSameOrigin, HttpError, json, readBytes, readJson } from "./http";
@@ -26,10 +27,10 @@ async function access(ctx: Ctx) {
 }
 
 async function ownedManifest(ctx: Ctx, writerId: string, code: string) {
-  const row = await ctx.env.DB.prepare(`SELECT manifest_json FROM notebook_pages
+  const row = await ctx.env.DB.prepare(`SELECT manifest_json,split FROM notebook_pages
     JOIN contributor_enrolments USING (writer_id)
-    WHERE code=?1 AND writer_id=?2 AND page_id IS NOT NULL AND split='train' AND open_contribution=1 AND withdrawn_at IS NULL`)
-    .bind(code, writerId).first<string>("manifest_json");
+    WHERE code=?1 AND writer_id=?2 AND page_id IS NOT NULL AND open_contribution=1 AND withdrawn_at IS NULL`)
+    .bind(code, writerId).first<{ manifest_json: string; split: ContributorSplit }>();
   if (!row) throw gone();
   return row;
 }
@@ -52,6 +53,8 @@ export async function notebookIssue(ctx: Ctx): Promise<Response> {
   for (let i = 1; i < count; i++) enforce(LIMITS.writeMinute, actor, ctx.now);
   await enrolOpenIntake(ctx, { writer: { id: writerId, writerAccount: actor }, consent });
   const db = ctx.env.DB;
+  const split = await openEnrolmentSplit(db, writerId);
+  if (!split) throw gone();
   // One guarded statement assigns the entire pack or none. A racing request
   // re-samples against the committed history, never returning the winner's code.
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -60,14 +63,14 @@ export async function notebookIssue(ctx: Ctx): Promise<Response> {
     const picked = await drawPages(bucket, blocks, genre, new Set(seen.results.map(r => r.page_id)), count);
     const pages: NotebookPage[] = picked.map(prompt => ({ ...prompt, mode, catalogSha256, code: randomId("NB-", 6).toUpperCase() }));
     const records = pages.map(page => ({ id: page.page_id, code: page.code,
-      manifest: JSON.stringify({ schema: "heocr.notebook_page.v2", split: "TRAIN", page, genre, admissionSha256,
+      manifest: JSON.stringify({ schema: "heocr.notebook_page.v2", split: split.toUpperCase(), page, genre, admissionSha256,
         consent: { ...consent, version: OPEN_CONSENT_VERSION } }) }));
     const saved = await db.prepare(`WITH pack AS (
         SELECT value->>'id' AS id, value->>'code' AS code, value->>'manifest' AS manifest FROM json_each(?1)
       )
       INSERT INTO notebook_pages(code,writer_id,catalog_sha256,prompt_id,page_id,manifest_json,issued_at)
       SELECT code,?2,?3,id,id,manifest,?4 FROM pack
-      WHERE EXISTS (SELECT 1 FROM contributor_enrolments WHERE writer_id=?2 AND split='train'
+      WHERE EXISTS (SELECT 1 FROM contributor_enrolments WHERE writer_id=?2
         AND open_contribution=1 AND withdrawn_at IS NULL)
       AND NOT EXISTS (SELECT 1 FROM pack p JOIN notebook_pages n ON n.writer_id=?2 AND n.page_id=p.id)`)
       .bind(JSON.stringify(records), writerId, catalogSha256, ctx.now).run();
@@ -80,13 +83,15 @@ export async function notebookIssue(ctx: Ctx): Promise<Response> {
 
 export async function notebookPage(ctx: Ctx, code: string): Promise<Response> {
   const row = await ownedManifest(ctx, (await access(ctx)).writerId, code);
-  const { page } = JSON.parse(row) as { page: NotebookPage };
+  const { page } = JSON.parse(row.manifest_json) as { page: NotebookPage };
   return json(page, 200, noStore);
 }
 
 export async function notebookUpload(ctx: Ctx, code: string): Promise<Response> {
-  const { bucket, writerId } = await access(ctx);
-  const row = await ownedManifest(ctx, writerId, code);
+  const { writerId } = await access(ctx);
+  const { manifest_json: row, split } = await ownedManifest(ctx, writerId, code);
+  const bucket = submissionBucket(ctx.env, split);
+  if (!bucket) throw gone();
   const { page } = JSON.parse(row) as { page: NotebookPage };
   const rawCount = ctx.request.headers.get("x-notebook-lines");
   if (rawCount !== null && !/^([1-9]|[1-9][0-9]|1[0-9][0-9]|200)$/.test(rawCount)) throw new HttpError(400, "notebook_line_count");

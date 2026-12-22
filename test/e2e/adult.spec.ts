@@ -102,3 +102,56 @@ test("the sentence on screen stays the same when the phone reloads the page, and
   await expect(page.getByText(/Thank you! The photo was received/)).toBeVisible();
   expect(sent).toEqual([copied]);
 });
+
+for (const width of [320, 390]) for (const lang of ["he", "en"]) test(`a writer copies their own three sheets one by one on a ${width}px phone in ${lang}`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 740 });
+  await page.route("**/api/config", async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...await response.json(), openContribution: true, adult: true } });
+  });
+  await page.route("**/api/me", route => route.fulfill({ json: { reviewerId: "rv_00000002", hwOnly: true, isAdmin: false, openConsentCurrent: true } }));
+  const pack = [1, 2, 3].map(n => ({ sent: false, lines: Array.from({ length: 10 }, (_, i) =>
+    `בגיליון ${n} כתוב משפט מומצא וארוך למדי, מספר ${i + 1}, כדי לבדוק שהשורה נשברת יפה במסך צר.`) }));
+  await page.route(`**${ADULT_API}`, route => route.fulfill({ json: { goal: 40, writers: 4, sheets: 38, prompts: [{ id: "ad1-001", text: "משפט מומצא" }], pack } }));
+  const sent: string[] = [];
+  await page.route(`**${ADULT_API}/photo`, async route => {
+    const headers = route.request().headers();
+    sent.push(`${headers["x-adult-kind"]}:${headers["x-adult-ref"]}`);
+    if (headers["x-adult-kind"] === "pack") pack[Number(headers["x-adult-ref"]) - 1]!.sent = true;
+    await route.fulfill({ status: 201, json: { received: true, duplicate: false } });
+  });
+  await page.goto(`/app/?lang=${lang}#adult`);
+  const sheets = page.locator(".adult-sheet"), kind = page.locator(".adult select").first();
+  await expect(sheets).toHaveCount(3);
+  await expect(sheets.first().locator("li")).toHaveCount(10);
+  await expect(sheets.first().locator("li").last()).toBeVisible();
+  await expect(sheets.nth(1).locator("li").first()).toBeHidden();                    // one open sheet at a time to begin with
+  await expect(page.getByText("ad1-001")).toHaveCount(0);                             // no general sheets beside their own
+  await expect(page.locator('a[href$="adult_drive_v1.2.pdf"]')).toHaveCount(0);
+  await expect(page.locator(".adult > p[role=status]")).toBeHidden();                 // four writers: too few to show
+  const chosen = page.locator(".adult-chosen");
+  await expect(page.locator(".adult-photo .act")).toHaveText(lang === "he" ? "צילום או בחירת תמונה" : "Take or choose a photo");
+  await page.locator('.adult input[type="checkbox"]').check();
+  await page.locator('.adult button[type="submit"]').click();                         // no photo yet: said in the page's language
+  await expect(page.getByText(lang === "he" ? "בחרו צילום וסמנו את האישור." : "Choose a photo and tick the box.")).toBeVisible();
+  const [picker] = await Promise.all([page.waitForEvent("filechooser"), page.locator(".adult-photo .act").click({ force: true })]);
+  expect(picker.isMultiple()).toBe(false);
+  const fits = async () => expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  await fits();
+  await page.screenshot({ path: test.info().outputPath(`pack-${lang}-${width}.png`), fullPage: true });
+
+  const raster = await sharp({ create: { width: 60, height: 80, channels: 3, background: "white" } }).png().toBuffer();
+  for (const expected of ["pack:1", "pack:2", "pack:3", "free"]) {
+    await expect(kind).toHaveValue(expected);
+    await page.locator('.adult input[type="file"]').setInputFiles({ name: "invented.png", mimeType: "image/png", buffer: raster });
+    await expect(chosen).toContainText("invented.png");
+    if (expected === "pack:1") await page.screenshot({ path: test.info().outputPath(`chosen-${lang}-${width}.png`), fullPage: true });
+    await page.locator('.adult input[type="checkbox"]').check();
+    await page.locator('.adult button[type="submit"]').click();
+    await expect(page.locator('.adult input[type="checkbox"]')).not.toBeChecked();
+    await expect(chosen).toBeEmpty();
+  }
+  expect(sent).toEqual(["pack:1", "pack:2", "pack:3", "free:"]);
+  await expect(sheets.first().locator("summary")).toContainText(lang === "he" ? "נשלח" : "sent");
+  await fits();
+});
