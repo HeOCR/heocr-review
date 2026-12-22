@@ -1,0 +1,83 @@
+import { ADULT_GOAL, ADULT_MAX_BYTES, ADULT_SHEET_VERSION, adultPromptId,
+  type AdultKind, type AdultState, type AdultUpload } from "../shared/adult";
+import { knownPrompt, onScreenPrompts, sheetCount, sheetPromptIds } from "./adult-prompts";
+import { OPEN_CONSENT_VERSION } from "../shared/open-contribution";
+import { requireReviewer, type Ctx } from "./api";
+import { isAdmin } from "./admins";
+import { gone, hash, quarantinePrefix } from "./contributor/config";
+import { enrolOpenIntake, openTrainConsent, openTrainWriterId } from "./contributor/open-intake";
+import { randomId } from "./crypto";
+import { imageFrame } from "./handwriting/image";
+import { assertSameOrigin, HttpError, json, readBytes } from "./http";
+import { adultConfigured } from "./open-contribution";
+import { UnsupportedPhoto } from "./ph1/exif";
+import { sanitizePhoto } from "./ph1/photo";
+import { enforce, LIMITS } from "./ratelimit";
+
+const noStore = { "cache-control": "private, no-store" };
+
+const writers = async (db: D1Database) =>
+  (await db.prepare("SELECT COUNT(DISTINCT writer_id) AS n FROM adult_uploads").first<{ n: number }>())?.n ?? 0;
+
+/** The public progress counter: how many writers have sent at least one photo. No names, no ids. */
+export async function adultCount(ctx: Ctx): Promise<Response> {
+  if (!adultConfigured(ctx.env, ctx.url)) throw gone();
+  return json({ goal: ADULT_GOAL, writers: await writers(ctx.env.DB) }, 200, { "cache-control": "public, max-age=60" });
+}
+
+async function access(ctx: Ctx) {
+  if (!adultConfigured(ctx.env, ctx.url)) throw gone();
+  if (ctx.request.method === "POST") assertSameOrigin(ctx.request);
+  const actor = (await requireReviewer(ctx)).id;
+  if (isAdmin(ctx.env, actor)) throw gone();
+  enforce(ctx.request.method === "POST" ? LIMITS.writeMinute : LIMITS.readMinute, actor, ctx.now);
+  const consent = await openTrainConsent(ctx, actor);
+  if (!consent) throw new HttpError(403, "consent_required");
+  return { actor, consent, bucket: ctx.env.TRAIN_CAPTURE_MEDIA!, writerId: await openTrainWriterId(actor) };
+}
+
+/** The page's state: the goal, the counter, and the prompts that may be shown on screen. */
+export async function adultState(ctx: Ctx): Promise<Response> {
+  await access(ctx);
+  return json({ goal: ADULT_GOAL, writers: await writers(ctx.env.DB), sheets: sheetCount, prompts: onScreenPrompts() } satisfies AdultState, 200, noStore);
+}
+
+export async function adultUpload(ctx: Ctx): Promise<Response> {
+  const { bucket, consent, actor, writerId } = await access(ctx);
+  const h = ctx.request.headers;
+  const kind = h.get("x-adult-kind") as AdultKind | null, ref = h.get("x-adult-ref") ?? "";
+  if (kind !== "sheet" && kind !== "prompt" && kind !== "free") throw new HttpError(400, "adult_kind");
+  let sheet: number | null = null, promptIds: string[] = [];
+  if (kind === "sheet") {
+    sheet = /^[0-9]{1,2}$/.test(ref) ? Number(ref) : 0;
+    promptIds = sheetPromptIds(sheet);
+    if (!promptIds.length) throw new HttpError(400, "adult_sheet");
+  } else if (kind === "prompt") {
+    if (!adultPromptId.test(ref) || !knownPrompt(ref)) throw new HttpError(400, "adult_prompt");
+    promptIds = [ref];
+  }
+  if (h.get("x-adult-privacy") !== "confirmed") throw new HttpError(400, "adult_privacy");
+  if (h.get("content-type") !== "image/jpeg") throw new HttpError(415, "adult_photo");
+  const incoming = await readBytes(ctx.request, ADULT_MAX_BYTES, "adult_photo");
+  const frame = imageFrame(incoming);
+  if (frame?.mime !== "image/jpeg" || Math.max(frame.width, frame.height) > 2400) throw new HttpError(415, "adult_photo");
+  let bytes;
+  try {
+    bytes = sanitizePhoto(incoming, true).bytes;
+  } catch (error) {
+    if (error instanceof UnsupportedPhoto) throw new HttpError(415, "adult_photo");
+    throw error;
+  }
+  const sha256 = await hash(bytes);
+  const key = `${quarantinePrefix(writerId)}adult/${sha256}.jpg`;
+  await enrolOpenIntake(ctx, { writer: { id: writerId, writerAccount: actor }, consent });
+  const metadata = { adult: "confirmed", writer: writerId, kind, sheet: sheet === null ? "" : String(sheet), promptIds: promptIds.join(","),
+    free: kind === "free" ? "yes" : "no", sheetVersion: ADULT_SHEET_VERSION, consentVersion: OPEN_CONSENT_VERSION, sha256,
+    receivedAt: new Date(ctx.now).toISOString(), screening: "pending" };
+  const stored = await bucket.put(key, bytes, { onlyIf: { etagDoesNotMatch: "*" }, customMetadata: metadata,
+    httpMetadata: { contentType: "image/jpeg", cacheControl: "private, no-store" } });
+  await ctx.env.DB.prepare(`INSERT OR IGNORE INTO adult_uploads(id,writer_id,kind,sheet,prompt_ids,free,sha256,r2_key,received_at)
+    VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)`)
+    .bind(randomId("au-", 8), writerId, kind, sheet, JSON.stringify(promptIds), kind === "free" ? 1 : 0, sha256, key, ctx.now).run();
+  return json({ received: true, duplicate: !stored } satisfies AdultUpload, stored ? 201 : 200, noStore);
+}

@@ -13,6 +13,7 @@ export interface ConfigResponse {
   openContribution?: boolean;
   openIntake?: boolean;
   notebook?: boolean;
+  adult?: boolean;
 }
 
 export interface MeResponse {

@@ -1,0 +1,15 @@
+/** The adult handwriting drive: copy sheets v1.2 (HeOCR/htext data/hw_copy_sheets/adult_drive_v1), 300 prompts, 8 to a sheet. */
+export const ADULT_API = "/api/adult";
+export const ADULT_GOAL = 40;
+export const ADULT_SHEET_VERSION = "adult_drive_v1.2";
+/** 300 prompts, eight to a sheet (checked against the prompt data in the worker tests). */
+export const ADULT_SHEETS = 38;
+export const ADULT_PDF = "https://github.com/HeOCR/htext/raw/main/data/hw_copy_sheets/adult_drive_v1/adult_drive_v1.2.pdf";
+export const ADULT_MAX_BYTES = 6 * 1024 * 1024;
+export const adultPromptId = /^ad1-[0-9]{3}$/;
+
+export type AdultPrompt = { id: string; text: string };
+export type AdultKind = "sheet" | "prompt" | "free";
+export interface AdultState { goal: number; writers: number; sheets: number; prompts: AdultPrompt[] }
+export interface AdultUpload { received: true; duplicate: boolean }
+

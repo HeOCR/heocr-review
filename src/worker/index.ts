@@ -22,6 +22,7 @@ import type { Env } from "./env";
 import { HttpError, errorResponse, json } from "./http";
 import { isD1QuotaError, secondsToUtcMidnight } from "./ratelimit";
 import { openContributionEnabled } from "./open-contribution";
+import { adultCount, adultState, adultUpload } from "./adult";
 import { notebookIssue, notebookPage, notebookPrompts, notebookUpload } from "./notebook";
 
 type Handler = (ctx: Ctx, ...params: string[]) => Promise<Response>;
@@ -51,6 +52,9 @@ const ROUTES: [string, RegExp, Handler][] = [
   ["GET", /^\/api\/me$/, (c) => api.getMe(c)],
   ["POST", /^\/api\/me\/terms$/, (c) => api.acceptTerms(c)],
   ["POST", /^\/api\/me\/open-consent$/, (c) => api.acceptOpenConsent(c)],
+  ["GET", /^\/api\/adult\/count$/, (c) => adultCount(c)],
+  ["GET", /^\/api\/adult$/, (c) => adultState(c)],
+  ["POST", /^\/api\/adult\/photo$/, (c) => adultUpload(c)],
   ["GET", /^\/api\/notebook$/, (c) => notebookPrompts(c)],
   ["POST", /^\/api\/notebook\/pages$/, (c) => notebookIssue(c)],
   ["GET", /^\/api\/notebook\/pages\/(NB-[A-F0-9]{12})$/, (c, code) => notebookPage(c, code!)],
