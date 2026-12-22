@@ -67,7 +67,7 @@ may also send handwriting here. For handwriting, filled forms included, `receive
 - From then on: hold it. Do not use it in TRAIN or DEV, and do not reject or delete it. heocr-lead decides once the 8
   places are filled.
 
-#229 went live: not yet; write the UTC time here at the deploy.
+#229 went live on 2026-12-22 at 17:35:34 UTC (19:35:34 in Israel). Compare `received_at` with that moment.
 
 **The sealed bucket's list.** `GET /api/contribute/operator/export?day=YYYY-MM-DD&bucket=sealed` with the same bearer returns
 the same rows for the sealed bucket, without file name, make, model, removed tags or download path (and with `moved_from`,
