@@ -4,6 +4,19 @@ import { ADULT_API } from "../../src/shared/adult";
 
 test.use({ viewport: { width: 390, height: 844 } });
 
+for (const width of [320, 360]) for (const lang of ["he", "en"]) test(`the page fits a ${width}px phone in ${lang}`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 740 });
+  await page.route("**/api/config", async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...await response.json(), openContribution: true, adult: true } });
+  });
+  await page.route("**/api/me", route => route.fulfill({ json: { reviewerId: "rv_00000002", hwOnly: true, isAdmin: false, openConsentCurrent: true } }));
+  await page.route(`**${ADULT_API}`, route => route.fulfill({ json: { goal: 40, writers: 7, sheets: 38, prompts: [{ id: "ad1-001", text: "משפט מומצא" }] } }));
+  await page.goto(`/app/?lang=${lang}#adult`);
+  await expect(page.getByText("ad1-001")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+});
+
 for (const isAdmin of [false, true]) test(`${isAdmin ? "an admin" : "an adult"} sees the plan, the counter and a prompt, and sends a photo of a sheet from a phone`, async ({ page }) => {
   await page.route("**/api/config", async route => {
     const response = await route.fetch();
