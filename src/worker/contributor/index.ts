@@ -479,9 +479,16 @@ export async function contributor(ctx: Ctx) {
     enforce(method==="GET" ? LIMITS.readMinute : LIMITS.writeMinute,actor,ctx.now);
     const publicSignup = openContributionEnabled(ctx.env,ctx.url);
     if (publicSignup && method==="POST" && (options || suffix==="/enrolments")) throw gone();
+    const own: {writer:string;ageBand:AgeBand;role:"writer"}[] = [];
     if (suffix==="/enrolments" && method==="GET") {
-      const publicWriter = await openAccess(ctx,actor);
-      if (publicWriter) return json({enrolments:[{writer:publicWriter.writer.id,ageBand:"18_plus",role:"writer"}]},200,privateHeaders);
+      const guardian = await ctx.env.DB.prepare("SELECT 1 FROM contributor_enrolments WHERE guardian_account=? LIMIT 1").bind(actor).first();
+      const publicWriter = await openAccess(ctx,actor).catch((error: unknown) => {
+        // A guardian keeps access to their child's enrolment also when their own cannot be opened.
+        if (guardian && error instanceof HttpError) return undefined;
+        throw error;
+      });
+      if (publicWriter) own.push({writer:publicWriter.writer.id,ageBand:"18_plus",role:"writer"});
+      if (publicWriter && !guardian) return json({enrolments:own},200,privateHeaders);
     }
     const signup=await handwritingPlan(ctx);
     const family=await familyStaffPlan(ctx);
@@ -494,8 +501,8 @@ export async function contributor(ctx: Ctx) {
           (await contributorManifest(ctx.env)).writers)];
       // Existing private v3 writers can still pair a guardian. Public enrolment uses its own consent and route.
       const open=signup ?? (publicSignup ? null : family);
-      return json({enrolments:writers.filter(w=>w.guardianAccount===actor||w.writerAccount===actor)
-        .map(w=>({writer:w.id,ageBand:w.ageBand,role:w.writerAccount===actor?"writer":"guardian"})),
+      return json({enrolments:[...own,...writers.filter(w=>w.guardianAccount===actor||w.writerAccount===actor)
+        .map(w=>({writer:w.id,ageBand:w.ageBand,role:w.writerAccount===actor?"writer":"guardian"}))],
         ...(open && !formWriterReserved(forms, actor) && !await handwritingOptedOut(ctx,actor) ? {signup:{guardian:open.manifest.policy.guardian,
           version:open.manifest.policy.version,...(publicSignup ? {guardianOnly:true} : {})}} : {})},200,privateHeaders);
     }
