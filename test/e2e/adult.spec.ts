@@ -112,7 +112,7 @@ for (const width of [320, 390]) for (const lang of ["he", "en"]) test(`a writer 
   await page.route("**/api/me", route => route.fulfill({ json: { reviewerId: "rv_00000002", hwOnly: true, isAdmin: false, openConsentCurrent: true } }));
   const pack = [1, 2, 3].map(n => ({ sent: false, lines: Array.from({ length: 10 }, (_, i) =>
     `בגיליון ${n} כתוב משפט מומצא וארוך למדי, מספר ${i + 1}, כדי לבדוק שהשורה נשברת יפה במסך צר.`) }));
-  await page.route(`**${ADULT_API}`, route => route.fulfill({ json: { goal: 40, writers: 7, sheets: 38, prompts: [{ id: "ad1-001", text: "משפט מומצא" }], pack } }));
+  await page.route(`**${ADULT_API}`, route => route.fulfill({ json: { goal: 40, writers: 4, sheets: 38, prompts: [{ id: "ad1-001", text: "משפט מומצא" }], pack } }));
   const sent: string[] = [];
   await page.route(`**${ADULT_API}/photo`, async route => {
     const headers = route.request().headers();
@@ -128,6 +128,14 @@ for (const width of [320, 390]) for (const lang of ["he", "en"]) test(`a writer 
   await expect(sheets.nth(1).locator("li").first()).toBeHidden();                    // one open sheet at a time to begin with
   await expect(page.getByText("ad1-001")).toHaveCount(0);                             // no general sheets beside their own
   await expect(page.locator('a[href$="adult_drive_v1.2.pdf"]')).toHaveCount(0);
+  await expect(page.locator(".adult > p[role=status]")).toBeHidden();                 // four writers: too few to show
+  const chosen = page.locator(".adult-chosen");
+  await expect(page.locator(".adult-photo .act")).toHaveText(lang === "he" ? "צילום או בחירת תמונה" : "Take or choose a photo");
+  await page.locator('.adult input[type="checkbox"]').check();
+  await page.locator('.adult button[type="submit"]').click();                         // no photo yet: said in the page's language
+  await expect(page.getByText(lang === "he" ? "בחרו צילום וסמנו את האישור." : "Choose a photo and tick the box.")).toBeVisible();
+  const [picker] = await Promise.all([page.waitForEvent("filechooser"), page.locator(".adult-photo .act").click({ force: true })]);
+  expect(picker.isMultiple()).toBe(false);
   const fits = async () => expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
   await fits();
   await page.screenshot({ path: test.info().outputPath(`pack-${lang}-${width}.png`), fullPage: true });
@@ -136,9 +144,12 @@ for (const width of [320, 390]) for (const lang of ["he", "en"]) test(`a writer 
   for (const expected of ["pack:1", "pack:2", "pack:3", "free"]) {
     await expect(kind).toHaveValue(expected);
     await page.locator('.adult input[type="file"]').setInputFiles({ name: "invented.png", mimeType: "image/png", buffer: raster });
+    await expect(chosen).toContainText("invented.png");
+    if (expected === "pack:1") await page.screenshot({ path: test.info().outputPath(`chosen-${lang}-${width}.png`), fullPage: true });
     await page.locator('.adult input[type="checkbox"]').check();
     await page.locator('.adult button[type="submit"]').click();
     await expect(page.locator('.adult input[type="checkbox"]')).not.toBeChecked();
+    await expect(chosen).toBeEmpty();
   }
   expect(sent).toEqual(["pack:1", "pack:2", "pack:3", "free:"]);
   await expect(sheets.first().locator("summary")).toContainText(lang === "he" ? "נשלח" : "sent");

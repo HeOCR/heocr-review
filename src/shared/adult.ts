@@ -1,6 +1,8 @@
 /** The adult handwriting drive: copy sheets v1.2 (HeOCR/htext data/hw_copy_sheets/adult_drive_v1), 300 prompts, 8 to a sheet. */
 export const ADULT_API = "/api/adult";
 export const ADULT_GOAL = 40;
+/** The page shows its counter from this many writers on: a very low number puts people off. */
+export const ADULT_COUNTER_FROM = 5;
 export const ADULT_SHEET_VERSION = "adult_drive_v1.2";
 /** 300 prompts, eight to a sheet (checked against the prompt data in the worker tests). */
 export const ADULT_SHEETS = 38;

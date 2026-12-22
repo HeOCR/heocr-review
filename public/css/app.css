@@ -738,8 +738,12 @@ textarea, input:not([type]), input[type="text"], input[type="search"], input[typ
 
 /* The adult page, used from a phone: room between the cards, and controls a thumb can hit. */
 .adult > * + * { margin-top: 12px; }
-.adult input[type="file"], .adult input[type="file"]::file-selector-button { min-height: 44px; }
-.adult input[type="file"] { max-width: 100%; }
+.adult-photo { display: block; position: relative; }
+.adult-photo input { position: absolute; inset-block-end: 0; inset-inline: 0; width: 100%; height: 48px; opacity: 0; cursor: pointer; }
+.adult-photo .act { display: flex; align-items: center; justify-content: center; min-height: 48px; margin-top: 6px; }
+.adult-photo input:focus-visible + .act { outline: 3px solid var(--accent); outline-offset: 2px; }
+.adult-chosen:empty { display: none; }
+.adult-chosen { overflow-wrap: anywhere; }
 .adult fieldset { min-width: 0; margin: 12px 0; }
 .adult-sheet { border-top: 1px solid var(--control-line); }
 .adult-sheet summary::after { content: "▾"; margin-inline-start: auto; }
