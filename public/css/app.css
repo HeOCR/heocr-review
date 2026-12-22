@@ -334,7 +334,10 @@ main#app.task .state { padding-inline: 16px; }
 .hw-image img { display: block; max-width: 100%; object-fit: contain; }
 .hw-glyph .hw-image { height: clamp(140px, 34vh, 300px); }
 .hw-glyph .hw-image img { height: 100%; width: auto; }
-.hw-line .hw-image img { width: 100%; max-height: 28vh; }
+/* A rating line is shown at its natural notebook size (images are 2x: 124 px tall = 62 CSS px), never stretched to the column width.
+   Long lines shrink to fit the screen; short ones stay small. The review/readable line below keeps its own sizing. */
+.hw-line .hw-image:not(.hw-readable) { background: transparent; padding: 4px; grid-template-columns: minmax(0, 1fr); }
+.hw-line .hw-image:not(.hw-readable) img { width: auto; height: 62px; max-width: 100%; max-height: none; object-fit: contain; }
 /* A review line at reading size (hw-rating.ts readableLine): sized by script, scrolls sideways, tap to enlarge. */
 .hw-image.hw-readable { display: block; overflow-x: auto; overflow-y: hidden; }
 .hw-readable .hw-zoom-open { display: block; width: max-content; min-width: 100%; min-height: 0; padding: 0; margin: 0; border: 0; background: none; cursor: zoom-in; }
