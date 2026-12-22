@@ -457,7 +457,12 @@ function editor(root:HTMLElement,heading:HTMLElement,page:LinePage,image:HTMLIma
     }
     save.disabled=true;root.inert=true;
     try {await submit(data);}
-    catch {status.textContent=tr("השמירה נכשלה. נסו שוב.","Could not save. Please retry.");}
+    catch(error) {
+      // Another try cannot help when the page was already saved or closed.
+      status.textContent=error instanceof ApiFailure && (error.status===404 || error.status===409)
+        ?tr("העמוד כבר נשמר או נסגר. לחצו על ״דילוג״ כדי להמשיך.","This page was already saved or closed. Choose Skip to continue.")
+        :tr("השמירה נכשלה. נסו שוב.","Could not save. Please retry.");
+    }
     finally {save.disabled=false;root.inert=false;}
   }
   // Keep panning separate from precise editing on touch screens.

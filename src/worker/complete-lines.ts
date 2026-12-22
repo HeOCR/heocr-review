@@ -29,6 +29,10 @@ async function object(ctx:Ctx,pin:string,max:number) {
   return bytes;
 }
 
+/** A retry after a lost reply: the same person sends the same page again, and it is already stored. */
+const stored=async(db:D1Database,page:string,id:string,data:object)=>
+  await db.prepare("SELECT revision FROM line_answers WHERE page_id=? AND reviewer_id=?").bind(page,id).first<string>("revision")===JSON.stringify(data);
+
 export async function completeLines(ctx:Ctx,stream:string,page?:string) {
   const write=ctx.request.method==="POST";
   if (write) assertSameOrigin(ctx.request);
@@ -55,7 +59,13 @@ export async function completeLines(ctx:Ctx,stream:string,page?:string) {
     return json({page:{id:row.id,width:row.width,height:row.height,...data,...(row.hints?{hints:JSON.parse(row.hints)}:{})}});
   }
   const row=await db.prepare(query+" AND id=?3").bind(stream,id,page).first<Row>();
-  if (!row) throw missing();
+  if (!row) {
+    if (write) {
+      const {countConfirmed:_,...data}=await readJson(ctx.request,MAX_PAGE_BODY_BYTES);
+      if (await stored(db,page,id,data)) return json({ok:true});
+    }
+    throw missing();
+  }
   if (write && row.hints && JSON.parse(row.hints).recapture===true) throw new HttpError(409,"recapture_required");
   if (!write) return new Response(await object(ctx,row.id,12*1024*1024),{headers:{
     "content-type":row.media_type,"cache-control":"private, no-store","x-content-type-options":"nosniff",
@@ -68,6 +78,6 @@ export async function completeLines(ctx:Ctx,stream:string,page?:string) {
     SELECT id,?2,?4,?5,'CC0-1.0',?6,?7,?9,?10 ${due} AND id=?3 AND extraction_sha256=?8`)
     .bind(stream,id,page,JSON.stringify(data),OPEN_CONSENT_VERSION,Number(isOwner),
       new Date(ctx.now).toISOString(),row.extraction_sha256,Number(!!row.hints),JSON.stringify(projectedRevision(data))).run();
-  if (!saved.meta.changes) throw new HttpError(409,"already_completed");
+  if (!saved.meta.changes && !await stored(db,page,id,data)) throw new HttpError(409,"already_completed");
   return json({ok:true});
 }

@@ -88,3 +88,31 @@ it("uses the owner account, not the admin role, for discovery, bytes and CC0 ans
   expect(await env.DB.prepare("SELECT owner,licence,consent_version FROM line_answers WHERE page_id=?").bind(id).first())
     .toEqual({owner:1,licence:"CC0-1.0",consent_version:OPEN_CONSENT_VERSION});
 });
+
+it("accepts the same page sent again after a lost reply, and keeps the first answer when the text differs",async()=>{
+  const c=new Client();
+  const who=await c.signIn("lost-reply");
+  const post=(path:string,body:object)=>handle(new Request(origin+path,{method:"POST",body:JSON.stringify(body),
+    headers:{cookie:c.cookie,origin,"content-type":"application/json"}}),{...env,RATERS_HW_ONLY:"1",OPEN_CONTRIBUTION_ENABLED:"1"},exec);
+  expect((await post("/api/me/open-consent",opt)).status).toBe(200);
+  const raw=JSON.stringify({corners,lines:[]}),pin=await hash(raw);
+  await env.TRAIN_CAPTURE_MEDIA!.put(lineObject(pin),raw);
+  const add=async(name:string)=>{
+    const id=await hash(name);
+    await env.DB.prepare(`INSERT INTO line_pages
+      (id,split,stream,handwriting,rights,screened,manifest_sha256,admission_sha256,extraction_sha256,width,height,original_count,active)
+      VALUES (?,'train','public',0,'pd',1,?,?,?,400,600,0,1)`).bind(id,pin,pin,pin).run();
+    return api+"public/"+id+"/answer";
+  };
+  const page=await add("invented page");
+  expect((await post(page,answer)).status).toBe(200);
+  const again=await post(page,answer);
+  expect(again.status).toBe(200);
+  expect(await again.json()).toEqual({ok:true});
+  expect((await post(page,{...answer,lines:[{...line,text:"טקסט אחר"}]})).status).toBe(404);
+  // Two copies of one request at the same time.
+  const twice=await add("another invented page");
+  expect((await Promise.all([post(twice,answer),post(twice,answer)])).map(r=>r.status)).toEqual([200,200]);
+  const {results}=await env.DB.prepare("SELECT revision FROM line_answers WHERE reviewer_id=?").bind(who).all<{revision:string}>();
+  expect(results.map(r=>JSON.parse(r.revision))).toEqual([answer,answer]);
+});
