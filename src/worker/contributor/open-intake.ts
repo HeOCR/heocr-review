@@ -1,4 +1,5 @@
 import { OPEN_CONSENT, OPEN_CONSENT_VERSION, openConsentHash } from "../../shared/open-contribution";
+import type { ContributorSplit } from "../../shared/contributor";
 import type { Ctx } from "../api";
 import { randomId } from "../crypto";
 import { openContributionEnabled } from "../open-contribution";
@@ -42,6 +43,14 @@ export async function openTrainConsent(ctx: Ctx, actor: string) {
 
 export const openTrainWriterId = async (actor: string) => "cw-"+(await hash(`open-contribution:${actor}`)).slice(0,32);
 
+/** Train, except for the writers of the adult page's packs: all they send is dev. SQL over the writer id in ?1. */
+const openSplitSQL = "CASE WHEN EXISTS (SELECT 1 FROM adult_pack_writers WHERE writer_id=?1) THEN 'dev' ELSE 'train' END";
+
+/** The split of a live open enrolment, which decides the bucket of every photo; null without one. */
+export const openEnrolmentSplit = (db: D1Database, writerId: string) => db.prepare(
+  "SELECT split FROM contributor_enrolments WHERE writer_id=? AND open_contribution=1 AND withdrawn_at IS NULL")
+  .bind(writerId).first<ContributorSplit>("split");
+
 export async function openIntakeWriter(ctx: Ctx, actor: string) {
   if (!openIntakeConfigured(ctx)) return null;
   const consent = await openTrainConsent(ctx, actor);
@@ -60,8 +69,9 @@ export async function openIntakeWriter(ctx: Ctx, actor: string) {
   const pins = new Set(plan.tasks.flatMap(t => t.kind === "form" ? [t.sheetSha256,t.referenceSha256] : [t.sheetSha256]));
   if (Object.keys(admission.assets).length !== pins.size ||
       ![...pins].every(sha => ["synthetic","train_cc0","train_pd"].includes(admission.assets![sha]!))) throw gone();
-  const writer: Writer = {id:await openTrainWriterId(actor),writerAccount:actor,
-    guardianAccount:null,ageBand:"18_plus",split:"train",tasks:plan.tasks};
+  const id = await openTrainWriterId(actor);
+  const split = (await ctx.env.DB.prepare(`SELECT ${openSplitSQL} AS split`).bind(id).first<ContributorSplit>("split"))!;
+  const writer: Writer = {id,writerAccount:actor,guardianAccount:null,ageBand:"18_plus",split,tasks:plan.tasks};
   const manifest: Manifest = {schema:"heocr.contributor.v1",approval:{evalSplitSha256:admissionPin,leadGo:"open-intake"},
     policy:{licence:"cc0_open",version:OPEN_CONSENT_VERSION,guardian:copy,assent:copy},writers:[writer]};
   return {writer,manifest,consent};
@@ -76,7 +86,7 @@ export async function enrolOpenIntake(ctx: Ctx, entry: {
   const {writer,consent} = entry;
   await ctx.env.DB.prepare(`INSERT INTO contributor_enrolments
     (writer_id,writer_account,age_band,split,receipt,assent_version,assent_sha256,assent_at,open_contribution)
-    SELECT ?1,?2,'18_plus','train',?3,?4,?5,?6,1 WHERE NOT EXISTS (
+    SELECT ?1,?2,'18_plus',${openSplitSQL},?3,?4,?5,?6,1 WHERE NOT EXISTS (
       SELECT 1 FROM contributor_enrolments WHERE writer_account=?2 AND writer_id<>?1)
     ON CONFLICT(writer_id) DO UPDATE SET assent_version=excluded.assent_version,assent_sha256=excluded.assent_sha256,
       assent_at=excluded.assent_at WHERE writer_account=?2 AND open_contribution=1 AND withdrawn_at IS NULL

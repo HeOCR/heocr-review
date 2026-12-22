@@ -735,3 +735,7 @@ button.hub-card { text-align: start; cursor: pointer; font: inherit; }
 textarea, input:not([type]), input[type="text"], input[type="search"], input[type="email"], input[type="number"] {
   background-color: var(--bg); color: var(--text);
 }
+
+/* The adult page: a writer's own sheets, read from a phone while copying onto paper. */
+.adult-sheet ol { margin: 8px 0 16px; padding-inline-start: 2.2em; font-size: 1.125rem; line-height: 1.7; overflow-wrap: anywhere; }
+.adult-sheet li + li { margin-top: 10px; }

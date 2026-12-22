@@ -5,6 +5,7 @@ import { OPEN_CONSENT_VERSION, openConsentHash } from "../../src/shared/open-con
 import { publicRatingKey } from "../../src/shared/public-round";
 import { contributorRoot, hash } from "../../src/worker/contributor/config";
 import { base64url } from "../../src/worker/crypto";
+import { openTrainWriterId } from "../../src/worker/contributor/open-intake";
 import type { Env } from "../../src/worker/env";
 import { handle } from "../../src/worker/index";
 import { Client } from "./helpers";
@@ -63,9 +64,11 @@ it("lets consented users rate the admitted bytes only and retains excluded answe
   expect(await env.DB.prepare("SELECT 1 FROM hw_rater_drops WHERE rater_id=?").bind(id).first()).not.toBeNull();
 });
 
-it("starts a TRAIN writing assignment with the same consent and admits no unapproved worksheet",async () => {
+it.each(["train","dev"])("starts a writing assignment with the same consent, admits no unapproved worksheet and stores a %s writer's photo as %s",async split => {
   const volunteer = new Client();
-  await volunteer.signIn("open-writer");
+  const writerId = await openTrainWriterId(await volunteer.signIn("open-writer-"+split));
+  // A writer of the adult page's packs is dev by every route.
+  if (split === "dev") await env.DB.prepare("INSERT INTO adult_pack_writers(writer_id,place,assigned_at) VALUES (?,1,1)").bind(writerId).run();
   const sheet = "%PDF-1.4\n% invented fixture\n", sheetSha256 = await hash(sheet);
   const sentences = ["שורת דוגמה"], promptSha256 = await hash(sentences.join("\n"));
   const formPage = "FI-01-L01-P01";
@@ -114,7 +117,10 @@ it("starts a TRAIN writing assignment with the same consent and admits no unappr
     policy_licence:string;reference_sha256:string;storage_key:string;
   }>();
   expect(receipt).toMatchObject({policy_licence:"cc0_open",reference_sha256:referenceSha256});
-  expect(await bucket.head(receipt!.storage_key)).not.toBeNull();
+  expect(await env.DB.prepare("SELECT split FROM contributor_enrolments WHERE writer_id=?").bind(writerId).first("split")).toBe(split);
+  const [own,other] = split === "dev" ? [env.CONTRIBUTOR_DEV_MEDIA!,bucket] : [bucket,env.CONTRIBUTOR_DEV_MEDIA!];
+  expect(await own.head(receipt!.storage_key)).not.toBeNull();
+  expect(await other.head(receipt!.storage_key)).toBeNull();
   expect(await (await request(volunteer,"/api/me",undefined,settings)).json()).toMatchObject({openConsentCurrent:true});
 });
 

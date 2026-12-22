@@ -172,6 +172,8 @@ function requireReady(a: Access) {
   if (!bucket) throw gone();
   return bucket;
 }
+/** The open intake's sheets and references are the same for every writer and live in one bucket; photos go by split. */
+const assetBucket = (a: Access, photos: R2Bucket) => a.openIntake ? a.ctx.env.TRAIN_CAPTURE_MEDIA! : photos;
 async function completed(a: Access) {
   const rows=await a.ctx.env.DB.prepare("SELECT task_id FROM contributor_submissions WHERE writer_id=?")
     .bind(a.writer.id).all<{task_id:string}>();
@@ -203,7 +205,7 @@ async function nextView(a: Access, task: Task, done: Set<string>): Promise<Contr
   switch(task.kind) {
     case "print": return printView(a, task, done);
     case "form": return {...base,kind:task.kind,sheet:path+"/sheet",
-      fields:await formFields(requireReady(a),task,a.writer.split),referenceSha256:task.referenceSha256,
+      fields:await formFields(assetBucket(a,requireReady(a)),task,a.writer.split),referenceSha256:task.referenceSha256,
       ...(task.realForm ? {physicalPage:task.realForm.pageNumber} : {})};
     case "line": return {...base,kind:task.kind,crop:path+"/crop",candidate:candidateOf(await line(a,task))};
     case "handwriting": return {...base,kind:task.kind,prompt:task.sentences.join("\n"),rights:task.rights,referenceSha256:task.promptSha256,
@@ -328,7 +330,7 @@ async function taskFor(a: Access, id: string) {
   return {task,done:done.has(id)};
 }
 async function asset(a: Access, task: Task, action: string) {
-  const bucket = requireReady(a);
+  const bucket = assetBucket(a,requireReady(a));
   const sheet=action==="sheet" && (task.kind==="print"||task.kind==="form"||(task.kind==="handwriting" && !!task.sheetSha256));
   const crop=action==="crop" && task.kind==="line";
   if (!sheet && !crop) throw gone();
@@ -393,7 +395,7 @@ async function submit(a: Access, task: Task) {
     if (request.headers.get("x-contributor-privacy")!=="confirmed") throw invalid();
     const ref=referencePin(task);
     if (ref && request.headers.get("x-contributor-reference")!==ref) throw new HttpError(409,"contributor_reference_changed");
-    if (task.kind==="form") await formFields(bucket,task,a.writer.split);
+    if (task.kind==="form") await formFields(assetBucket(a,bucket),task,a.writer.split);
     const bytes=await readBytes(request,maxPhoto,"invalid_contributor_image");
     const mime=contributorPhotoType(bytes);
     if (!mime) throw new HttpError(400,"contributor_photo_format");

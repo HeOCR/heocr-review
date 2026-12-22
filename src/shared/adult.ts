@@ -9,7 +9,10 @@ export const ADULT_MAX_BYTES = 6 * 1024 * 1024;
 export const adultPromptId = /^ad1-[0-9]{3}$/;
 
 export type AdultPrompt = { id: string; text: string };
-export type AdultKind = "sheet" | "prompt" | "free";
-export interface AdultState { goal: number; writers: number; sheets: number; prompts: AdultPrompt[] }
+export type AdultKind = "sheet" | "prompt" | "free" | "pack";
+/** Some writers get their own sheets to copy, instead of the general ones. */
+export const ADULT_PACK_SHEETS = 3;
+export interface AdultPackSheet { lines: string[]; sent: boolean }
+export interface AdultState { goal: number; writers: number; sheets: number; prompts: AdultPrompt[]; pack?: AdultPackSheet[] }
 export interface AdultUpload { received: true; duplicate: boolean }
 

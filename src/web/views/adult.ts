@@ -1,4 +1,4 @@
-import { ADULT_API, ADULT_GOAL, ADULT_PDF, ADULT_SHEETS, type AdultKind, type AdultPrompt, type AdultState, type AdultUpload } from "../../shared/adult";
+import { ADULT_API, ADULT_GOAL, ADULT_PDF, ADULT_SHEETS, type AdultKind, type AdultPackSheet, type AdultPrompt, type AdultState, type AdultUpload } from "../../shared/adult";
 import { ApiFailure, get } from "../api";
 import { h } from "../dom";
 import { lang } from "../i18n";
@@ -14,6 +14,9 @@ export const ADULT_COPY = {
     sheetHint: `בדפי ההעתקה יש ${ADULT_SHEETS} דפים ממוספרים וגם דף ריק אחרון. אפשר לכתוב דף אחד או כמה.`,
     another: "משפט אחר", writeOn: "העתיקו את המשפט בכתב ידכם, שורה אחת או שתיים, על נייר רגיל.",
     free: "ועוד דף אחד חופשי משלכם: פתק, מכתב או רשימה, על נייר רגיל, בכתב ידכם, לפחות עשר שורות. בלי פרטים אישיים או רגישים.",
+    packIntro: "הכנו לכם שלושה דפים, עשר שורות בכל דף. העתיקו כל דף בכתב ידכם על נייר נפרד, שורה מתחת לשורה, ואז צלמו ושלחו אותו.",
+    packTime: "אפשר לעצור ולחזור: הדפים יחכו לכם כאן. נשמח לקבל את הצילום הראשון בתוך שבועיים.",
+    packSheet: (n: number, sent: boolean) => `דף ${n}${sent ? " (נשלח, תודה)" : ""}`,
     paperHint: "כל נייר מתאים, ועדיף דף מפנקס רגיל עם שורות. עט כחול או שחור, שניהם בסדר.",
     optional: "פרטים אפשריים (לא חובה)", ink: "צבע העט", inkBlue: "כחול", inkBlack: "שחור", notebookQ: "דף מפנקס עם שורות?", twoSidedQ: "הדף כתוב משני הצדדים?",
     unset: "לא צוין", yes: "כן", no: "לא",
@@ -32,6 +35,9 @@ export const ADULT_COPY = {
     sheetHint: `The copy sheets have ${ADULT_SHEETS} numbered pages and a blank last one. Write one page or several.`,
     another: "Another sentence", writeOn: "Copy the sentence in your own handwriting, one or two lines, on ordinary paper.",
     free: "Plus one free page of your own: a note, letter or list, on ordinary paper, in your handwriting, at least ten lines. Nothing personal or sensitive.",
+    packIntro: "We prepared three sheets for you, ten lines each. Copy each sheet in your own handwriting onto its own piece of paper, line under line, then photograph and send it.",
+    packTime: "You can stop and come back: the sheets stay here for you. We would be glad to get the first photo within two weeks.",
+    packSheet: (n: number, sent: boolean) => `Sheet ${n}${sent ? " (sent, thank you)" : ""}`,
     paperHint: "Any paper is welcome, and a page from an ordinary lined notebook is best. A blue or black pen are both fine.",
     optional: "Optional details", ink: "Ink", inkBlue: "Blue", inkBlack: "Black", notebookQ: "Lined notebook page?", twoSidedQ: "Written on both sides?",
     unset: "Not specified", yes: "Yes", no: "No",
@@ -57,12 +63,13 @@ function keepSentence(id: string): void {
 
 export function adultView(signedOut: () => void) {
   const language = lang(), copy = ADULT_COPY[language];
-  let stopped = false, prompts: AdultPrompt[] = [], current: AdultPrompt | null = null;
+  let stopped = false, planned = false, prompts: AdultPrompt[] = [], current: AdultPrompt | null = null;
   const counter = h("p", { class: "muted", role: "status" });
   const promptBox = h("blockquote", { dir: "rtl", lang: "he", class: "adult-prompt" });
   const idLine = h("small", { dir: "ltr" });
   const notice = h("p", { role: "status", "aria-live": "polite" });
-  const kind = h("select", {}, h("option", { value: "sheet" }, copy.kSheet), h("option", { value: "prompt" }, copy.kPrompt), h("option", { value: "free" }, copy.kFree));
+  const kind = h("select");
+  const what = h("section", { class: "card" }, h("h2", {}, copy.step1));
   const sheet = h("input", { type: "number", min: 1, max: ADULT_SHEETS, inputmode: "numeric", dir: "ltr" });
   const sheetLabel = h("label", {}, copy.sheetNo, " ", sheet);
   const file = h("input", { type: "file", accept: "image/*", required: true });
@@ -80,13 +87,29 @@ export function adultView(signedOut: () => void) {
   };
   const sync = () => { sheetLabel.hidden = kind.value !== "sheet"; };
   kind.onchange = sync;
-  sync();
+  /** What to write and what a photo may show: the writer's own sheets, or the general ones. */
+  const plan = (pack: AdultPackSheet[] | undefined) => {
+    const next = pack?.findIndex(s => !s.sent) ?? -1;
+    const options: [string, string][] = pack ? pack.map((s, i) => [`pack:${i + 1}`, copy.packSheet(i + 1, s.sent)]) : [["sheet", copy.kSheet], ["prompt", copy.kPrompt]];
+    kind.replaceChildren(...[...options, ["free", copy.kFree] as const].map(([value, label]) => h("option", { value }, label)));
+    kind.value = !pack ? "sheet" : next < 0 ? "free" : `pack:${next + 1}`;
+    sync();
+    what.replaceChildren(h("h2", {}, copy.step1), ...(pack ? [
+      h("p", {}, copy.packIntro), h("p", { class: "muted" }, copy.packTime),
+      ...pack.map((s, i) => h("details", { class: "adult-sheet", open: i === next }, h("summary", {}, copy.packSheet(i + 1, s.sent)),
+        h("ol", { dir: "rtl", lang: "he" }, ...s.lines.map(line => h("li", {}, line))))),
+    ] : [
+      h("p", {}, h("a", { href: ADULT_PDF, class: "act primary", download: "" }, copy.sheets)), h("p", { class: "muted" }, copy.sheetHint),
+      h("p", {}, copy.or), promptBox, idLine, h("p", { class: "muted" }, copy.writeOn),
+      h("button", { type: "button", class: "act quiet", onclick: () => draw() }, copy.another),
+    ]), h("p", {}, copy.free), h("p", { class: "muted" }, copy.paperHint));
+  };
 
   const form = h("form", { class: "card", onsubmit: async (event: Event) => {
     event.preventDefault();
     const image = file.files?.[0];
-    const k = kind.value as AdultKind;
-    const ref = k === "sheet" ? sheet.value.trim() : k === "prompt" ? current?.id ?? "" : "";
+    const [k, own = ""] = kind.value.split(":") as [AdultKind, string?];
+    const ref = k === "pack" ? own : k === "sheet" ? sheet.value.trim() : k === "prompt" ? current?.id ?? "" : "";
     if (!image || !privacy.checked || (k !== "free" && !ref)) { notice.textContent = copy.need; return; }
     send.disabled = true;
     notice.textContent = "";
@@ -109,6 +132,7 @@ export function adultView(signedOut: () => void) {
       file.value = "";
       privacy.checked = false;
       if (k === "prompt") draw();
+      if (k === "pack") planned = false;
       void refresh();
     } catch {
       if (!stopped) notice.textContent = copy.retry;
@@ -125,20 +149,21 @@ export function adultView(signedOut: () => void) {
       const state = await get<AdultState>(ADULT_API);
       if (stopped) return;
       prompts = state.prompts;
+      if (!planned) plan(state.pack);
+      planned = true;
       counter.textContent = copy.counter(state.writers, state.goal || ADULT_GOAL);
       if (!current) draw(keptSentence());
     } catch (error) {
       if (error instanceof ApiFailure && error.status === 401) return signedOut();
-      if (!stopped) notice.textContent = copy.retry;
+      if (stopped) return;
+      if (!kind.options.length) plan(undefined);
+      notice.textContent = copy.retry;
     }
   }
   void refresh();
 
   const el = h("div", { class: "adult" }, h("h1", {}, copy.title), h("p", {}, copy.intro), counter,
-    h("section", { class: "card" }, h("h2", {}, copy.step1),
-      h("p", {}, h("a", { href: ADULT_PDF, class: "act primary", download: "" }, copy.sheets)), h("p", { class: "muted" }, copy.sheetHint),
-      h("p", {}, copy.or), promptBox, idLine, h("p", { class: "muted" }, copy.writeOn),
-      h("button", { type: "button", class: "act quiet", onclick: () => draw() }, copy.another), h("p", {}, copy.free), h("p", { class: "muted" }, copy.paperHint)),
+    what,
     h("section", { class: "card" }, h("h2", {}, copy.step2), form));
   return { el, dispose: () => { stopped = true; } };
 }
