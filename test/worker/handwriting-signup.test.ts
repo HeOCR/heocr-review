@@ -7,6 +7,10 @@ import { hmacSha256 } from "../../src/worker/crypto";
 import { paymentCodeFromMac, paymentMessage } from "../../src/shared/payment-code";
 import type { Env } from "../../src/worker/env";
 import { handle } from "../../src/worker/index";
+import { ADULT_API } from "../../src/shared/adult";
+import { OPEN_CONSENT_VERSION, openConsentHash } from "../../src/shared/open-contribution";
+import { openTrainWriterId } from "../../src/worker/contributor/open-intake";
+import { photoFixture } from "../fixtures/ph1/photos";
 import { Client } from "./helpers";
 
 const execution = { waitUntil() {}, passThroughOnException() {}, props: {} } as unknown as ExecutionContext;
@@ -660,4 +664,68 @@ it("refuses every minor on the adult route while no kids block is pinned",async(
   }
   expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM contributor_handwriting_roster").first()).toEqual({n:0});
   expect((await f.req(f.writer,enrolmentRoute,enrol(invitation(1),"A"))).status).toBe(200);
+});
+
+it("gives a guardian their own adult enrolment, apart from the consent for a child", async () => {
+  const f = await fixture({kids:true});
+  const child = async (client: Client, invite: number, set: string) => {
+    const response = await f.req(client,enrolmentRoute,enrol(invitation(invite),set,"13_17"));
+    expect(response.status).toBe(200);
+    return response.json<ContributorProfile>();
+  };
+  const first = await child(f.writer,1,"A"), second = await child(f.other,2,"C");
+
+  const sheetSha256 = await hash("invented open sheet"), sentences = ["שורת דוגמה"];
+  const open = JSON.stringify({schema:"heocr.open_intake.v1",public:true,split:"TRAIN",tasks:[{kind:"handwriting",id:"COPY-01",page:"COPY-01",
+    sheetSha256,sentences,promptSha256:await hash(sentences.join("\n")),rights:"CC0-1.0: fixture"}]});
+  const admission = JSON.stringify({schema:"heocr.public_intake_admission.v1",manifest_sha256:await hash(open),assets:{[sheetSha256]:"synthetic"}});
+  await env.TRAIN_CAPTURE_MEDIA!.put(contributorRoot+`open-intake/${await hash(open)}.json`,open);
+  await env.TRAIN_CAPTURE_MEDIA!.put(contributorRoot+`open-intake-admissions/${await hash(admission)}.json`,admission);
+  const base = {OPEN_CONTRIBUTION_ENABLED:"1",RATERS_HW_ONLY:"1"};
+  const flags = {...base,OPEN_INTAKE_CONFIG_SHA256:await hash(open),OPEN_INTAKE_ADMISSION_SHA256:await hash(admission)};
+  const approve = (code?: string) => f.req(f.guardian,path+"/guardian",{...f.copyBody("guardian"),code},flags);
+  expect((await approve(first.guardianPairingCode)).status).toBe(200);
+
+  const account = await f.guardian.signIn("signup-guardian"), own = await openTrainWriterId(account);
+  const row = (writer: string) => env.DB.prepare("SELECT * FROM contributor_enrolments WHERE writer_id=?").bind(writer).first<Record<string,string|null>>();
+  const photo = photoFixture("jpg"), other = photo.slice();
+  other[other.length-3]! ^= 1;
+  const send = (image: Uint8Array<ArrayBuffer>) => f.req(f.guardian,ADULT_API+"/photo",image,flags,origin,
+    {"content-type":"image/jpeg","x-adult-kind":"free","x-adult-privacy":"confirmed"});
+
+  // The consent for the child is not the guardian's own.
+  const early = await send(photo);
+  expect(early.status).toBe(403);
+  expect(await early.json()).toMatchObject({error:"consent_required"});
+  expect(await row(own)).toBeNull();
+  const before = await row(first.writer);
+  expect((await f.req(f.guardian,"/api/me/open-consent",
+    {version:OPEN_CONSENT_VERSION,language:"en",copySha256:openConsentHash("en"),accept:true},flags)).status).toBe(200);
+  expect((await send(photo)).status).toBe(201);
+  expect(await row(own)).toMatchObject({writer_account:account,guardian_account:null,age_band:"18_plus",guardian_sha256:null,
+    assent_sha256:openConsentHash("en"),open_contribution:1,withdrawn_at:null,receipt:expect.stringMatching(/^cw-withdraw-/) as string});
+  expect(await row(first.writer)).toEqual(before);
+  expect((await row(own))!.receipt).not.toBe(before!.receipt);
+
+  // Both stay on the guardian's screen, and another child can still be approved.
+  const mine = {writer:own,ageBand:"18_plus",role:"writer"}, ward = (writer: string) => ({writer,ageBand:"13_17",role:"guardian"});
+  const list = async (settings: Partial<Env>) => (await f.req(f.guardian,enrolmentRoute,undefined,settings)).json();
+  expect(await list(flags)).toMatchObject({enrolments:[mine,ward(first.writer)],signup:{guardianOnly:true}});
+  expect((await approve(second.guardianPairingCode)).status).toBe(200);
+  expect(await list(base)).toMatchObject({enrolments:[ward(first.writer),ward(second.writer)]});
+
+  // Withdrawing a child leaves the guardian's own enrolment, and the other way round.
+  const withdraw = (writer: string) => f.req(f.guardian,`${path}/writers/${writer}/withdraw`,{withdraw:true},flags);
+  expect((await withdraw(first.writer)).status).toBe(200);
+  expect(await row(first.writer)).toBeNull();
+  expect((await row(own))!.withdrawn_at).toBeNull();
+  expect((await send(other)).status).toBe(201);
+  const kept = await row(second.writer);
+  expect((await withdraw(own)).status).toBe(200);
+  expect((await row(own))!.withdrawn_at).not.toBeNull();
+  expect(await row(second.writer)).toEqual(kept);
+  const late = await send(photo);
+  expect(late.status).toBe(403);
+  expect(await late.json()).toMatchObject({error:"withdrawn"});
+  expect(await list(flags)).toMatchObject({enrolments:[mine,ward(second.writer)]});
 });

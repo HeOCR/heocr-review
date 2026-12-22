@@ -314,7 +314,7 @@ export async function acceptGuardian(ctx: Ctx, signup: HandwritingPlan, actor: s
     WHERE writer_id=?5 AND age_band<>'18_plus' AND guardian_account IS NULL AND withdrawn_at IS NULL
       AND EXISTS(SELECT 1 FROM contributor_handwriting_roster WHERE writer_id=?5 AND config_sha256=?6)
       AND EXISTS (SELECT 1 FROM reviewers WHERE id=?1 AND handwriting_opted_out=0)
-      AND NOT EXISTS(SELECT 1 FROM contributor_enrolments WHERE writer_account=?1)`)
+      AND NOT EXISTS(SELECT 1 FROM contributor_enrolments WHERE writer_account=?1 AND open_contribution=0)`)
     .bind(actor,policy.version+":"+policy.licence,sha256,new Date(ctx.now).toISOString(),writer,signup.pin).run();
   if (result.meta.changes !== 1) throw gone();
   return writer;

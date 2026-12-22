@@ -67,6 +67,8 @@ export async function openIntakeWriter(ctx: Ctx, actor: string) {
   return {writer,manifest,consent};
 }
 
+/** The person's own adult enrolment. A guardian gets one too: it rests on the adult consent they accepted for themselves,
+ * never on the consent they gave for a child, and each enrolment has its own receipt and withdrawal. */
 export async function enrolOpenIntake(ctx: Ctx, entry: {
   writer: Pick<Writer, "id" | "writerAccount">;
   consent: NonNullable<Awaited<ReturnType<typeof openTrainConsent>>>;
@@ -75,7 +77,7 @@ export async function enrolOpenIntake(ctx: Ctx, entry: {
   await ctx.env.DB.prepare(`INSERT INTO contributor_enrolments
     (writer_id,writer_account,age_band,split,receipt,assent_version,assent_sha256,assent_at,open_contribution)
     SELECT ?1,?2,'18_plus','train',?3,?4,?5,?6,1 WHERE NOT EXISTS (
-      SELECT 1 FROM contributor_enrolments WHERE guardian_account=?2 OR (writer_account=?2 AND writer_id<>?1))
+      SELECT 1 FROM contributor_enrolments WHERE writer_account=?2 AND writer_id<>?1)
     ON CONFLICT(writer_id) DO UPDATE SET assent_version=excluded.assent_version,assent_sha256=excluded.assent_sha256,
       assent_at=excluded.assent_at WHERE writer_account=?2 AND open_contribution=1 AND withdrawn_at IS NULL
       AND (assent_version IS NOT ?4 OR assent_sha256 IS NOT ?5)`).bind(writer.id,writer.writerAccount,randomId("cw-withdraw-",16),
