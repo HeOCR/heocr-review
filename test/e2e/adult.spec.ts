@@ -4,12 +4,12 @@ import { ADULT_API } from "../../src/shared/adult";
 
 test.use({ viewport: { width: 390, height: 844 } });
 
-test("an adult sees the plan, the counter and a prompt, and sends a photo of a sheet from a phone", async ({ page }) => {
+for (const isAdmin of [false, true]) test(`${isAdmin ? "an admin" : "an adult"} sees the plan, the counter and a prompt, and sends a photo of a sheet from a phone`, async ({ page }) => {
   await page.route("**/api/config", async route => {
     const response = await route.fetch();
     await route.fulfill({ response, json: { ...await response.json(), openContribution: true, adult: true } });
   });
-  await page.route("**/api/auth/dev", route => route.fulfill({ json: { reviewerId: "rv_00000002", hwOnly: true, openConsentCurrent: true } }));
+  await page.route("**/api/auth/dev", route => route.fulfill({ json: { reviewerId: "rv_00000002", hwOnly: !isAdmin, isAdmin, openConsentCurrent: true } }));
   await page.route(`**${ADULT_API}`, route => route.fulfill({ json: { goal: 40, writers: 7, sheets: 38,
     prompts: [{ id: "ad1-001", text: "משפט לדוגמה להעתקה בכתב יד." }] } }));
   const sent: Record<string, string>[] = [];
@@ -17,8 +17,9 @@ test("an adult sees the plan, the counter and a prompt, and sends a photo of a s
     sent.push(route.request().headers());
     await route.fulfill({ status: 201, json: { received: true, duplicate: false } });
   });
-  await page.goto("/app/?lang=en#adult");
+  await page.goto("/app/?lang=en#uploads");
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await page.getByRole("link", { name: /Adult handwriting/ }).first().click();     // the hub card is there for admins too
   await expect(page.getByRole("heading", { name: /Adult handwriting/ })).toBeVisible();
   await expect(page.getByText("7 writers so far, goal 40")).toBeVisible();
   await expect(page.getByText("משפט לדוגמה להעתקה בכתב יד.")).toBeVisible();
@@ -35,5 +36,5 @@ test("an adult sees the plan, the counter and a prompt, and sends a photo of a s
   await page.getByRole("button", { name: "Send" }).click();
   await expect(page.getByText(/Thank you! The photo was received/)).toBeVisible();
   expect(sent[0]).toMatchObject({ "x-adult-kind": "sheet", "x-adult-ref": "3", "x-adult-privacy": "confirmed", "content-type": "image/jpeg" });
-  await page.screenshot({ path: test.info().outputPath("adult-phone.png"), fullPage: true });
+  await page.screenshot({ path: test.info().outputPath(`adult-phone-${isAdmin ? "admin" : "adult"}.png`), fullPage: true });
 });
