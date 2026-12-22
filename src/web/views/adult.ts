@@ -6,7 +6,7 @@ import { preparePhoto } from "./notebook";
 
 export const ADULT_COPY = {
   he: {
-    hub: "כתב יד של מבוגרים", unavailable: "התרומה הזאת אינה זמינה כרגע.",
+    hub: "כתב יד של מבוגרים", unavailable: "דף כתב היד של מבוגרים סגור כרגע בשרת הזה (התרומה הפתוחה כבויה). נסו שוב מאוחר יותר.",
     title: "כתב יד של מבוגרים: דף אחד, בטלפון",
     intro: "ההשתתפות מגיל 18 ומעלה. כותבים בכתב היד הרגיל שלכם, מצלמים ושולחים. הכול נתרם לנחלת הכלל (CC0), בלי שם ובלי פרטים אישיים.",
     counter: (n: number, goal: number) => `כבר ${n} כותבים וכותבות, היעד ${goal}`,
@@ -21,7 +21,7 @@ export const ADULT_COPY = {
     bad: "לא הצלחנו לקרוא את הצילום. בחרו תמונה ברורה (JPEG, PNG או HEIC).", retry: "לא הצלחנו לשלוח. אפשר לנסות שוב.", need: "בחרו צילום וסמנו את האישור.",
   },
   en: {
-    hub: "Adult handwriting", unavailable: "This contribution is not available right now.",
+    hub: "Adult handwriting", unavailable: "The adult handwriting page is closed on this server right now (open contribution is off). Please try again later.",
     title: "Adult handwriting: one page, on your phone",
     intro: "For people aged 18 or over. Write in your usual handwriting, photograph it and send it. Everything is donated to the public domain (CC0), with no name and no personal details.",
     counter: (n: number, goal: number) => `${n} writers so far, goal ${goal}`,

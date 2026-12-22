@@ -66,4 +66,17 @@ it("takes an adult photo with the adult flag, a hashed writer key, prompt ids an
   expect(rows.find(r => r.kind === "free")!.free).toBe(1);
   expect(JSON.parse(rows.find(r => r.kind === "prompt")!.prompt_ids as string)).toEqual(["ad1-005"]);
   expect((await (await call({}, null, ADULT_API + "/count")).json() as { writers: number }).writers).toBe(3);
+
+  // An admin may take part too; the upload is tagged admin=1 in R2 and D1 so data decides whether it goes in.
+  const admin = new Client();
+  const adminId = await admin.signIn("adult-fixture-admin");
+  const adminEnv = { ADMIN_REVIEWER_IDS: adminId };
+  expect((await call(adminEnv, admin, "/api/me/open-consent", agree)).status).toBe(200);
+  expect((await call(adminEnv, admin, ADULT_API)).status).toBe(200);
+  expect((await call(adminEnv, admin, ADULT_API + "/photo", photo, sheet("4"))).status).toBe(201);
+  const tagged = (await env.DB.prepare("SELECT admin FROM adult_uploads WHERE writer_id = ?1").bind(await openTrainWriterId(adminId)).all()).results;
+  expect(tagged.map(r => r.admin)).toEqual([1]);
+  const meta = await env.TRAIN_CAPTURE_MEDIA!.list({ prefix: quarantinePrefix(await openTrainWriterId(adminId)) + "adult/", include: ["customMetadata"] });
+  expect(meta.objects[0]!.customMetadata).toMatchObject({ admin: "1" });
+  expect(objects.objects[0]!.customMetadata).toMatchObject({ admin: "0" });
 });

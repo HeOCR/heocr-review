@@ -29,11 +29,10 @@ async function access(ctx: Ctx) {
   if (!adultConfigured(ctx.env, ctx.url)) throw gone();
   if (ctx.request.method === "POST") assertSameOrigin(ctx.request);
   const actor = (await requireReviewer(ctx)).id;
-  if (isAdmin(ctx.env, actor)) throw gone();
   enforce(ctx.request.method === "POST" ? LIMITS.writeMinute : LIMITS.readMinute, actor, ctx.now);
   const consent = await openTrainConsent(ctx, actor);
   if (!consent) throw new HttpError(403, "consent_required");
-  return { actor, consent, bucket: ctx.env.TRAIN_CAPTURE_MEDIA!, writerId: await openTrainWriterId(actor) };
+  return { admin: isAdmin(ctx.env, actor), actor, consent, bucket: ctx.env.TRAIN_CAPTURE_MEDIA!, writerId: await openTrainWriterId(actor) };
 }
 
 /** The page's state: the goal, the counter, and the prompts that may be shown on screen. */
@@ -43,7 +42,7 @@ export async function adultState(ctx: Ctx): Promise<Response> {
 }
 
 export async function adultUpload(ctx: Ctx): Promise<Response> {
-  const { bucket, consent, actor, writerId } = await access(ctx);
+  const { admin, bucket, consent, actor, writerId } = await access(ctx);
   const h = ctx.request.headers;
   const kind = h.get("x-adult-kind") as AdultKind | null, ref = h.get("x-adult-ref") ?? "";
   if (kind !== "sheet" && kind !== "prompt" && kind !== "free") throw new HttpError(400, "adult_kind");
@@ -73,11 +72,11 @@ export async function adultUpload(ctx: Ctx): Promise<Response> {
   await enrolOpenIntake(ctx, { writer: { id: writerId, writerAccount: actor }, consent });
   const metadata = { adult: "confirmed", writer: writerId, kind, sheet: sheet === null ? "" : String(sheet), promptIds: promptIds.join(","),
     free: kind === "free" ? "yes" : "no", sheetVersion: ADULT_SHEET_VERSION, consentVersion: OPEN_CONSENT_VERSION, sha256,
-    receivedAt: new Date(ctx.now).toISOString(), screening: "pending" };
+    receivedAt: new Date(ctx.now).toISOString(), screening: "pending", admin: admin ? "1" : "0" };
   const stored = await bucket.put(key, bytes, { onlyIf: { etagDoesNotMatch: "*" }, customMetadata: metadata,
     httpMetadata: { contentType: "image/jpeg", cacheControl: "private, no-store" } });
-  await ctx.env.DB.prepare(`INSERT OR IGNORE INTO adult_uploads(id,writer_id,kind,sheet,prompt_ids,free,sha256,r2_key,received_at)
-    VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)`)
-    .bind(randomId("au-", 8), writerId, kind, sheet, JSON.stringify(promptIds), kind === "free" ? 1 : 0, sha256, key, ctx.now).run();
+  await ctx.env.DB.prepare(`INSERT OR IGNORE INTO adult_uploads(id,writer_id,kind,sheet,prompt_ids,free,sha256,r2_key,received_at,admin)
+    VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)`)
+    .bind(randomId("au-", 8), writerId, kind, sheet, JSON.stringify(promptIds), kind === "free" ? 1 : 0, sha256, key, ctx.now, admin ? 1 : 0).run();
   return json({ received: true, duplicate: !stored } satisfies AdultUpload, stored ? 201 : 200, noStore);
 }
