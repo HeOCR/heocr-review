@@ -17,6 +17,8 @@ npx tsx scripts/import-public-tasks.ts --bundle "$DIR" --manifest-sha256 "$MANIF
 
 Migration 0056 withdraws pre-existing DEV flags and rejects reactivation. Private assignments stay separate. Check `/api/public-tasks` and `/app/#tasks` in both languages. To withdraw a round, set its `public` flag to zero in D1. Re-enable a staged round only after verifying the exact admission and bundle. Never replace items in place.
 
+To take single pictures out and leave the rest of a round up, run `scripts/hide-pictures.ts` with a private list of their SHA-256 values. It keeps the items, votes and exports, hides a pair when either picture is listed, and applies to the owner's queue too. A hidden picture also stays out of later rounds. Showing one again needs the maintainer's yes.
+
 ## Queue and quality
 
 Keep four or more kinds above 200 distinct undecided items. The next draw automatically pulls from admitted reserves as items settle. An hourly low-reserve warning fires when fewer than four kinds have 250 left. Prepare the next admitted manifests at that point. Neither hidden controls nor completed work count toward the floor.
