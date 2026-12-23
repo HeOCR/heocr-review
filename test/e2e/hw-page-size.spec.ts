@@ -4,7 +4,7 @@ const svg = (width: number, height: number) =>
   `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><rect width="100%" height="100%" fill="#ccc"/></svg>`;
 
 test("a page of several lines is shown at the column width, a single line at its notebook size", async ({ page }) => {
-  const sizes = [[1000, 440], [1000, 124]] as const;
+  const sizes = [[1000, 183], [1000, 124]] as const;
   let position = 1;
   const trial = () => ({ position, revision: 0, kind: "score", unit: "line", prompt: null, images: [`/api/hw-rating/s/r12/t/${position}/image/0`] });
   const state = () => ({ total: 2, completed: position - 1, batch: null, current: trial(), next: null, previous: null });
