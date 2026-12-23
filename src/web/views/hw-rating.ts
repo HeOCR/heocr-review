@@ -436,7 +436,8 @@ export function hwRateView(session: string, hooks: ReviewHooks): ReviewScreen {
         answers.append(button(t("hw_tie"), "=", () => send({ value: HW_TIE }), "act hw-tie"));
       } else {
         stage.append(h("figure", { class: "hw-sample" },
-          review && line ? readableLine(ready[0]!) : h("span", { class: "hw-image" }, ready[0]!)));
+          review && line ? readableLine(ready[0]!)
+            : h("span", { class: line && ready[0]!.naturalHeight >= PAGE_MIN_HEIGHT ? "hw-image hw-page" : "hw-image" }, ready[0]!)));
         if (choices) {
           choices.forEach((choice, i) => answers.append(button(t(draft && choice === "reference_wrong" ? "ocr_draft_heocr_right" : `ocr_${choice}` as StringKey),
             String(i + 1), () => answer(i), choice === "reference_wrong" ? "act ocr-reference-wrong" : "act")));
@@ -534,6 +535,9 @@ function outline(image: HTMLImageElement): LineBox | null {
     return null;
   }
 }
+
+/** Single-line samples are at most 124 px tall. A taller "line" sample is a page of several lines, shown at the column width. */
+const PAGE_MIN_HEIGHT = 240;
 
 /**
  * A review line at reading size: the outlined line at least 72 CSS pixels tall, so a wide line scrolls sideways
