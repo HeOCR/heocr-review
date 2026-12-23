@@ -70,7 +70,7 @@ The round lives in a directory holding `manifest.json` and an `images/` folder:
 The rules:
 
 - `unit` is `glyph` or `line`.
-- A `line` image under 240 px tall is shown at notebook size (62 CSS px). A taller one is treated as a page of several lines and fills the column.
+- A `line` image under 160 px tall is shown at notebook size (62 CSS px). A taller one is treated as a page of several lines and fills the column.
 - Images are PNG, JPEG, or WebP, at most 2 MB each, with no repeated bytes.
 - A pair compares two items of the same unit.
 - Every item is in a trial.

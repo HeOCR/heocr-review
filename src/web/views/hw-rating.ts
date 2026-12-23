@@ -537,7 +537,7 @@ function outline(image: HTMLImageElement): LineBox | null {
 }
 
 /** Single-line samples are at most 124 px tall. A taller "line" sample is a page of several lines, shown at the column width. */
-const PAGE_MIN_HEIGHT = 240;
+const PAGE_MIN_HEIGHT = 160;
 
 /**
  * A review line at reading size: the outlined line at least 72 CSS pixels tall, so a wide line scrolls sideways
