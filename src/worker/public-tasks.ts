@@ -34,17 +34,28 @@ async function dueFor(ctx:Ctx,actor:string|null) {
   return await reviewOwner(ctx,actor) ? "admitted_task_due" : "public_task_due";
 }
 
+/**
+ * One label per item comes first (owner, 2026-12-25): an item that has a label is offered again only once every item of
+ * its task has one. A task is a kind, with the single-line corrections apart. A skip is not a label. A vote on an item
+ * drawn before someone else labelled it is still kept.
+ */
+const unlabelled = (due:string,scope:string) => `EXISTS (SELECT 1 FROM ${due} WHERE gold IS NULL AND votes=0 AND ${scope})`;
+
 /** Signed-out discovery contains counts only. Reserves flow into the first 200 as votes settle items. */
 export async function catalogue(ctx: Ctx) {
   enabled(ctx);
   const actor=await readSession(ctx.env,ctx.request,ctx.now);
   const due=await dueFor(ctx,actor);
   // Counts use the same eligibility as next(), including this person's prior skips.
-  const {results}=await ctx.env.DB.prepare(`SELECT kind,
-    CASE WHEN ${plenary} THEN 'plenary' WHEN rating_manifest_sha256 IS NOT NULL THEN round_id END AS id,COUNT(*) AS n
-    FROM ${due} i WHERE gold IS NULL
-    AND NOT EXISTS (SELECT 1 FROM public_task_votes v WHERE v.item=i.id AND v.rater_id=?1)
-    GROUP BY kind,2 ORDER BY 2 DESC`).bind(actor).all<{kind:TaskKind;id:string|null;n:number}>();
+  const {results:rows}=await ctx.env.DB.prepare(`SELECT kind,
+    CASE WHEN ${plenary} THEN 'plenary' WHEN rating_manifest_sha256 IS NOT NULL THEN round_id END AS id,
+    SUM(votes=0) AS unlabelled,SUM(votes=0 AND NOT mine) AS fresh,SUM(NOT mine) AS n
+    FROM (SELECT *,EXISTS (SELECT 1 FROM public_task_votes v WHERE v.item=i.id AND v.rater_id=?1) AS mine FROM ${due} i WHERE gold IS NULL)
+    GROUP BY kind,2 ORDER BY 2 DESC`).bind(actor).all<{kind:TaskKind;id:string|null;unlabelled:number;fresh:number;n:number}>();
+  // While a task still has an unlabelled item, only its unlabelled items are open.
+  const task=(row:{kind:TaskKind;id:string|null})=>row.kind+(row.id==="plenary"?"/plenary":"");
+  const first=new Set(rows.filter(row=>row.unlabelled).map(task));
+  const results=rows.map(row=>({kind:row.kind,id:row.id,n:first.has(task(row))?row.fresh:row.n})).filter(row=>row.n);
   const totals=new Map<TaskKind,number>();
   let plenaryLines=0;
   for (const row of results) {
@@ -94,12 +105,15 @@ export async function next(ctx: Ctx, kind: string) {
   const round=ctx.url.searchParams.get("round");
   const scope = kind==="correct" && round==="plenary" ? plenary :
     round===null ? `NOT ${plenary}` : "(round_id=?4 AND rating_manifest_sha256 IS NOT NULL)";
+  const lane = kind==="correct" && round==="plenary" ? plenary : `NOT ${plenary}`;
   const args = round===null || (kind==="correct" && round==="plenary") ? [kind] : [kind,round];
-  const pick = (gold: boolean, syntheticOnly = false) => db.prepare(`SELECT synthetic,id,kind,media,bundle_sha256,prompt,variant,attribution FROM (
-    SELECT * FROM ${due} i WHERE ${gold ? "gold IS NOT NULL" + (syntheticOnly ? " AND synthetic=1" : "") : `gold IS NULL AND kind=?3 AND ${scope}`}
+  // Known-answer checks follow the same rule among themselves: a used one returns only after all of them were used.
+  const pick = (gold: boolean, syntheticOnly = false) => { const checks="gold IS NOT NULL"+(syntheticOnly?" AND synthetic=1":""); return db.prepare(`SELECT synthetic,id,kind,media,bundle_sha256,prompt,variant,attribution FROM (
+    SELECT * FROM ${due} i WHERE ${gold ? checks : `gold IS NULL AND kind=?3 AND ${scope}`}
+      AND (votes=0 OR NOT ${gold ? `EXISTS (SELECT 1 FROM ${due} WHERE ${checks} AND votes=0)` : unlabelled(due,`kind=?3 AND ${lane}`)})
       AND NOT EXISTS (SELECT 1 FROM public_task_votes v WHERE v.item=i.id AND v.rater_id=?1)
-    ORDER BY votes DESC,id LIMIT ${TASK_WINDOW})
-    ORDER BY id<?2,id LIMIT 1`).bind(id,seed,...(gold?[]:args)).first<Item>();
+    ORDER BY votes,id LIMIT ${TASK_WINDOW})
+    ORDER BY id<?2,id LIMIT 1`).bind(id,seed,...(gold?[]:args)).first<Item>(); };
   const regular = await pick(false);
   if (!regular) return json({task:null});
   const item = control ? (await pick(true,regular.synthetic===1) ?? regular) : regular;

@@ -37,6 +37,16 @@ const pool = `${inScope} AND NOT ${decided} AND NOT ${held}
   AND NOT EXISTS (SELECT 1 FROM pick_answers m WHERE m.item_id=i.id AND m.reviewer_id=?1)`;
 /** This reviewer's batch: lines leased to them and still undecided. */
 const batch = `${inScope} AND NOT ${decided} AND EXISTS (SELECT 1 FROM pick_leases l WHERE l.item_id=i.id AND l.reviewer_id=?1 AND l.expires_at>?2)`;
+/**
+ * One label per line comes first (owner, 2026-12-25). A "choose" item takes several answers, so an answered one is
+ * offered again only once every item of its task has an answer. Other kinds close at one answer.
+ */
+const unanswered = "NOT EXISTS (SELECT 1 FROM pick_valid_answers v WHERE v.item_id=i.id)";
+async function firstPass(ctx:Ctx,s:Scope) {
+  const lines=s.owner?`FROM pick_items i WHERE ${inScope}`:publicLines;
+  return await ctx.env.DB.prepare(`SELECT 1 AS hit ${lines} AND i.candidates IS NOT NULL AND ${unanswered}
+    AND ?1=?1 AND ?2=?2 LIMIT 1`).bind(...args(s,ctx.now)).first() ? ` AND (i.candidates IS NULL OR ${unanswered})` : "";
+}
 const args = (s:Scope,now:number) => [s.reviewer,now,s.round] as const;
 
 interface Row {
@@ -77,15 +87,21 @@ function askedKind(ctx:Ctx):PickKind {
 export async function pickCounts(ctx:Ctx,id:string|null) {
   const now=ctx.now;
   if (id && await reviewOwner(ctx,id)) {
-    const {results}=await ctx.env.DB.prepare(`SELECT i.round AS round,COUNT(*) AS n FROM pick_items i
+    const {results}=await ctx.env.DB.prepare(`SELECT i.round AS round,COUNT(*) AS n,SUM(${unanswered}) AS fresh,MAX(i.candidates IS NOT NULL) AS choose FROM pick_items i
       WHERE i.active=1 AND EXISTS (SELECT 1 FROM pick_slices s WHERE s.round=i.round AND s.slice=i.slice AND s.active=1)
       AND NOT ${decided} AND (NOT ${held} OR ${mine}) GROUP BY i.round ORDER BY i.round`)
-      .bind(id,now).all<{round:string;n:number}>();
-    return results.length ? {pickRounds:results} : {};
+      .bind(id,now).all<{round:string;n:number;fresh:number;choose:number}>();
+    const rounds=[];
+    for (const {round,n,fresh,choose} of results) {
+      const open=choose && await firstPass(ctx,{reviewer:id,owner:true,round}) ? fresh : n;
+      if (open) rounds.push({round,n:open});
+    }
+    return rounds.length ? {pickRounds:rounds} : {};
   }
   const counts:Record<string,number>={};
   for (const kind of PICK_KINDS) {
-    const n=await ctx.env.DB.prepare(`SELECT COUNT(*) AS n FROM (SELECT 1 ${publicLines} AND NOT ${decided}
+    const pass=kind==="choose" ? await firstPass(ctx,{reviewer:id??"",owner:false,round:"kind:choose"}) : "";
+    const n=await ctx.env.DB.prepare(`SELECT COUNT(*) AS n FROM (SELECT 1 ${publicLines} AND NOT ${decided}${pass}
       AND (NOT ${held} OR ${mine}) LIMIT ${PICK_COUNT_CAP+1})`).bind(id??"",now,"kind:"+kind).first<number>("n");
     if (n) counts[kind+"Lines"]=n;
   }
@@ -97,36 +113,37 @@ export async function pickCounts(ctx:Ctx,id:string|null) {
 const PICK_PROBES = 6;
 async function claim(ctx:Ctx,s:Scope) {
   const now=ctx.now, db=ctx.env.DB;
+  const open=pool+await firstPass(ctx,s);
   // Shuffle the scope's active slices here and probe one at a time: a probe stops at its slice's first open line
   // (a few rows). One random-ordered statement over all slices made SQLite read every line of the big rounds.
   const {results:slices}=await db.prepare(`SELECT s.round AS round,s.slice AS slice FROM pick_rounds r CROSS JOIN pick_slices s
     WHERE s.round=r.round AND s.active=1 AND (CASE WHEN ?3 GLOB 'kind:*' THEN ${publicKind} ELSE r.round=?3 END)`)
     .bind(...args(s,now)).all<{round:string;slice:number}>();
   for (let i=slices.length-1; i>0; i--) { const j=Math.floor(Math.random()*(i+1)); [slices[i],slices[j]]=[slices[j]!,slices[i]!]; }
-  const probe=db.prepare(`SELECT 1 AS hit FROM pick_items i WHERE i.round=?4 AND i.slice=?5 AND ${pool} LIMIT 1`);
+  const probe=db.prepare(`SELECT 1 AS hit FROM pick_items i WHERE i.round=?4 AND i.slice=?5 AND ${open} LIMIT 1`);
   let slice:{round:string;slice:number}|null=null;
   for (const c of slices.slice(0,PICK_PROBES))
     if (await probe.bind(...args(s,now),c.round,c.slice).first()) { slice=c; break; }
   // Nearly done: the few open slices are found in one pass.
   if (!slice && slices.length>PICK_PROBES) slice=await db.prepare(`SELECT s.round AS round,s.slice AS slice FROM pick_rounds r CROSS JOIN pick_slices s
     WHERE s.round=r.round AND s.active=1 AND (CASE WHEN ?3 GLOB 'kind:*' THEN ${publicKind} ELSE r.round=?3 END)
-    AND EXISTS (SELECT 1 FROM pick_items i WHERE i.round=s.round AND i.slice=s.slice AND ${pool})
+    AND EXISTS (SELECT 1 FROM pick_items i WHERE i.round=s.round AND i.slice=s.slice AND ${open})
     ORDER BY random() LIMIT 1`).bind(...args(s,now)).first<{round:string;slice:number}>();
   if (!slice) return;
   // One statement: a line someone else holds (or decided meanwhile) is never taken over; only expired leases are.
   await ctx.env.DB.prepare(`INSERT INTO pick_leases(item_id,reviewer_id,claimed_at,expires_at)
-    SELECT i.id,?1,?2,?6 FROM pick_items i WHERE ${pool} AND i.round=?4 AND i.slice=?5 ORDER BY i.ord LIMIT ${PICK_BATCH}
+    SELECT i.id,?1,?2,?6 FROM pick_items i WHERE ${open} AND i.round=?4 AND i.slice=?5 ORDER BY i.ord LIMIT ${PICK_BATCH}
     ON CONFLICT(item_id) DO UPDATE SET reviewer_id=excluded.reviewer_id,claimed_at=excluded.claimed_at,expires_at=excluded.expires_at
     WHERE pick_leases.expires_at<=excluded.claimed_at`)
     .bind(...args(s,now),slice.round,slice.slice,now+PICK_LEASE_MS).run();
 }
 
 async function view(ctx:Ctx,s:Scope,row:Row):Promise<PickItem> {
-  const now=ctx.now;
+  const now=ctx.now, pass=row.kind==="choose" ? await firstPass(ctx,s) : "";
   const counts=await ctx.env.DB.prepare(`SELECT
       (SELECT COUNT(*) FROM pick_items i WHERE ${batch}) AS batchLeft,
-      (SELECT COUNT(*) FROM (${s.owner?`SELECT 1 FROM pick_items i WHERE ${inScope} AND NOT ${decided} AND NOT ${held}`
-        :`SELECT 1 ${publicLines} AND NOT ${decided} AND NOT ${held} LIMIT ${PICK_COUNT_CAP+1}`})) AS open`)
+      (SELECT COUNT(*) FROM (${s.owner?`SELECT 1 FROM pick_items i WHERE ${inScope} AND NOT ${decided} AND NOT ${held}${pass}`
+        :`SELECT 1 ${publicLines} AND NOT ${decided} AND NOT ${held}${pass} LIMIT ${PICK_COUNT_CAP+1}`})) AS open`)
     .bind(...args(s,now)).first<{batchLeft:number;open:number}>();
   const item:PickItem={id:row.id,a:row.reading_a,gemini:row.reading_gemini,diff:JSON.parse(row.diff),type:row.type,
     category:row.category,letterPairs:JSON.parse(row.letter_pairs),slice:row.slice,batchLeft:counts!.batchLeft,open:counts!.open,

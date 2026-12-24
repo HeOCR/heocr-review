@@ -286,6 +286,16 @@ it("serves Pick 1 of 4 on its own card: three people close an item, a known-answ
   for (const bad of [{choice:"o4"},{choice:"A"},{choice:"submit",fix:"x"},{choice:"correct"}])
     expect((await request(v1,pub+id+"/answer",bad)).status).toBe(400);
   expect((await request(v1,pub+id+"/answer",{choice:"o2"})).status).toBe(200);
+  // An answered item waits until every item has an answer.
+  await env.DB.prepare("UPDATE pick_leases SET expires_at=1").run();
+  expect(await (await request(v2,"/api/public-tasks")).json()).toMatchObject({chooseLines:3});
+  for (let k=0;k<3;k++) {
+    const {item}=await (await request(k?v1:v2,pub+"next?kind=choose")).json<{item:{id:string}}>();
+    expect(item.id).not.toBe(id);
+    expect((await request(k?v1:v2,pub+item.id+"/answer",{choice:"unsure"})).status).toBe(200);
+    await env.DB.prepare("UPDATE pick_leases SET expires_at=1").run();
+  }
+  expect(await (await request(v3,"/api/public-tasks")).json()).toMatchObject({chooseLines:4});
   const answer=async(v:Client,choice:string)=>{
     // Answer every line the volunteer is offered until the pool gives this item's id.
     for (let k=0;k<6;k++) {
@@ -293,6 +303,7 @@ it("serves Pick 1 of 4 on its own card: three people close an item, a known-answ
       if (!item) return null;
       const r=await request(v,pub+item.id+"/answer",{choice:item.id===id?choice:"unsure"});
       expect(r.status).toBe(200);
+      await env.DB.prepare("UPDATE pick_leases SET expires_at=1").run();
       if (item.id===id) return item.id;
     }
     return null;
