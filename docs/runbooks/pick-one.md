@@ -27,7 +27,7 @@ A public round goes to volunteers at `/app/#task/pick/public`, as one more card 
 
 A public round of kind `choose` is its own task card (`#task/choose/public`, `?kind=choose`). The volunteer sees the crop, 3 or 4 candidate strings (the whole word for a niqqud question) and "None of these" / "Can't tell". The keys are 1-4, 5 and 6.
 
-- **Several answers per item.** An item closes after 3 answers from different people. A known-answer item (`gold`) stays open for up to 30 answers: it is how a volunteer's accuracy is measured. Nobody is shown an item they answered; the owner's answer counts as one of the three.
+- **Several answers per item, one first.** An answered item is offered again only once every item of the task has an answer. An item closes after 3 answers from different people. A known-answer item (`gold`) stays open for up to 30 answers: it is how a volunteer's accuracy is measured. Nobody is shown an item they answered; the owner's answer counts as one of the three.
 - **Known answers.** About 10% of items carry `gold` (a 0-based candidate index or `"neither"`), only where the answer is certain. It is stored in `pick_items.gold` and never sent to a client.
 - **Items.** Each item in `slice-NN.jsonl` has `item_id`, `line_id`, `crop`, `crop_sha256`, `scan_url`, `type`, `category`, `letter_pairs`, `candidates`, `work_id`, and optionally `context` (the line, at most 2000 characters) and `gold`. There is no `choices`, `display_a`, `display_gemini` or `diff`.
 - **Never DEV/TEST works.** Import takes `--choose --exclude-works FILE` (one `work_id` per line, `#` comments; required even if the list is empty). An item from a listed work refuses the import. The list comes from eval's registry once it exists.

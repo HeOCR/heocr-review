@@ -282,13 +282,19 @@ it("returns a batch to the pool after a day unless it is finished, or half done 
     env.DB.prepare("UPDATE hw_rating_answers SET answered_at=?1 WHERE session_id=?2 AND position BETWEEN 41 AND 80").bind(now - day - 30_000, big),
   ]);
   // r1's batch is under half done after a day and r2's untouched for a day: both are back in the pool, earliest first.
-  expect(await firstOf(r4)).toBe(1);
-  expect(await firstOf(r5)).toBe(41);
-  // Every batch is covered once again (r4, r5, and r3's finished one), so r6 gets a second rating of the earliest.
-  expect(await firstOf(r6)).toBe(1);
+  // The trials they answered are not offered again.
+  expect(await firstOf(r4)).toBe(20);
+  expect(await f.batch(r4)).toMatchObject({ total: 21, completed: 0 });
+  expect(await firstOf(r5)).toBe(61);
+  // Every batch is covered once again. r3's is fully answered, so r6 gets the earliest that still has unanswered trials.
+  expect(await firstOf(r6)).toBe(20);
+  await answerAll(r4, 20, 40);
+  await answerAll(r5, 61, 80);
+  // Now every trial has an answer: a finished rater gets a second rating of a whole batch.
+  expect(await firstOf(r4)).toBe(41);
   // The first raters keep their partial answers and can still finish their own batch.
   expect(await f.state(f.request(bigBase + "/next", { who: r1 }))).toMatchObject({ completed: 19, current: { position: 20 } });
-  expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM hw_rating_answers WHERE session_id=?1 AND answered_at IS NOT NULL").bind(big).first("n")).toBe(79);
+  expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM hw_rating_answers WHERE session_id=?1 AND answered_at IS NOT NULL").bind(big).first("n")).toBe(120);
 });
 
 it("keeps notes private and distinct from judgments in a handwriting round that enables them", async () => {

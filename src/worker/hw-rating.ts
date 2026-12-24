@@ -407,19 +407,27 @@ const liveBatchSql = (() => {
 /**
  * A contributor's current batch: the unfinished one, else a new one. A new batch is the one fewest raters are
  * covering (liveBatchSql), so every trial gets a rating before any gets a second; ties go to the newest open round,
- * then the earliest batch. A rater never gets the same batch twice. One statement, so a double click cannot hand out two.
+ * then the earliest batch. A batch someone partly answered is handed on without the answered trials at its ends, and a
+ * batch with every trial answered comes last. A rater never gets the same batch twice. One statement, so a double click cannot hand out two.
  */
 export async function hwAssign(db: D1Database, reviewer: string, now: number, open: boolean): Promise<HwBatch> {
   await db.prepare(`WITH RECURSIVE n(k) AS (SELECT 1 UNION ALL SELECT k+1 FROM n WHERE k < 1000),
-    cand AS (SELECT o.id AS session_id, n.k AS batch, (n.k-1)*?2+1 AS first_position, MIN(n.k*?2, o.trials) AS last_position,
-        o.imported_at, (SELECT COUNT(*) FROM hw_rating_batches c WHERE c.session_id=o.id AND c.batch=n.k AND ${liveBatchSql}
+    seen AS (SELECT DISTINCT a.session_id, a.position FROM hw_rating_answers a JOIN hw_rating_sessions s ON s.id=a.session_id AND s.status='open'
+      WHERE a.answered_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM hw_rater_drops d WHERE d.rater_id=a.rater_id)),
+    fresh AS (SELECT t.session_id, (t.position-1)/CAST(?2 AS INTEGER)+1 AS batch, MIN(t.position) AS lo, MAX(t.position) AS hi
+      FROM hw_rating_trials t JOIN hw_rating_sessions s ON s.id=t.session_id AND s.status='open'
+      LEFT JOIN seen ON seen.session_id=t.session_id AND seen.position=t.position
+      WHERE seen.position IS NULL GROUP BY 1,2),
+    cand AS (SELECT o.id AS session_id, n.k AS batch, COALESCE(f.lo,(n.k-1)*?2+1) AS first_position,
+        COALESCE(f.hi,MIN(n.k*?2, o.trials)) AS last_position, f.lo IS NULL AS answered, o.imported_at, (SELECT COUNT(*) FROM hw_rating_batches c WHERE c.session_id=o.id AND c.batch=n.k AND ${liveBatchSql}
           AND NOT EXISTS (SELECT 1 FROM hw_rater_drops d WHERE d.rater_id=c.rater_id)) AS coverage
       FROM hw_rating_sessions o JOIN n ON (n.k-1)*?2 < o.trials
+        LEFT JOIN fresh f ON f.session_id=o.id AND f.batch=n.k
       WHERE o.status='open' AND o.mode<>'paint' AND ${eligibleSql("o","?4")} AND NOT EXISTS (SELECT 1 FROM hw_rating_batches x WHERE x.session_id=o.id AND x.rater_id=?1 AND x.batch=n.k))
     INSERT INTO hw_rating_batches (session_id, rater_id, batch, first_position, last_position, assigned_at)
     SELECT session_id, ?1, batch, first_position, last_position, ?3 FROM cand
     WHERE NOT EXISTS (${unfinishedSql("?4")}) AND NOT EXISTS (SELECT 1 FROM hw_rater_drops WHERE rater_id=?1)
-    ORDER BY coverage, imported_at DESC, session_id, batch LIMIT 1`).bind(reviewer, HW_BATCH_SIZE, now,Number(open)).run();
+    ORDER BY answered, coverage, imported_at DESC, session_id, batch LIMIT 1`).bind(reviewer, HW_BATCH_SIZE, now,Number(open)).run();
   const row = await db.prepare(`${unfinishedSql("?2")} ORDER BY b.assigned_at DESC, b.batch DESC LIMIT 1`).bind(reviewer,Number(open))
     .first<{ session_id: string; batch: number; first_position: number; last_position: number; completed: number }>();
   return row ? { session: row.session_id, total: row.last_position - row.first_position + 1, completed: row.completed } : { session: null, total: 0, completed: 0 };

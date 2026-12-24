@@ -38,7 +38,7 @@ With `RATERS_HW_ONLY=1`, ordinary contributors can access admitted public tasks 
 
 Admins rate whole rounds and see the list of rounds. `#hw` opens a contributor's current batch of 40 consecutive trials (`HW_BATCH_SIZE`). When they finish it, **Next batch** opens another.
 
-A new batch is the one the fewest raters have had, across all open rounds, so every trial gets one contributor rating before any gets a second. Ties go to the newest round, then the earliest batch. A rater never gets the
+A new batch is the one the fewest raters have had, across all open rounds, so every trial gets one contributor rating before any gets a second. Ties go to the newest round, then the earliest batch. When someone (an admin too) already answered part of a batch, the next rater gets it from its first unanswered trial to its last; a batch with every trial answered comes last. A rater never gets the
 same batch twice. A batch in a closed round does not block the next one.
 
 A batch goes back to the pool 24 hours after it was handed out (`HW_BATCH_STALE_MS`) unless it is finished, or at

@@ -21,6 +21,14 @@ Migration 0056 withdraws pre-existing DEV flags and rejects reactivation. Privat
 
 Keep four or more kinds above 200 distinct undecided items. The next draw automatically pulls from admitted reserves as items settle. An hourly low-reserve warning fires when fewer than four kinds have 250 left. Prepare the next admitted manifests at that point. Neither hidden controls nor completed work count toward the floor.
 
+**One label per item comes first** (owner, 2026-12-25: full coverage with one labeller is enough). In every task, an item that has a label is offered to someone else only once every item of that task has one. A task is a kind across its open rounds, with the plenary lines apart; "Pick 1 of 4" and the complete-lines pages follow the same rule. A skip is not a label. The counts on the cards show what is open in the current pass. An answer to an item that was drawn before someone else labelled it is still kept. Known-answer checks are not labelling work: each one returns only after all of them were used.
+
+**Close a finished task.** When an owner no longer needs one kind of a round, close that kind. Votes, exports, the round's other kinds and its checks stay. `--reopen` undoes it.
+
+```sh
+npx tsx scripts/close-public-task.ts --round "$ROUND" --kind "$KIND" --reason "$WHY" --target production --yes-production
+```
+
 Two identical answers close an item. A disagreement takes a third vote. Three different answers require operator review. Skips do not count. Pair votes use the original manifest order after undoing the randomized display order. A hidden verification check is interleaved once per ten draws while unseen controls remain. The operator binds only the confirmed owner pseudonym in `review_owner_accounts`. Admin privileges alone never confer owner status. Use the internal D1 view `public_task_export` for pseudonymous votes, owner tags, split, allowed use, original trial positions, the dropped flag, consensus and control matches. Exclude dropped raters and controls from downstream training. Screen free text before reuse. No export endpoint is public.
 
 ## Blind letters and synthetic line ratings

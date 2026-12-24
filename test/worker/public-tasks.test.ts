@@ -324,3 +324,57 @@ it("retires only a repeated kind in a mixed bundle and enforces the same visibil
   expect((await counts(new Client())).handwriting).toBe(1);
   expect(await db.prepare("SELECT COUNT(*) n FROM synthetic_publications WHERE round_id LIKE 'mixed-%' AND kind='verify'").first("n")).toBe(0);
 });
+
+it("offers a labelled item again only once every item of its task has a label",async()=>{
+  await seed();
+  const digest=await hash("ink"), media=JSON.stringify([{offset:2,length:3,sha256:digest}]);
+  const ids=["1","2","3","4"].map(n=>n.repeat(64)), checks=["5","6"].map(n=>n.repeat(64));
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO public_task_rounds(id,manifest_sha256,bundle_sha256,total) VALUES ('first-pass',?,?,6)").bind("9".repeat(64),key),
+    ...ids.map(i=>env.DB.prepare("INSERT INTO public_task_items(id,round_id,kind,media,prompt,origin) VALUES (?,'first-pass','transcribe',?,'x','pd')").bind(i,media)),
+    ...checks.map(i=>env.DB.prepare("INSERT INTO public_task_items(id,round_id,kind,media,prompt,gold,origin) VALUES (?,'first-pass','verify',?,'x','yes','pd')").bind(i,media)),
+  ]);
+  await env.DB.prepare("UPDATE public_task_rounds SET admission_sha256=?,public=1 WHERE id='first-pass'").bind(key).run();
+  const next=async(c:Client)=>(await (await request(c,path+"/transcribe/next")).json<{task:TaskCard|null}>()).task;
+  const left=async(c:Client)=>(await (await request(c,path)).json<{tasks:{kind:string;queued:number}[]}>()).tasks.find(t=>t.kind==="transcribe")?.queued??0;
+  /** One answer to a real item; the checks met on the way are answered and returned. */
+  const step=async(c:Client,answer:string|null)=>{
+    const met:string[]=[];
+    for (;;) {
+      const t=await next(c);
+      if (!t) return {id:null,met};
+      expect((await vote(c,t,checks.includes(t.id)?"yes":answer)).status).toBe(200);
+      if (!checks.includes(t.id)) return {id:t.id,met};
+      met.push(t.id);
+    }
+  };
+  const a=await person("first-a"),b=await person("first-b"),c=await person("first-c");
+  const one=(await step(a.c,"אבג")).id, two=(await step(a.c,"אבג")).id;
+  expect(new Set([one,two]).size).toBe(2);
+  // b skips one of the two unlabelled items: a skip is no label, and the two labelled items stay out for everyone.
+  const skipped=(await step(b.c,null)).id;
+  expect([one,two]).not.toContain(skipped);
+  expect(await left(b.c)).toBe(1);
+  const four=(await step(b.c,"אבג")).id;
+  expect([one,two,skipped]).not.toContain(four);
+  expect(await left(b.c)).toBe(0);
+  expect((await step(b.c,"אבג")).id).toBeNull();
+  expect(await left(c.c)).toBe(1);
+  expect((await step(c.c,"אבג")).id).toBe(skipped);
+  // Every item has one label: now each person may add a second one.
+  expect(await left(c.c)).toBe(3);
+  expect(await left(b.c)).toBe(2);
+  expect([one,two]).toContain((await step(b.c,"אבג")).id);
+  // A check used once returns only after the other one was used too.
+  const {results}=await env.DB.prepare("SELECT votes FROM (SELECT i.id,(SELECT COUNT(*) FROM public_task_votes v WHERE v.item=i.id) AS votes FROM public_task_items i WHERE i.round_id='first-pass' AND gold IS NOT NULL)").all<{votes:number}>();
+  const used=results.map(r=>r.votes);
+  expect(Math.max(...used)-Math.min(...used)).toBeLessThanOrEqual(1);
+  // Closing the kind hides its items; the checks and the votes stay.
+  await env.DB.prepare("INSERT INTO closed_public_tasks VALUES ('first-pass','transcribe','done','2026-12-25')").run();
+  expect(await left(c.c)).toBe(0);
+  expect((await step(c.c,"אבג")).id).toBeNull();
+  expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM public_task_due WHERE round_id='first-pass'").first("n")).toBe(2);
+  await env.DB.prepare("DELETE FROM closed_public_tasks").run();
+  expect(await left(c.c)).toBeGreaterThan(0);
+  await env.DB.prepare("UPDATE public_task_rounds SET public=0 WHERE id='first-pass'").run();
+});

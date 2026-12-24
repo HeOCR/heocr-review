@@ -116,3 +116,37 @@ it("accepts the same page sent again after a lost reply, and keeps the first ans
   const {results}=await env.DB.prepare("SELECT revision FROM line_answers WHERE reviewer_id=?").bind(who).all<{revision:string}>();
   expect(results.map(r=>JSON.parse(r.revision))).toEqual([answer,answer]);
 });
+
+it("offers a completed page again only once every page of the stream was completed",async()=>{
+  await env.DB.prepare("UPDATE line_pages SET active=0").run();
+  const raw=JSON.stringify({corners,lines:[]}),pin=await hash(raw);
+  await env.TRAIN_CAPTURE_MEDIA!.put(lineObject(pin),raw);
+  for (const n of [1,2,3]) await env.DB.prepare(`INSERT INTO line_pages
+    (id,split,stream,handwriting,rights,screened,manifest_sha256,admission_sha256,extraction_sha256,width,height,original_count,active)
+    VALUES (?,'train','public',0,'pd',1,?,?,?,400,600,0,1)`).bind(await hash("first pass "+n),pin,pin,pin).run();
+  const people=await Promise.all(["one","two"].map(async name=>{
+    const c=new Client(); await c.signIn("pages-"+name);
+    const ask=(path:string,body?:object)=>handle(new Request(origin+path,{method:body?"POST":"GET",body:body?JSON.stringify(body):undefined,
+      headers:{cookie:c.cookie,origin,"content-type":"application/json"}}),{...env,RATERS_HW_ONLY:"1",OPEN_CONTRIBUTION_ENABLED:"1"},exec);
+    expect((await ask("/api/me/open-consent",opt)).status).toBe(200);
+    return {next:async()=>(await (await ask(api+"public/next")).json<{page:{id:string}|null}>()).page?.id,
+      send:async(id:string)=>(await ask(api+"public/"+id+"/answer",answer)).status,
+      left:async()=>(await (await ask("/api/public-tasks")).json<{publicPages?:number}>()).publicPages};
+  }));
+  const [a,b]=people as [typeof people[0],typeof people[0]];
+  const first=(await a.next())!;
+  expect(await a.next()).toBe(first);
+  expect(await a.send(first)).toBe(200);
+  expect(await b.left()).toBe(2);
+  const second=(await b.next())!;
+  expect(second).not.toBe(first);
+  const third=(await a.next())!;
+  expect(third).not.toBe(first);
+  expect(await b.send(second)).toBe(200);
+  // A page opened before someone else completed it is still saved.
+  if (third===second) expect(await a.send(third)).toBe(200);
+  const last=(await a.next())!;
+  expect([first,second]).not.toContain(last);
+  expect(await a.send(last)).toBe(200);
+  expect([first,last]).toContain(await b.next());
+});
