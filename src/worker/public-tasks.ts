@@ -107,13 +107,13 @@ export async function next(ctx: Ctx, kind: string) {
     round===null ? `NOT ${plenary}` : "(round_id=?4 AND rating_manifest_sha256 IS NOT NULL)";
   const lane = kind==="correct" && round==="plenary" ? plenary : `NOT ${plenary}`;
   const args = round===null || (kind==="correct" && round==="plenary") ? [kind] : [kind,round];
+  // Each person starts at their own place in the whole task, so two people at work rarely draw the same item.
   // Known-answer checks follow the same rule among themselves: a used one returns only after all of them were used.
-  const pick = (gold: boolean, syntheticOnly = false) => { const checks="gold IS NOT NULL"+(syntheticOnly?" AND synthetic=1":""); return db.prepare(`SELECT synthetic,id,kind,media,bundle_sha256,prompt,variant,attribution FROM (
-    SELECT * FROM ${due} i WHERE ${gold ? checks : `gold IS NULL AND kind=?3 AND ${scope}`}
+  const pick = (gold: boolean, syntheticOnly = false) => { const checks="gold IS NOT NULL"+(syntheticOnly?" AND synthetic=1":""); return db.prepare(`SELECT synthetic,id,kind,media,bundle_sha256,prompt,variant,attribution
+    FROM ${due} i WHERE ${gold ? checks : `gold IS NULL AND kind=?3 AND ${scope}`}
       AND (votes=0 OR NOT ${gold ? `EXISTS (SELECT 1 FROM ${due} WHERE ${checks} AND votes=0)` : unlabelled(due,`kind=?3 AND ${lane}`)})
       AND NOT EXISTS (SELECT 1 FROM public_task_votes v WHERE v.item=i.id AND v.rater_id=?1)
-    ORDER BY votes,id LIMIT ${TASK_WINDOW})
-    ORDER BY id<?2,id LIMIT 1`).bind(id,seed,...(gold?[]:args)).first<Item>(); };
+    ORDER BY votes,id<?2,id LIMIT 1`).bind(id,seed,...(gold?[]:args)).first<Item>(); };
   const regular = await pick(false);
   if (!regular) return json({task:null});
   const item = control ? (await pick(true,regular.synthetic===1) ?? regular) : regular;
