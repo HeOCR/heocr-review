@@ -378,3 +378,24 @@ it("offers a labelled item again only once every item of its task has a label",a
   expect(await left(c.c)).toBeGreaterThan(0);
   await env.DB.prepare("UPDATE public_task_rounds SET public=0 WHERE id='first-pass'").run();
 });
+
+it("starts each person at their own place in a task of any size",async()=>{
+  await seed();
+  const media=JSON.stringify([{offset:2,length:3,sha256:await hash("ink")}]), round="plenary-lines-spread";
+  await env.DB.prepare("INSERT INTO public_task_rounds(id,manifest_sha256,bundle_sha256,total) VALUES (?,?,?,601)").bind(round,"8".repeat(64),key).run();
+  const ids=await Promise.all(Array.from({length:600},(_,n)=>hash("spread "+n)));
+  for (let k=0;k<600;k+=100) await env.DB.batch(ids.slice(k,k+100).map(i=>
+    env.DB.prepare("INSERT INTO public_task_items(id,round_id,kind,media,prompt,origin) VALUES (?,?,'correct',?,'x','pd')").bind(i,round,media)));
+  await env.DB.prepare("INSERT INTO public_task_items(id,round_id,kind,media,prompt,gold) VALUES (?,?,'verify',?,'x','yes')").bind("7".repeat(64),round,media).run();
+  await env.DB.prepare("UPDATE public_task_rounds SET admission_sha256=?,public=1 WHERE id=?").bind(key,round).run();
+  const drawn=new Set<string>();
+  for (let n=0;n<10;n++) {
+    const {c}=await person("spread-"+n);
+    const {task}=await (await request(c,path+"/correct/next?round=plenary")).json<{task:TaskCard}>();
+    drawn.add(task.id);
+  }
+  expect(drawn.size).toBeGreaterThan(5);
+  // Not only from the first 200 items by id.
+  const later=new Set(ids.sort().slice(200));
+  expect([...drawn].some(i=>later.has(i))).toBe(true);
+});
