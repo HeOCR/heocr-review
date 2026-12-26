@@ -73,7 +73,7 @@ export function publicTaskList(me?:MeResponse|null) {
       for (const {round,n} of [...(pickRounds??[])].reverse())
         links.unshift(hubCard("#task/pick/"+round,pickTitle()+" · "+round,"exact",n,Math.ceil(Math.min(n,PICK_BATCH)*2/60)));
       mount(root,...links);
-      if (!links.length) root.hidden=true;
+      if (!links.length) root.append(h("p",{class:"muted"},t("stream_none")));
     } catch {
       mount(root,h("button",{type:"button",class:"act",onclick:load},t("retry")));
     }
@@ -143,7 +143,7 @@ export function publicTaskView(kind: TaskKind, signedOut: () => void, round?:str
         if (disposed) return;
         if (e instanceof ApiFailure && e.status===401) return signedOut();
         if (e instanceof ApiFailure && e.status===409) return void load();
-        notice.textContent=t(e instanceof ApiFailure && e.status===400?"stream_invalid":"sr_retry");
+        notice.textContent=t(!(e instanceof ApiFailure)?"sr_retry":e.status===400?"stream_invalid":e.code==="daily_limit"?"stream_limit":"sr_retry");
         fields.forEach(control=>{control.disabled=false;});
         refreshLetter?.();
         busy=false;

@@ -8,6 +8,8 @@ export const ADULT_SHEET_VERSION = "adult_drive_v1.2";
 export const ADULT_SHEETS = 38;
 export const ADULT_PDF = "https://github.com/HeOCR/htext/raw/main/data/hw_copy_sheets/adult_drive_v1/adult_drive_v1.2.pdf";
 export const ADULT_MAX_BYTES = 6 * 1024 * 1024;
+/** Photos one writer can send in a day (UTC): room for every copy sheet twice, and free pages. */
+export const ADULT_DAY_MAX = 100;
 export const adultPromptId = /^ad1-[0-9]{3}$/;
 
 export type AdultPrompt = { id: string; text: string };

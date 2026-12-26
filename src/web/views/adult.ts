@@ -25,7 +25,7 @@ export const ADULT_COPY = {
     sheetNo: "מספר הדף (למעלה בדף, למשל 3/38)", photo: "צילום הדף, ישר מלמעלה ובאור טוב", pick: "צילום או בחירת תמונה", picked: "✓ נבחרה תמונה: ",
     privacy: "בצילום רואים רק את הדף, בלי שמות, פרטים אישיים או אנשים.", send: "שליחה",
     sent: "תודה! הצילום התקבל. אפשר לשלוח עוד דף.", dup: "הצילום הזה כבר התקבל.",
-    bad: "לא הצלחנו לקרוא את הצילום. בחרו תמונה ברורה (JPEG, PNG או HEIC).", withdrawn: "ההשתתפות שלך הופסקה, ולכן אי אפשר לשלוח תמונות נוספות. התמונה לא נשמרה.", retry: "לא הצלחנו לשלוח. אפשר לנסות שוב.", need: "בחרו צילום וסמנו את האישור.",
+    bad: "לא הצלחנו לקרוא את הצילום. בחרו תמונה ברורה (JPEG או PNG).", limit: "הגעתם למספר הצילומים שאפשר לשלוח ביום. התמונה לא נשמרה. אפשר להמשיך מחר.", withdrawn: "ההשתתפות שלך הופסקה, ולכן אי אפשר לשלוח תמונות נוספות. התמונה לא נשמרה.", retry: "לא הצלחנו לשלוח. אפשר לנסות שוב.", need: "בחרו צילום וסמנו את האישור.",
   },
   en: {
     hub: "Adult handwriting", unavailable: "The adult handwriting page is closed on this server right now (open contribution is off). Please try again later.",
@@ -47,7 +47,7 @@ export const ADULT_COPY = {
     sheetNo: "Sheet number (printed at the top, e.g. 3/38)", photo: "Photo of the page, straight from above, in good light", pick: "Take or choose a photo", picked: "✓ Photo chosen: ",
     privacy: "The photo shows only the page, with no names, personal details or people.", send: "Send",
     sent: "Thank you! The photo was received. You can send another page.", dup: "This photo was already received.",
-    bad: "We couldn’t read this photo. Choose a clear picture (JPEG, PNG or HEIC).", withdrawn: "You have withdrawn, so no more photos can be sent. This photo was not saved.", retry: "That didn’t go through. Please try again.", need: "Choose a photo and tick the box.",
+    bad: "We couldn’t read this photo. Choose a clear picture (JPEG or PNG).", limit: "You have reached the number of photos you can send in a day. This photo was not saved. You can continue tomorrow.", withdrawn: "You have withdrawn, so no more photos can be sent. This photo was not saved.", retry: "That didn’t go through. Please try again.", need: "Choose a photo and tick the box.",
   },
 } as const;
 
@@ -128,9 +128,9 @@ export function adultView(signedOut: () => void) {
         "content-type": "image/jpeg", "x-adult-kind": k, "x-adult-ref": ref, "x-adult-privacy": "confirmed",
         "x-adult-ink": ink.value, "x-adult-notebook": notebook.value, "x-adult-two-sided": twoSided.value } });
       if (response.status === 401) return signedOut();
-      if (response.status === 403) {
+      if (response.status === 403 || response.status === 429) {
         const { error } = await response.json() as { error?: string };
-        notice.textContent = error === "withdrawn" ? copy.withdrawn : copy.retry;
+        notice.textContent = error === "withdrawn" ? copy.withdrawn : error === "daily_limit" ? copy.limit : copy.retry;
         return;
       }
       if (!response.ok) { notice.textContent = response.status === 400 || response.status === 415 ? copy.bad : copy.retry; return; }

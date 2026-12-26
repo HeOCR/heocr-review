@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import sharp from "sharp";
 import { ADULT_API } from "../../src/shared/adult";
 import { NOTEBOOK_API } from "../../src/shared/notebook";
+import { OPEN_CONSENT } from "../../src/shared/open-contribution";
 
 test.use({ viewport: { width: 390, height: 844 } });
 
@@ -173,3 +174,29 @@ for (const lang of ["he", "en"]) for (const route of ["notebook", "print-handwri
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
     if (sheetsFirst) await page.screenshot({ path: test.info().outputPath(`sheets-first-${route}-${lang}.png`) });
   });
+
+test("signed out, the adult page says who may take part and what is released", async ({ page }) => {
+  await page.route("**/api/config", async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...await response.json(), openContribution: true, adult: true } });
+  });
+  await page.goto("/app/?lang=en#adult");
+  await expect(page.getByText(OPEN_CONSENT.en.body)).toBeVisible();
+});
+
+test("a photo refused at the daily limit says so", async ({ page }) => {
+  await page.route("**/api/config", async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...await response.json(), openContribution: true, adult: true } });
+  });
+  await page.route("**/api/me", route => route.fulfill({ json: { reviewerId: "rv_00000002", hwOnly: true, isAdmin: false, openConsentCurrent: true } }));
+  await page.route(`**${ADULT_API}`, route => route.fulfill({ json: { goal: 40, writers: 7, sheets: 38, prompts: [{ id: "ad1-001", text: "משפט מומצא" }] } }));
+  await page.route(`**${ADULT_API}/photo`, route => route.fulfill({ status: 429, json: { error: "daily_limit" } }));
+  await page.goto("/app/?lang=en#adult");
+  const raster = await sharp({ create: { width: 60, height: 80, channels: 3, background: "white" } }).png().toBuffer();
+  await page.getByLabel(/Sheet number/).fill("3");
+  await page.getByLabel(/Photo of the page/).setInputFiles({ name: "invented.png", mimeType: "image/png", buffer: raster });
+  await page.getByRole("checkbox", { name: /photo shows only the page/ }).check();
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(page.getByText(/number of photos you can send in a day. This photo was not saved/)).toBeVisible();
+});

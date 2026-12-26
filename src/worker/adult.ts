@@ -1,4 +1,4 @@
-import { ADULT_GOAL, ADULT_MAX_BYTES, ADULT_SHEET_VERSION, adultPromptId,
+import { ADULT_DAY_MAX, ADULT_GOAL, ADULT_MAX_BYTES, ADULT_SHEET_VERSION, adultPromptId,
   type AdultKind, type AdultState, type AdultUpload } from "../shared/adult";
 import { assignPack, packCodes, packFor, packLineIds } from "./adult-packs";
 import { knownPrompt, onScreenPrompts, sheetCount, sheetPromptIds } from "./adult-prompts";
@@ -13,7 +13,7 @@ import { assertSameOrigin, HttpError, json, readBytes } from "./http";
 import { adultConfigured } from "./open-contribution";
 import { UnsupportedPhoto } from "./ph1/exif";
 import { sanitizePhoto } from "./ph1/photo";
-import { enforce, LIMITS } from "./ratelimit";
+import { enforce, LIMITS, secondsToUtcMidnight } from "./ratelimit";
 
 /** An optional header: absent or empty is null, one of `allowed` is itself, anything else is false. */
 const optional = (value: string | null, allowed: string[]) => (!value ? null : allowed.includes(value) ? value : false);
@@ -56,6 +56,9 @@ export async function adultUpload(ctx: Ctx): Promise<Response> {
   const { admin, consent, actor, writerId } = await access(ctx);
   const db = ctx.env.DB;
   if (await withdrawn(db, writerId)) throw new HttpError(403, "withdrawn");
+  const sentToday = await db.prepare("SELECT COUNT(*) AS n FROM adult_uploads WHERE writer_id=? AND received_at>=?")
+    .bind(writerId, Math.floor(ctx.now / 86_400_000) * 86_400_000).first<number>("n") ?? 0;
+  if (sentToday >= ADULT_DAY_MAX) throw new HttpError(429, "daily_limit", "daily limit reached", { "retry-after": String(secondsToUtcMidnight(ctx.now)) });
   const h = ctx.request.headers;
   const kind = h.get("x-adult-kind") as AdultKind | null, ref = h.get("x-adult-ref") ?? "";
   if (kind !== "sheet" && kind !== "prompt" && kind !== "free" && kind !== "pack") throw new HttpError(400, "adult_kind");

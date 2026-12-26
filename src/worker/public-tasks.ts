@@ -134,7 +134,8 @@ function validAnswer(kind: TaskKind, raw: unknown, ticket: string): string|null 
       return raw==="tie" || !reverse(ticket) ? raw : raw==="a" ? "b" : "a";
     }
     if (["niqqud","transcribe","correct"].includes(kind)) {
-      const text = normalize(raw);
+      // Phones type curly quotes by themselves; the reference texts use the straight ones.
+      const text = normalize(raw).replace(/[“”„‟]/gu,'"').replace(/[‘’‚‛]/gu,"'");
       if (text.length<=300 && /[א-ת]/u.test(text) && /^[\u0591-\u05f4 .,;:!?()"'…–—-]+$/u.test(text)) return text;
     }
   }
@@ -167,7 +168,13 @@ export async function answer(ctx: Ctx, item: string) {
       AND NOT EXISTS(SELECT 1 FROM hw_rater_drops WHERE rater_id=?1)
       AND (SELECT COUNT(*) FROM public_task_votes WHERE rater_id=?1 AND answered_at>=?5)<?6`)
     .bind(id,choice,ctx.now,item,ctx.now-86400000,LIMITS.writeDay.max,realism,letter,OPEN_CONSENT_VERSION).run();
-  if (!result.meta.changes) throw new HttpError(409,"already_done");
+  if (!result.meta.changes) {
+    // Nothing was stored. At the daily limit the person must know it; any other reason just means the next task.
+    const today = await db.prepare("SELECT COUNT(*) AS n FROM public_task_votes WHERE rater_id=? AND answered_at>=?")
+      .bind(id,ctx.now-86400000).first<number>("n") ?? 0;
+    if (today>=LIMITS.writeDay.max) throw new HttpError(429,"daily_limit");
+    throw new HttpError(409,"already_done");
+  }
   return json({ok:true});
 }
 

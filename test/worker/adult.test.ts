@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { expect, it } from "vitest";
-import { ADULT_API, ADULT_SHEETS } from "../../src/shared/adult";
+import { ADULT_API, ADULT_DAY_MAX, ADULT_SHEETS } from "../../src/shared/adult";
 import { sheetPromptIds } from "../../src/worker/adult-prompts";
 import { OPEN_CONSENT_VERSION, openConsentHash } from "../../src/shared/open-contribution";
 import { CONTRIBUTOR_API } from "../../src/shared/contributor";
@@ -152,4 +152,24 @@ it("keeps the withdrawal record through a purge, so withdraw, purge, upload stay
   }
   expect((await env.TRAIN_CAPTURE_MEDIA!.list({ prefix: quarantinePrefix(writer) })).objects).toHaveLength(0);
   expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM adult_uploads WHERE writer_id=?").bind(writer).first("n")).toBe(0);
+});
+
+it("stops one writer's photos at the daily limit, and starts again the next day", async () => {
+  const client = new Client();
+  const writer = await openTrainWriterId(await client.signIn("adult-fixture-busy"));
+  expect((await call({}, client, "/api/me/open-consent", agree)).status).toBe(200);
+  const photo = photoFixture("jpg"), other = photo.slice();
+  other[other.length - 3]! ^= 1;
+  expect((await call({}, client, ADULT_API + "/photo", photo, sheet("3"))).status).toBe(201);
+  const today = Math.floor(Date.now() / 86_400_000) * 86_400_000;
+  const row = env.DB.prepare(`INSERT INTO adult_uploads(id,writer_id,kind,sheet,prompt_ids,free,sha256,r2_key,received_at)
+    VALUES (?1,?2,'free',NULL,'[]',1,?1,?1,?3)`);
+  await env.DB.batch(Array.from({ length: ADULT_DAY_MAX - 1 }, (_, i) => row.bind(`busy-${i}`, writer, today)));
+  const refused = await call({}, client, ADULT_API + "/photo", other, sheet("4"));
+  expect(refused.status).toBe(429);
+  expect(Number(refused.headers.get("retry-after"))).toBeGreaterThan(0);
+  expect(await refused.json()).toMatchObject({ error: "daily_limit" });
+  expect((await env.TRAIN_CAPTURE_MEDIA!.list({ prefix: quarantinePrefix(writer) })).objects).toHaveLength(1);
+  await env.DB.prepare("UPDATE adult_uploads SET received_at=? WHERE writer_id=? AND id LIKE 'busy-%'").bind(today - 1, writer).run();
+  expect((await call({}, client, ADULT_API + "/photo", other, sheet("4"))).status).toBe(201);
 });

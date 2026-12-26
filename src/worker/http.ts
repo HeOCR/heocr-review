@@ -35,10 +35,8 @@ export const MAX_PAGE_BODY_BYTES = 512 * 1024;
 export async function readJson(request: Request, maxBytes = MAX_BODY_BYTES): Promise<Record<string, unknown>> {
   const type = request.headers.get("content-type") ?? "";
   if (!type.toLowerCase().startsWith("application/json")) throw new HttpError(415, "json_required");
-  const length = Number(request.headers.get("content-length") ?? "0");
-  if (length > maxBytes) throw new HttpError(413, "body_too_large");
-  const text = await request.text();
-  if (new TextEncoder().encode(text).length > maxBytes) throw new HttpError(413, "body_too_large");
+  // Read piece by piece, so a body sent without its length is dropped at the limit, not after it is all in memory.
+  const text = request.body ? new TextDecoder().decode(await readBytes(request, maxBytes, "invalid_json")) : "";
   let value: unknown;
   try {
     value = text ? JSON.parse(text) : {};
