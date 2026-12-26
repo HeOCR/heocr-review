@@ -19,6 +19,8 @@
   "stream_more":["עוד סבב","Another set"],
   "stream_progress":["פריט {n} מתוך {total}","Item {n} of {total}"],
   "stream_invalid":["הקלידו טקסט בעברית בלבד, עד 300 תווים.","Enter Hebrew text only, up to 300 characters."],
+  "stream_none":["אין כרגע משימות פתוחות. אפשר לנסות שוב מאוחר יותר.","No open tasks right now. Please check back later."],
+  "stream_limit":["הגעתם למספר התשובות שאפשר לשלוח ביום. התשובה הזאת לא נשמרה. אפשר להמשיך מחר.","You have reached the number of answers you can send in a day. This answer was not saved. You can continue tomorrow."],
   "stream_checks":["מדי פעם תופיע בדיקת התאמה קצרה.","Occasionally you’ll see a short text check."],
   "hub_account":["חשבון","Account"],
   "hub_upload":["העלאת דפים","Upload pages"],

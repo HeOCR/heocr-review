@@ -133,3 +133,35 @@ for (const lang of ["he","en"]) test("verify or correct a line retains its own s
   await expect(page.locator(".stream-task textarea")).toHaveValue("עץ");
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
 });
+
+for (const [lang,none] of [["he","אין כרגע משימות פתוחות"],["en","No open tasks right now"]] as const) test("an empty task list says so in "+lang,async({page})=>{
+  await page.setViewportSize({width:360,height:800});
+  await page.route("**/api/config",async route=>{
+    const r=await route.fetch();
+    await route.fulfill({response:r,json:{...await r.json(),openContribution:true}});
+  });
+  await page.route("**/api/public-tasks",route=>route.fulfill({json:{tasks:[]}}));
+  await page.goto("/app/?lang="+lang+"#tasks");
+  await expect(page.getByText(none)).toBeVisible();
+  await page.screenshot({path:test.info().outputPath("empty-tasks-"+lang+".png"),fullPage:true});
+});
+
+test("an answer refused at the daily limit is kept on screen with the reason",async({page})=>{
+  await page.setViewportSize({width:360,height:800});
+  await page.route("**/api/config",async route=>{
+    const r=await route.fetch();
+    await route.fulfill({response:r,json:{...await r.json(),openContribution:true}});
+  });
+  await page.route("**/api/me",route=>route.fulfill({json:{reviewerId:"rv_00000002",termsCurrent:true,isAdmin:false,hwOnly:true,openConsentCurrent:true}}));
+  const id="e".repeat(64);
+  const task={kind:"transcribe",prompt:null,variant:null,ticket:"f".repeat(64),id,
+    images:["data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="]};
+  await page.route("**/api/public-tasks/transcribe/next",route=>route.fulfill({json:{task}}));
+  await page.route("**/api/public-tasks/"+id+"/answer",route=>route.fulfill({status:429,json:{error:"daily_limit"}}));
+  await page.goto("/app/?lang=en#task/transcribe");
+  await page.locator(".stream-task textarea").fill("שורה מומצאת");
+  await page.locator(".stream-task button.primary").click();
+  await expect(page.getByText(/number of answers you can send in a day. This answer was not saved/)).toBeVisible();
+  await expect(page.locator(".stream-task textarea")).toHaveValue("שורה מומצאת");
+  await expect(page.locator(".stream-task textarea")).toBeEnabled();
+});

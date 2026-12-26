@@ -5,6 +5,7 @@ import { HW_EXPORT_SQL } from "../../src/tasks/hw_rating/schema";
 import { taskObject, type TaskCard } from "../../src/shared/public-tasks";
 import { hash } from "../../src/worker/contributor/config";
 import { handle } from "../../src/worker/index";
+import { LIMITS } from "../../src/worker/ratelimit";
 import { Client } from "./helpers";
 
 const path="/api/public-tasks", origin="http://localhost";
@@ -398,4 +399,35 @@ it("starts each person at their own place in a task of any size",async()=>{
   // Not only from the first 200 items by id.
   const later=new Set(ids.sort().slice(200));
   expect([...drawn].some(i=>later.has(i))).toBe(true);
+});
+
+it("takes curly quotes as straight ones, and says when the daily limit is reached instead of dropping the answer",async()=>{
+  await seed();
+  const round="quotes-round", ids=[await hash("quotes-1"),await hash("quotes-2")];
+  const media=JSON.stringify([{offset:2,length:3,sha256:await hash("ink")}]);
+  await env.DB.prepare("INSERT INTO public_task_rounds(id,manifest_sha256,bundle_sha256,total,public) VALUES (?,?,?,3,0)").bind(round,ids[0]!,key).run();
+  await env.DB.batch(ids.map(line=>env.DB.prepare(
+    "INSERT INTO public_task_items(id,round_id,kind,media,prompt,origin) VALUES (?,?,'transcribe',?,NULL,'train_pd')").bind(line,round,media)));
+  await env.DB.prepare("INSERT INTO public_task_items(id,round_id,kind,media,prompt,gold,origin,synthetic) VALUES (?,?,'verify',?,'עץ','yes','synthetic',1)")
+    .bind(await hash("quotes-control"),round,media).run();
+  await env.DB.prepare("UPDATE public_task_rounds SET admission_sha256=?,public=1 WHERE id=?").bind(ids[0]!,round).run();
+  const {c,who}=await person("quotes-volunteer");
+  const next=async():Promise<TaskCard>=>{
+    const {task}=await (await request(c,path+"/transcribe/next")).json<{task:TaskCard}>();
+    if (task.kind!=="verify") return task;
+    expect((await vote(c,task,"yes")).status).toBe(200);
+    return next();
+  };
+  const stored=async()=>(await env.DB.prepare("SELECT answer FROM public_task_votes WHERE rater_id=? AND item IN (?,?)").bind(who,...ids).all<{answer:string}>()).results;
+  expect((await vote(c,await next(),"אמר “שלום” לר’ משה")).status).toBe(200);
+  expect(await stored()).toEqual([{answer:"אמר \"שלום\" לר' משה"}]);
+  const max=LIMITS.writeDay.max, second=await next();
+  try {
+    LIMITS.writeDay.max=1;
+    const refused=await vote(c,second,"שורה");
+    expect(refused.status).toBe(429);
+    expect(await refused.json()).toMatchObject({error:"daily_limit"});
+  } finally { LIMITS.writeDay.max=max; }
+  expect(await stored()).toHaveLength(1);
+  expect((await vote(c,second,"שורה")).status).toBe(200);
 });

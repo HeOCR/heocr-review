@@ -217,7 +217,7 @@ function signedOut(): void {
   me = null;
   renderNav();
   const mode = contributorRoute() ? "contributor" : config.openContribution &&
-    (publicRoute(currentHash()) || currentHash() === "notebook" || printRoute(currentHash())) ? "open" : "review";
+    (publicRoute(currentHash()) || currentHash() === "notebook" || currentHash() === "adult" || printRoute(currentHash())) ? "open" : "review";
   show("doc", signInView(config, signedIn, mode), ...(mode==="open" && publicRoute(currentHash()) ?
     [h("h2",{},t("tasks")),publicTaskList()] : []));
 }
