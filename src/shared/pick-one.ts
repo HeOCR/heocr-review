@@ -41,8 +41,6 @@ export interface PickItem {
   gemini: string;
   diff: PickSpan[];
   type: string;
-  category: string;
-  letterPairs: string[];
   slice: number;
   /** Lines left in this reviewer's batch, this one included. */
   batchLeft: number;

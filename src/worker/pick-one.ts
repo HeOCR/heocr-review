@@ -51,7 +51,7 @@ const args = (s:Scope,now:number) => [s.reviewer,now,s.round] as const;
 
 interface Row {
   id:string; round:string; slice:number; ord:number; reading_a:string; reading_gemini:string; diff:string; type:string;
-  category:string; letter_pairs:string; candidates:string|null; context:string|null; crop_sha256:string; crop_offset:number; crop_size:number; source_url:string|null;
+  candidates:string|null; context:string|null; crop_sha256:string; crop_offset:number; crop_size:number; source_url:string|null;
   tar_sha256:string; credit_he:string|null; credit_en:string|null; dash_rule:number; public:number; kind:PickKind;
 }
 const select = `SELECT i.*,s.tar_sha256,r.credit_he,r.credit_en,r.dash_rule,r.public,r.kind FROM pick_items i
@@ -145,8 +145,9 @@ async function view(ctx:Ctx,s:Scope,row:Row):Promise<PickItem> {
       (SELECT COUNT(*) FROM (${s.owner?`SELECT 1 FROM pick_items i WHERE ${inScope} AND NOT ${decided} AND NOT ${held}${pass}`
         :`SELECT 1 ${publicLines} AND NOT ${decided} AND NOT ${held}${pass} LIMIT ${PICK_COUNT_CAP+1}`})) AS open`)
     .bind(...args(s,now)).first<{batchLeft:number;open:number}>();
-  const item:PickItem={id:row.id,a:row.reading_a,gemini:row.reading_gemini,diff:JSON.parse(row.diff),type:row.type,
-    category:row.category,letterPairs:JSON.parse(row.letter_pairs),slice:row.slice,batchLeft:counts!.batchLeft,open:counts!.open,
+  // The item's category and letter pairs stay here: they are for the analysis, and can describe a known answer.
+  const item:PickItem={id:row.id,a:row.reading_a,gemini:row.reading_gemini,diff:JSON.parse(row.diff),type:row.type,slice:row.slice,
+    batchLeft:counts!.batchLeft,open:counts!.open,
     ...(row.dash_rule && row.kind==="pick"?{dashRule:true}:{}),...(row.kind!=="pick"?{kind:row.kind}:{}),
     ...(row.kind==="choose" && row.candidates?{candidates:JSON.parse(row.candidates) as string[],...(row.context?{context:row.context}:{})}:{}),
     ...(row.public && row.credit_he && row.credit_en && row.source_url?{credit:{he:row.credit_he,en:row.credit_en},sourceUrl:row.source_url}:{})};
