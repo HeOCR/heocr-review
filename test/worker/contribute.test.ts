@@ -236,6 +236,17 @@ it("takes a plain PDF as sent, once per visitor, and keeps the visitor's and the
   const across = pdf("x".repeat(1024 * 1024 - 20) + " /JavaScript (x)");
   expect(plainPdf(across)).toBe(false);
   expect(plainPdf(pdf("y".repeat(3 * 1024 * 1024)))).toBe(true);
+  // image data may hold any three bytes, so "/JS" alone says nothing; a script action names itself as well
+  expect(plainPdf(pdf("4 0 obj << /Length 9 >> stream\n\u0001/JS\u0007(x\u0002\nendstream endobj"))).toBe(true);
+  expect(plainPdf(pdf("5 0 obj << /S /JavaScript /JS (app.alert\\(1\\)) >> endobj"))).toBe(false);
+  expect(plainPdf(pdf("5 0 obj << /S /Rendition /OP 0 /JS (x) >> endobj"))).toBe(false);
+  for (const xfa of ["/XFA 7 0 R", "/XFA[(a) 7 0 R]"]) expect(plainPdf(pdf(`6 0 obj << /AcroForm << ${xfa} >> >> endobj`))).toBe(false);
+  expect(plainPdf(pdf("\u0001/XFA\u0007"))).toBe(true);
+  // a name written with escapes is the same name, also across the edge between two megabytes
+  expect(plainPdf(pdf("5 0 obj << /S /J#61vaScript /JS (x) >> endobj"))).toBe(false);
+  const escaped = [..."EmbeddedFiles"].map(c => "#" + c.charCodeAt(0).toString(16)).join("");
+  expect(plainPdf(pdf("x".repeat(1024 * 1024 - 30) + " /" + escaped + " 2 0 R"))).toBe(false);
+  expect(plainPdf(pdf("5 0 obj << /Title (page #4 of #12) >> endobj"))).toBe(true);
   expect((await send(pdf(), { "x-contrib-filename": "scan.pdf" })).status).toBe(201);
   const again = await send(pdf(), { "x-contrib-filename": "scan-again.pdf" });
   expect([again.status, (await again.json<{ duplicate: boolean }>()).duplicate]).toEqual([200, true]);
