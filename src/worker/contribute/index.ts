@@ -86,9 +86,15 @@ function filename(request: Request) {
 }
 
 // Scanners often set /OpenAction (open at a page, fitted): that alone is harmless and stays allowed.
-const PDF_ACTIVE = ["/JavaScript","/JS","/Launch","/EmbeddedFile","/EmbeddedFiles","/RichMedia","/XFA"];
-const ACTIVE = new RegExp("\\/(?:"+PDF_ACTIVE.map(n => n.slice(1)).join("|")+")(?![A-Za-z])");
-const CHUNK = 1024*1024, OVERLAP = 32;
+// "/JS" is not looked for: three bytes turn up by chance in the image data of many large scans (8 of 20 at 11 MB). An
+// action that carries a script always names itself "/JavaScript" or "/Rendition" too.
+const PDF_ACTIVE = ["/JavaScript","/Rendition","/Launch","/EmbeddedFile","/EmbeddedFiles","/RichMedia"];
+// "/XFA" is short too, so it must end as a name does: before a space or a delimiter.
+const ACTIVE = new RegExp("\\/(?:(?:"+PDF_ACTIVE.map(n => n.slice(1)).join("|")+")(?![A-Za-z])|XFA(?=[\\s\\0()<>\\[\\]/%]))");
+// The overlap holds the longest name with every letter escaped (three characters each).
+const CHUNK = 1024*1024, OVERLAP = 64;
+/** A PDF name may write any character as "#" and two hex digits: "/J#61vaScript" is "/JavaScript". */
+const unescapeNames = (text: string) => text.replace(/#([0-9A-Fa-f]{2})/g, (_,hex: string) => String.fromCharCode(parseInt(hex,16)));
 /** A scan as PDF is stored as sent (never opened or served here; intake strips its metadata). Only a plain PDF is taken:
  * one that names scripts, actions or embedded files is refused. Read a megabyte at a time, so a large file never becomes
  * one long string (a Worker has 128 MB in all). */
@@ -98,7 +104,7 @@ export function plainPdf(data: Uint8Array) {
   if (!/%%EOF\s*$/.test(latin1.decode(data.subarray(Math.max(0,data.length-1024))))) return false;
   for (let start=0; start<data.length; start+=CHUNK) {
     // A name cut at a chunk's end is whole in the next one, which starts a little earlier.
-    if (ACTIVE.test(latin1.decode(data.subarray(Math.max(0,start-OVERLAP),start+CHUNK)))) return false;
+    if (ACTIVE.test(unescapeNames(latin1.decode(data.subarray(Math.max(0,start-OVERLAP),start+CHUNK))))) return false;
   }
   return true;
 }
