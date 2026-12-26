@@ -270,6 +270,7 @@ it("serves Pick 1 of 4 on its own card: three people close an item, a known-answ
   await env.DB.prepare(`UPDATE pick_rounds SET kind='choose',public=1,credit_he='פרויקט בן־יהודה',credit_en='Project Ben-Yehuda'`).run();
   await env.DB.prepare(`UPDATE pick_items SET candidates='["שָׁלוֹם","שֻׁלוֹם","שִׁלוֹם"]',work_id='w1',context='אמר שלום'`).run();
   await env.DB.prepare(`UPDATE pick_items SET gold='o1' WHERE id='demo-0'`).run();
+  await env.DB.prepare(`UPDATE pick_items SET category='sample-known:qamats',letter_pairs='[["sample-pair","sample-pair"]]'`).run();
   const vols:Client[]=[];
   for (const n of [1,2,3,4]) {
     const v=new Client(); await v.signIn("volunteer-choose-"+n);
@@ -279,7 +280,7 @@ it("serves Pick 1 of 4 on its own card: three people close an item, a known-answ
   expect(await (await request(v1,"/api/public-tasks")).json()).toMatchObject({chooseLines:4});
   expect(await (await request(v1,pub+"next")).json()).toEqual({item:null});
   const first=await request(v1,pub+"next?kind=choose"), text=await first.text();
-  expect(text).not.toContain("gold");expect(text).not.toContain("work_id");
+  for (const hidden of ["gold","work_id","sample-known","sample-pair"]) expect(text).not.toContain(hidden);
   const shown=(JSON.parse(text) as {item:Record<string,unknown>}).item;
   expect(shown).toMatchObject({kind:"choose",candidates:["שָׁלוֹם","שֻׁלוֹם","שִׁלוֹם"],context:"אמר שלום"});
   const id=shown.id as string;
