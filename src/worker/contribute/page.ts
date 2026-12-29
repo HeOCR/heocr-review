@@ -216,6 +216,11 @@ function pickedText() {
   $("chosen").textContent = n ? t("chosen", {n}) : "";
 }
 let busy = false;
+/** The last round's "uploaded" and thanks must not stand beside new files that are still waiting. */
+function earlier() {
+  $("status").textContent = ""; $("status").className = "";
+  $("progress").hidden = true; $("failed").hidden = true; $("after").hidden = true;
+}
 $("switch").addEventListener("click", () => {
   lang = lang === "he" ? "en" : "he";
   consent.checked = false;
@@ -226,6 +231,7 @@ adult.addEventListener("change", ready);
 for (const input of pickers) input.addEventListener("change", () => {
   for (const file of Array.from(input.files)) if (!picked.some(p => same(p, file))) picked.push(file);
   input.value = "";  // the same button can add more
+  if (picked.length && !busy) earlier();
   pickedText(); ready();
 });
 $("clear").addEventListener("click", () => { if (!busy) { picked = []; pickedText(); ready(); } });
