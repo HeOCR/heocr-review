@@ -2,7 +2,7 @@ import { lineCounts, reviewOwner } from "./complete-lines";
 import { pickCounts } from "./pick-one";
 import { OPEN_CONSENT_VERSION } from "../shared/open-contribution";
 import { isLetterAnswer } from "../shared/hw-letter";
-import { PLENARY_PREFIX, TASK_WINDOW, taskKind, taskObject, type MediaSlice, type TaskCard, type TaskKind } from "../shared/public-tasks";
+import { PLENARY_PREFIX, TASK_WINDOW, taskKind, taskObject, type MediaSlice, type TrialLine, type TaskCard, type TaskKind } from "../shared/public-tasks";
 import { normalize } from "../shared/ref-correct";
 import { readSession } from "./auth/session";
 import { requireReviewer, type Ctx } from "./api";
@@ -86,6 +86,53 @@ async function image(ctx: Ctx, pin: string, slice: MediaSlice) {
   let binary = "";
   for (let i=0;i<length;i+=8192) binary += String.fromCharCode(...bytes.subarray(i,i+8192));
   return "data:image/png;base64,"+btoa(binary);
+}
+
+/** A fixed set, never a request for a particular item. Read the original public
+ * bundle only while its exact admission is live. One response works offline. */
+export async function trial(ctx: Ctx) {
+  enabled(ctx);
+  if (ctx.url.search) throw missing();
+  const {results} = await ctx.env.DB.prepare(`SELECT i.prompt,i.media,r.bundle_sha256,
+      t.image_sha256,t.alternative,t.answer_index
+    FROM retired_trial_checks t JOIN public_task_items i ON t.item=i.id
+    JOIN public_task_rounds r ON r.id=i.round_id
+    WHERE r.id='print-excerpts-train-01' AND r.public=1 AND r.split='train'
+      AND r.manifest_sha256='500fa348a9b2bec5d2bda77bcc70480cf35dacfbf5785381077ea1e141b65702'
+      AND r.admission_sha256='e501299e7b9f4d95be82eb727ad339e78ab4e36d74adfb8cd5ee526075ea1b68'
+      AND r.rating_manifest_sha256 IS NULL AND i.kind='verify' AND i.gold='yes'
+      AND i.origin='train_pd' AND i.synthetic=0 AND i.prompt IS NOT NULL
+    ORDER BY t.ordinal`).all<{prompt:string;media:string;bundle_sha256:string;
+      image_sha256:string;alternative:string;answer_index:0|1}>();
+  if (results.length!==5) throw missing();
+  const lines = await Promise.all(results.map(async (row):Promise<TrialLine> => {
+    const media: MediaSlice[] = JSON.parse(row.media);
+    if (media.length!==1 || media[0]?.sha256!==row.image_sha256) throw missing();
+    const readings: [string,string] = [row.prompt,row.alternative];
+    if (row.answer_index===1) readings.reverse();
+    return {image:await image(ctx,row.bundle_sha256,media[0]),readings,correct:row.answer_index};
+  }));
+  return json({lines});
+}
+
+/** Count public lines with at least one valid answer, once per line, across
+ * volunteers. Start from answers, not the much larger pool waiting for one. */
+export async function progress(ctx: Ctx) {
+  enabled(ctx);
+  const {id}=await requireReviewer(ctx);
+  enforce(LIMITS.readMinute,id,ctx.now);
+  const lines=await ctx.env.DB.prepare(`SELECT
+    (SELECT count(DISTINCT i.line_id) FROM pick_valid_answers a
+      JOIN pick_items i ON i.id=a.item_id JOIN pick_slices s ON s.round=i.round AND s.slice=i.slice
+      JOIN pick_rounds r ON r.round=i.round
+      WHERE r.public=1 AND a.choice NOT IN ('unsure','unreadable','not_one_line')
+        AND i.active=1 AND s.active=1 AND i.source_url IS NOT NULL AND i.gold IS NULL)
+    + (SELECT count(DISTINCT i.id) FROM public_task_votes v
+      JOIN public_task_items i ON i.id=v.item JOIN public_task_rounds r ON r.id=i.round_id
+      WHERE r.public=1 AND r.split='train' AND r.admission_sha256 IS NOT NULL AND r.rating_manifest_sha256 IS NULL
+        AND i.gold IS NULL AND i.kind IN ('verify','correct','transcribe','niqqud') AND v.answer IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM hw_rater_drops d WHERE d.rater_id=v.rater_id)) AS lines`).first<number>("lines");
+  return json({lines:lines??0});
 }
 
 async function seal(ctx: Ctx, id: string, message: string) {

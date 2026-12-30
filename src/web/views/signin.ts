@@ -30,14 +30,16 @@ function loadGis(): Promise<Gis> {
 }
 
 /** Sign-in (design SPEC §4.6) uses Google's own button and links to the policies. */
-export function signInView(config: ConfigResponse, done: (me: MeResponse) => void, mode: "review" | "contributor" | "open"): DocumentFragment {
+export function signInView(config: ConfigResponse, done: (me: MeResponse) => void, mode: "review" | "contributor" | "open" | "trial", beforeGithub?: () => void): DocumentFragment {
   const msg = h("p", { class: "msg", role: "status" });
   const button = h("div", { class: "gsi" });
   const fail = (e: unknown) => {
     msg.textContent = t("signin_failed");
     console.warn(e);
   };
-  if (config.googleClientId) {
+  const googleButton = () => {
+    if (mode==="trial") button.replaceChildren(t("loading"));
+    msg.textContent="";
     loadGis()
       .then((google) => {
         google.accounts.id.initialize({
@@ -51,13 +53,25 @@ export function signInView(config: ConfigResponse, done: (me: MeResponse) => voi
             post<MeResponse>("/api/auth/google", { credential: resp.credential }).then(done, fail);
           },
         });
+        button.replaceChildren();
         google.accounts.id.renderButton(button, { theme: "outline", size: "large", text: "signin_with", shape: "pill", locale: lang() });
       })
-      .catch(fail);
+      .catch(e => {
+        button.replaceChildren();
+        fail(e);
+        if (mode==="trial") button.append(startGoogle());
+      });
+  };
+  // Let people finish the examples offline. Only contact Google on request.
+  const startGoogle = () => h("button",{class:"act",type:"button",onclick:googleButton},t("trial_google"));
+  if (config.googleClientId) {
+    if (mode==="trial") button.append(startGoogle());
+    else googleButton();
   } else if (!config.devAuth && !config.githubAuth) {
     msg.textContent = t("signin_off");
   }
   const github = config.githubAuth ? h("a", {class:"act",href:"/api/auth/github/start"}, OPEN_CONSENT[lang()].github) : null;
+  if (github && beforeGithub) github.addEventListener("click",beforeGithub);
   let dev: HTMLElement | null = null;
   if (config.devAuth) {
     const input = h("input", { type: "text", value: "dev-1", dir: "ltr", "aria-label": "dev subject", autocomplete: "off" });
@@ -76,6 +90,12 @@ export function signInView(config: ConfigResponse, done: (me: MeResponse) => voi
     );
   }
   const page = document.createDocumentFragment();
+  if (mode === "trial") {
+    page.append(h("div",{class:"trial-auth"},
+      h("p",{class:"small muted"},OPEN_CONSENT[lang()].body),
+      h("div",{class:"trial-providers"},config.googleClientId ? button : null,github,dev),msg));
+    return page;
+  }
   if (mode === "contributor") {
     page.append(h("section", { class: "contributor-login" },
       h("h1", {}, t("cg_signin_h")), button, github, dev, msg));

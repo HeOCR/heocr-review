@@ -1,11 +1,12 @@
+import { examples } from "./trial";
 import { pointingTools, watchKeyboard } from "./pointing";
 import { linesTitle } from "./complete-lines";
-import { PICK_BATCH, PICK_COUNT_CAP } from "../../shared/pick-one";
+import { PICK_BATCH } from "../../shared/pick-one";
 import { kindTitle, pickTitle } from "./pick-one";
 import { TASK_KINDS, TASK_SET, type TaskCard, type TaskKind, type TaskSummary } from "../../shared/public-tasks";
 import { ApiFailure, get, post } from "../api";
 import { bdi, h, mount } from "../dom";
-import { t } from "../i18n";
+import { t, type StringKey } from "../i18n";
 import { icon, type IconName } from "../icons";
 import type { MeResponse } from "../../shared/api";
 import type { RcRoundSummary } from "../../shared/ref-correct";
@@ -24,56 +25,102 @@ export function duration(n:number) {
   return h("span",{class:"hub-minutes"},icon("clock",{sm:true}),n===1?t("hub_one"):t("hub_time",{n}));
 }
 
-/** `capped`: `left` is a count that stopped at PICK_COUNT_CAP+1 and shows as "1,000+". */
-export function hubCard(href:string,name:string,ic:IconName,left:number|null,estimate:number,capped=false) {
+// Decorative examples only. Never show a pending item or a private assignment.
+const samples:Partial<Record<string,StringKey>>={
+  "#task/marks/public":"sample_marks","#task/niqqud":"sample_points",
+  "#task/glyph":"sample_glyph","#task/letter":"sample_letter","#task/pair":"sample_pair",
+  "#task/handwriting":"sample_hand","#hw":"sample_hand","#uploads":"sample_hand",
+  "#adult":"sample_hand","#contributor":"sample_hand","#task/lines":"sample_lines",
+  "#task/pick/public":"sample_print","#task/choose/public":"sample_print","#task/verify":"sample_print",
+  "#task/correct":"sample_print","#task/correct/plenary":"sample_print",
+  "#task/transcribe":"sample_print","#task/type/public":"sample_print",
+};
+function thumbnail(href:string,ic:IconName) {
+  const sample=samples[href];
+  if (!sample) return h("span",{class:"hub-symbol"},icon(ic));
+  const style=sample==="sample_print"?"hub-print":sample==="sample_hand"?"hub-hand":"";
+  return h("span",{class:"hub-symbol hub-example "+style,lang:"he",dir:"rtl","aria-hidden":"true"},
+    h("span",{},t(sample)));
+}
+
+export function hubCard(href:string,name:string,ic:IconName,left:number|null,estimate:number) {
   return h("a",{href,class:"hub-card"},
-    h("span",{class:"hub-symbol"},icon(ic)),h("strong",{},name),
+    thumbnail(href,ic),h("strong",{},name),
     h("span",{class:"hub-metrics"},duration(estimate),
-      left===null?null:h("span",{class:"hub-left"},t("hub_left",{n:capped && left>PICK_COUNT_CAP
-        ?PICK_COUNT_CAP.toLocaleString("en-US")+"+":left.toLocaleString("en-US")}))));
+      left===null?null:h("span",{class:"hub-left"},t("hub_left",{n:left.toLocaleString("en-US")}))));
 }
 
 type Round={id:string;kind:TaskKind;n:number};
 type Catalogue={tasks:TaskSummary[];rounds?:Round[];ratingItems?:number;plenaryLines?:number;publicPages?:number;privatePages?:number;pickRounds?:{round:string;n:number}[];pickLines?:number;
   confirmLines?:number;typeLines?:number;chooseLines?:number};
+/** A signed-in reader continues with another choice. Never guess an owner's
+ * private round URL or create a lease until the consent check has passed. */
+export async function nextReadingTask() {
+  try {
+    const c=await get<Catalogue>(api);
+    if (c.pickLines) return "task/pick/public";
+    if (c.chooseLines) return "task/choose/public";
+    if (c.tasks.some(x=>x.kind==="verify" && x.queued)) return "task/verify";
+    if (c.tasks.some(x=>x.kind==="correct" && x.queued)) return "task/correct";
+  } catch { /* The hub has its own retry action. */ }
+  return "tasks";
+}
+
+export function sharedProgress() {
+  const label=h("p",{class:"hub-progress",role:"status"},t("hub_guide"));
+  void get<{lines:number}>(api+"/progress").then(({lines})=>{
+    if (lines>0) label.textContent=lines===1?t("hub_together_one"):t("hub_together",{n:lines.toLocaleString("en-US")});
+  }).catch(()=>{ /* An unavailable total must never block the list. */ });
+  return label;
+}
+
+type Entry = {node:HTMLElement;estimate:number;typing:boolean};
 export function publicTaskList(me?:MeResponse|null) {
-  const root=h("div",{class:"stream-list","aria-live":"polite"},t("loading"));
+  const root=h("div",{class:"stream-list hub-public","aria-live":"polite"},t("loading"));
   async function load() {
     try {
       const {tasks,rounds,ratingItems,plenaryLines,publicPages,privatePages,pickRounds,pickLines,confirmLines,typeLines,chooseLines}=await get<Catalogue>(api);
-      const links=TASK_KINDS.flatMap<HTMLElement>(kind => {
-        const entry=tasks.find(item => item.kind===kind);
-        if (!entry?.queued) return [];
-        const count=Math.min(TASK_SET,entry.queued);
-        const href="#task/"+kind;
-        const card=hubCard(href,title(kind),icons[kind],entry.queued+entry.reserve,Math.ceil(minutes[kind]*count/TASK_SET));
-        const choices=(rounds??[]).filter(r=>r.kind===kind);
-        if (!choices.length) return [card];
+      const entries:Entry[]=[];
+      function add(href:string,name:string,ic:IconName,estimate:number,typing=false,choices:Round[]=[]) {
+        const card=hubCard(href,name,ic,null,estimate);
+        const hint=typing ? "hub_type" : ["#task/pick/public","#task/choose/public","#task/verify","#task/pair"].includes(href)?"hub_quick":null;
+        if (hint) card.querySelector(".hub-metrics")?.append(h("span",{},t(hint)));
+        if (!choices.length) return entries.push({node:card,estimate,typing});
         const more=h("details",{class:"hub-rounds"},h("summary",{},t("hub_rounds")),
           ...choices.map(({id,n})=>h("a",{href:href+"/"+id},bdi(id.match(/^hw-(r[0-9]+)-/)?.[1]?.toUpperCase()??id,"ltr"),
             h("span",{},t("hub_left",{n})))));
-        return [h("div",{class:"hub-group"},card,more)];
-      });
-      if (ratingItems && !me?.isAdmin) links.push(hubCard("#hw",t("hub_ratings"),"tasks",ratingItems,2));
-      if (plenaryLines) links.unshift(hubCard("#task/correct/plenary",t("stream_plenary"),"exact",plenaryLines,
-        Math.ceil(minutes.correct*Math.min(plenaryLines,TASK_SET)/TASK_SET)));
-      if (publicPages) links.unshift(hubCard("#task/lines",linesTitle(false),"add-line",publicPages,8));
+        return entries.push({node:h("div",{class:"hub-group"},card,more),estimate,typing});
+      }
+      const batch=(n:number,seconds:number)=>Math.ceil(Math.min(n,PICK_BATCH)*seconds/60);
+      if (pickLines) add("#task/pick/public",pickTitle(false),"exact",batch(pickLines,3));
+      if (chooseLines) add("#task/choose/public",kindTitle("choose"),"exact",batch(chooseLines,5));
+      if (confirmLines) add("#task/marks/public",kindTitle("confirm"),"flag",batch(confirmLines,4));
+      for (const kind of TASK_KINDS) {
+        const entry=tasks.find(item=>item.kind===kind);
+        if (!entry?.queued) continue;
+        const estimate=Math.ceil(minutes[kind]*Math.min(TASK_SET,entry.queued)/TASK_SET);
+        add("#task/"+kind,title(kind),icons[kind],estimate,["correct","transcribe","niqqud"].includes(kind),
+          (rounds??[]).filter(r=>r.kind===kind));
+      }
+      if (ratingItems && !me?.isAdmin) add("#hw",t("hub_ratings"),"tasks",2);
+      if (plenaryLines) add("#task/correct/plenary",t("stream_plenary"),"exact",
+        Math.ceil(minutes.correct*Math.min(plenaryLines,TASK_SET)/TASK_SET),true);
+      if (typeLines) add("#task/type/public",kindTitle("type"),"edit",batch(typeLines,30),true);
+      if (publicPages) add("#task/lines",linesTitle(false),"add-line",8,true);
+      entries.sort((a,b)=>Number(a.typing)-Number(b.typing) || a.estimate-b.estimate);
+      const links=entries.map(e=>e.node);
+      // Keep owner-only round links, counts and order.
       if (privatePages) links.unshift(hubCard("#task/lines/owner",linesTitle(true),"add-line",privatePages,8));
-      // Public lines come in leased batches; about three seconds a line. Never sent to the owner.
-      if (pickLines) links.push(hubCard("#task/pick/public",pickTitle(false),"exact",pickLines,Math.ceil(Math.min(pickLines,PICK_BATCH)*3/60),true));
-      // About four seconds a mark check, about half a minute a typed line.
-      if (confirmLines) links.push(hubCard("#task/marks/public",kindTitle("confirm"),"flag",confirmLines,
-        Math.ceil(Math.min(confirmLines,PICK_BATCH)*4/60),true));
-      if (typeLines) links.push(hubCard("#task/type/public",kindTitle("type"),"edit",typeLines,
-        Math.ceil(Math.min(typeLines,PICK_BATCH)*30/60),true));
-      // About five seconds an item; three people answer each.
-      if (chooseLines) links.push(hubCard("#task/choose/public",kindTitle("choose"),"exact",chooseLines,
-        Math.ceil(Math.min(chooseLines,PICK_BATCH)*5/60),true));
-      // Owner-only: a card per round, taking batches from the same pool. About two seconds a line.
       for (const {round,n} of [...(pickRounds??[])].reverse())
-        links.unshift(hubCard("#task/pick/"+round,pickTitle()+" · "+round,"exact",n,Math.ceil(Math.min(n,PICK_BATCH)*2/60)));
+        links.unshift(hubCard("#task/pick/"+round,pickTitle()+" · "+round,"exact",n,batch(n,2)));
       mount(root,...links);
       if (!links.length) root.append(h("p",{class:"muted"},t("stream_none")));
+      const previews=root.querySelectorAll(".hub-print");
+      if (me && previews.length) void examples().then(lines=>{
+        previews.forEach((thumb,i)=>{
+          thumb.replaceChildren(h("img",{src:lines[i%lines.length]!.image,alt:""}));
+        });
+      }).catch(()=>{ /* Keep the illustrations if the public examples have been withdrawn. */ });
     } catch {
       mount(root,h("button",{type:"button",class:"act",onclick:load},t("retry")));
     }

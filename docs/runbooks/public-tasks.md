@@ -1,6 +1,10 @@
 # Public volunteer tasks
 
-The contribution entry and Tasks tab share one task hub. Each active queue shows the estimated minutes for up to ten items and the outstanding count including reserves. Signed-in totals exclude prior answers and skips. Choose a round inside the corresponding card. Assigned corrections and batches appear only for authorized accounts. Uploads are self-directed, so they have no queue count. The question mark opens the typing guide without leaving a draft. Administration and Settings are in the administrator account menu. Signed-out visitors receive counts only. Sign-in and the current adult CC0 consent are required before any task content is returned.
+The Tasks tab lists quick choices before tasks that need typing. Estimates cover a short batch. The shared total counts distinct public lines with valid responses in the reading queues and the admitted print tasks. Controls, skips and private assignments are excluded. The card illustrations use retired examples or invented text. Assigned corrections and batches appear only for authorized accounts. The question mark opens the typing guide without leaving a draft. Administration and Settings are in the administrator account menu.
+
+## Practice without an account
+
+Migration `0073` permanently excludes five public-domain print examples from both task queues, including after a round is reopened. Do not reuse these images as checks. The original import and historical votes remain intact. Only the fixed trial can return these readings and their answers before sign-in. The trial endpoint verifies the public TRAIN admission and image hashes. Withdrawing the round disables the trial on the next load and leaves ordinary sign-in available. No trial answers, sessions or conversion statistics are collected. Live tasks still require sign-in and current adult CC0 consent.
 
 ## Admission and operation
 
