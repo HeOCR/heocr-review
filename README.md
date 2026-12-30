@@ -82,7 +82,7 @@ When more than one batch is open, the app starts with a task picker (`/app/#b/<b
 > [`public/privacy.html`](public/privacy.html), each in Hebrew and English. Decisions and edited text are dedicated
 > to the public domain under CC0 1.0 (the volunteer's own contribution; text they start from keeps its own licence),
 > credited by pseudonym unless the volunteer opts in to a display name. Any change needs the
-> maintainer's approval and a new version. Contact: heocrproject@gmail.com.
+> maintainer's approval and a new version. Contact: contact@heocr.org.
 
 ## How it works
 

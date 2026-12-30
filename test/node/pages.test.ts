@@ -38,6 +38,12 @@ describe("public pages (Google branding URLs)", () => {
     expect(html).not.toMatch(/<script/i);
   });
 
+  it.each(["index.html", "privacy.html", "terms.html", "404.html"])("%s uses the current project mailbox", name => {
+    const links = [...page(name).matchAll(/href="mailto:([^"]+)"[^>]*>([^<]+)<\/a>/g)];
+    expect(links.length).toBeGreaterThan(0);
+    for (const [, to, label] of links) expect([to, label]).toEqual([CONTACT_EMAIL, CONTACT_EMAIL]);
+  });
+
   it("the privacy policy states what the app does", () => {
     const html = page("privacy.html");
     for (const fact of [
@@ -65,8 +71,8 @@ describe("public pages (Google branding URLs)", () => {
       "If you don't choose, we keep them with no link to you.",
       "A decision already used in a registered evaluation set stays in any case, with no link to you, so published results can be reproduced.",
       "Decisions already published in public releases stay there, under your pseudonym only.",
-      '<a href="mailto:heocrproject@gmail.com" dir="ltr">heocrproject@gmail.com</a>',
-      '<a href="mailto:heocrproject@gmail.com">heocrproject@gmail.com</a>',
+      '<a href="mailto:contact@heocr.org" dir="ltr">contact@heocr.org</a>',
+      '<a href="mailto:contact@heocr.org">contact@heocr.org</a>',
     ]) {
       expect(html).toContain(fact);
     }
