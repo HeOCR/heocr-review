@@ -24,7 +24,7 @@
 The app does not store email addresses, and pseudonyms appear in public releases. An email that names a pseudonym
 therefore proves nothing. Ask the requester to prove they control the Google account behind it:
 
-1. Reply from heocrproject@gmail.com with a one-time code, for example `delete-K7QM2X` (letters, no `@`, so the
+1. Reply from contact@heocr.org (a request may also arrive at the older heocrproject@gmail.com) with a one-time code, for example `delete-K7QM2X` (letters, no `@`, so the
    credit-name check accepts it). Ask them to sign in and set it as their credit name in Settings.
 2. Check it without reading the name:
 
