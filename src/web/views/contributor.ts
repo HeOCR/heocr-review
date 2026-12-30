@@ -1,3 +1,4 @@
+import { CONTACT_EMAIL } from "../../shared/terms";
 import { TASK_DEDICATION } from "../../shared/open-contribution";
 import { CONTRIBUTOR_API, handwritingAgeBands, type HandwritingOffer, type HandwritingSet, type HandwritingSignup, type ContributorKind, type ContributorNext, type ContributorProfile, type FormField } from "../../shared/contributor";
 import { ApiFailure, get, post } from "../api";
@@ -86,13 +87,12 @@ export function contributorView(account: string, enabled: boolean, signedOut: ()
   }
   function withdrawal(profile:ContributorProfile) {
     if (!profile.receipt) return null;
-    const email="heocrproject@gmail.com";
     const receipt=h("p",{class:"small"},text("קוד הסרה", "Withdrawal code")," ",bdi(profile.receipt,"ltr"));
     const details=h("details",{class:"contributor-withdraw"},
       h("summary",{},text("איך מפסיקים השתתפות?", "How do I withdraw?")),
       receipt,
       h("p",{},text("אפשר לעצור עכשיו ולשלוח את הקוד בדוא״ל כדי לבקש להסיר את החומרים.","You can stop now and email the code to request removal of your contributions.")),
-      h("a",{href:"mailto:"+email},email));
+      h("a",{href:"mailto:"+CONTACT_EMAIL},CONTACT_EMAIL));
     if (profile.state!=="withdrawn") {
       const stop=btn(text("הפסקת השתתפות","Stop participating"),()=>{
         if (!window.confirm(text("לעצור את ההשתתפות והמשימות?", "Stop participation and close your tasks?"))) return;

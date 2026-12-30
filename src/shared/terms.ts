@@ -24,7 +24,7 @@ export const TERMS_LICENSE = "CC0 1.0";
 export const TERMS_LICENSE_URL = "https://creativecommons.org/publicdomain/zero/1.0/";
 /** The public pages carry the same versions (test/node/pages.test.ts checks them). */
 export const PRIVACY_VERSION = "2026-12-15-v13";
-export const CONTACT_EMAIL = "heocrproject@gmail.com";
+export const CONTACT_EMAIL = "contact@heocr.org";
 
 export interface TermsText {
   title: string;

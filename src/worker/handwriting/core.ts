@@ -1,3 +1,4 @@
+import { CONTACT_EMAIL } from "../../shared/terms";
 import { OPEN_CONSENT, OPEN_CONSENT_VERSION } from "../../shared/open-contribution";
 import type { Env } from "../env";
 import { hex, hmacSha256, randomId } from "../crypto";
@@ -6,7 +7,7 @@ import { getReviewer } from "../db";
 import { readSession } from "../auth/session";
 
 export const prefix = "/api/handwriting-intake";
-export const withdrawalEmail = "heocrproject@gmail.com";
+export const withdrawalEmail = CONTACT_EMAIL;
 export const idPattern = /^[a-z0-9_-]{1,100}$/;
 export const digestPattern = /^[0-9a-f]{64}$/;
 export type Role = "intake" | "operator" | "reader" | "adjudicator" | "eval";
