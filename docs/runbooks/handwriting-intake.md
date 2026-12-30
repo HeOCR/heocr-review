@@ -23,7 +23,7 @@ All API paths below are relative to `/api/handwriting-intake`. Send JSON and the
 
 ## Withdrawal and retention
 
-Contrib monitors the project withdrawal inbox at `heocrproject@gmail.com` under lead oversight. Use the receipt code in the message, and keep the email, code and page identity out of logs and Git. With the operator session, send `{"receiptCode":"<code>"}` to `POST /operator/withdraw`. Check the response and repeat if necessary. An already published receipt requires the project’s approved post-publication reply.
+Contrib monitors the project withdrawal inbox at `contact@heocr.org` (and the older `heocrproject@gmail.com`, which stays open) under lead oversight. Use the receipt code in the message, and keep the email, code and page identity out of logs and Git. With the operator session, send `{"receiptCode":"<code>"}` to `POST /operator/withdraw`. Check the response and repeat if necessary. An already published receipt requires the project’s approved post-publication reply.
 
 The durable withdrawal record is written before removing active data. Confirm zero remaining active media, remove any authorized scratch and release-preparation copies, and confirm that the old invite, crop and candidate no longer serve. Allow in-flight requests to drain and rerun `POST /operator/reconcile` before confirming the cleanup to the writer. Report completion to the lead without the receipt code or identifying material.
 

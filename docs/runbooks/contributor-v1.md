@@ -123,7 +123,7 @@ on the requested split, privacy review and approved wording. Use capture
 prompts and forms that contain no private source or held-out material.
 
 The return code in the app is for withdrawal. A writer or guardian can stop
-online and email the code to `heocrproject@gmail.com`. Once a request is
+online and email the code to `contact@heocr.org`. Once a request is
 verified, the authenticated operator sends a same-origin POST to
 `/api/contributor/v1/operator/withdrawals/<receipt>`. This closes access,
 removes that writer's quarantined originals and submitted results, and keeps
@@ -159,7 +159,7 @@ an age band and project code. The writer should photograph the assigned page
 alone, with no faces, real names, contact details or location information.
 The writer will copy the assigned fictional worksheet details exactly. Approved contributions may be shared publicly
 under CC0 1.0, allowing people to copy and reuse them. The team checks materials
-before any release. Use the withdrawal code to contact heocrproject@gmail.com
+before any release. Use the withdrawal code to contact contact@heocr.org
 to stop participation and request removal of copies the team controls.
 Public copies other people already obtained may remain available.
 
@@ -171,7 +171,7 @@ Public copies other people already obtained may remain available.
 לטפסים מעתיקים בדיוק את הפרטים המומצאים שניתנו. חומרים שיאושרו עשויים להתפרסם במסגרת
 CC0 1.0, המאפשרת להעתיק אותם ולהשתמש בהם שוב. הצוות בודק את החומרים לפני
 פרסום. כדי להפסיק להשתתף ולבקש הסרה של עותקים שבשליטת הצוות, אפשר לשלוח
-את קוד ההסרה לכתובת heocrproject@gmail.com. עותקים שאנשים אחרים כבר קיבלו
+את קוד ההסרה לכתובת contact@heocr.org. עותקים שאנשים אחרים כבר קיבלו
 עשויים להישאר זמינים.
 
 **Writer, English**
