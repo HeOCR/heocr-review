@@ -15,3 +15,6 @@ export interface MediaSlice { offset: number; length: number; sha256: string }
 export function taskObject(pin: string) {
   return `public-contribution/tasks/${pin}.bin`;
 }
+
+/** Only permanently retired, publicly admitted examples. No ticket or task identifier. */
+export interface TrialLine { image: string; readings: [string, string]; correct: 0 | 1 }

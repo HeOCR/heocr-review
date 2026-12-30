@@ -12,7 +12,7 @@ for (const lang of ["he","en"]) test("public task discovery and correction in "+
   await page.goto("/app/#tasks");
   await expect(page.locator(".stream-list a")).toHaveCount(TASK_KINDS.length+1);
   await expect(page.locator('.stream-list a[href="#task/handwriting/hw-r13-demo"]')).toContainText("R13");
-  await expect(page.locator(".stream-list a").first()).toContainText(lang==="he"?"דקות":"min");
+  await expect(page.locator(".stream-list a").first()).toContainText(lang==="he"?"כדקה":"min");
   await page.locator('.stream-list a[href="#task/correct"]').click();
   await expect.poll(()=>page.evaluate(()=>sessionStorage.getItem("heocr-review.after-sign-in"))).toBe("task/correct");
   await page.route("**/api/me",route=>route.fulfill({json:{reviewerId:"rv_00000002",termsCurrent:true,isAdmin:false,hwOnly:true,openConsentCurrent:true}}));
@@ -89,7 +89,8 @@ for(const admin of [false,true]) test("one task hub, account permissions and upl
   await expect(page.locator("#foot a[href='#conventions']")).toHaveCount(1);
   await expect(page.locator(".hub-card[href^='#task/'] .hub-minutes")).toHaveCount(TASK_KINDS.length);
   await expect(page.locator(".hub-contribute").getByText("משימות תרומה")).toBeVisible();
-  await expect(page.locator(".hub-card[href='#task/correct'] .hub-left")).toContainText("216");
+  await expect(page.locator(".hub-card[href='#task/correct']")).toContainText("כולל הקלדה");
+  await expect(page.locator(".hub-public .hub-left")).toHaveCount(0);
   if(admin) await expect(page.locator(".hub-card[href='#rc'] .hub-left")).toContainText("25");
   await page.locator("#nav summary").click();
   for(const hash of ["admin","settings"]) {
@@ -118,7 +119,7 @@ for (const lang of ["he","en"]) test("verify or correct a line retains its own s
   const label=lang==="he"?"בדיקה ותיקון של שורה":"Verify or correct a line";
   const link=page.locator('.stream-list a[href="#task/correct/plenary"]');
   await expect(link).toContainText(label);
-  await expect(link).toContainText("217");
+  await expect(link).toContainText(lang==="he"?"כולל הקלדה":"Includes typing");
   await link.click();
   await expect.poll(()=>page.evaluate(()=>sessionStorage.getItem("heocr-review.after-sign-in"))).toBe("task/correct/plenary");
   await page.route("**/api/me",r=>r.fulfill({json:{reviewerId:"rv_00000002",termsCurrent:true,isAdmin:false,hwOnly:true,openConsentCurrent:true}}));

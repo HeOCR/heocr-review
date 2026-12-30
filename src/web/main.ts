@@ -1,7 +1,8 @@
 import { completeLinesView } from "./views/complete-lines";
 import { pickOneView } from "./views/pick-one";
-import { assignedCards, duration, hubCard, publicTaskList, publicTaskView } from "./views/public-tasks";
-import { TASK_SET, taskKind } from "../shared/public-tasks";
+import { assignedCards, duration, hubCard, publicTaskList, publicTaskView, nextReadingTask, sharedProgress } from "./views/public-tasks";
+import { trialView } from "./views/trial";
+import { taskKind } from "../shared/public-tasks";
 import { contributorTitle, contributorView } from "./views/contributor";
 import { PAGE_SWEEP_BATCHES } from "../shared/page-sweep";
 import { pageSweepView } from "./views/page-sweep";
@@ -52,6 +53,7 @@ const where = document.querySelector<HTMLElement>(".top .where")!;
 let config: ConfigResponse;
 let me: MeResponse | null = null;
 let dispose: (() => void) | null = null;
+let refreshTrial: (() => void) | null = null;
 let prefs: Prefs = loadPrefs();
 let writerLanguage = contributorLanguage();
 const currentHash = () => location.hash.slice(1);
@@ -90,6 +92,7 @@ type Look = "doc" | "task" | "legacy";
 function show(look: Look, ...nodes: Node[]): void {
   dispose?.();
   dispose = null;
+  refreshTrial = null;
   app.className = look;
   document.body.classList.toggle("task", look === "task");
   // The legacy views are Hebrew-first and laid out right to left; they keep that until they are adopted.
@@ -129,7 +132,15 @@ function renderNav(): void {
   const assigned = me?.contributorWriter || (contributor && !config?.openContribution);
   const homeHash = assigned ? "contributor" : me?.hwOnly && !config?.openContribution ? "hw" : "tasks";
   for (const home of top.querySelectorAll<HTMLAnchorElement>(".home, .brand")) home.href = "#"+homeHash;
-  if (!me) return nav.replaceChildren();
+  if (!me) {
+    nav.replaceChildren();
+    if (config.openContribution && current==="open") {
+      const other=lang()==="he" ? "en" : "he";
+      nav.append(h("button",{type:"button",class:"act quiet",lang:other,onclick:()=>setPrefs({...prefs,lang:other})},
+        t("trial_language")));
+    }
+    return;
+  }
   const link = (href: string, ic: IconName | null, label: string, active=current===href) =>
     h("a", { href: "#"+href, "aria-label": label, ...(active ? { "aria-current": "page" } : {}) },
       ic ? icon(ic, { sm: true }) : null, h("span", {}, label));
@@ -190,7 +201,8 @@ function setPrefs(next: Prefs, redraw = true): void {
   prefs = contributor ? { ...next, lang: prefs.lang } : next;
   savePrefs(prefs);
   renderNav();
-  if (redraw) void route();
+  if (redraw && refreshTrial) refreshTrial();
+  else if (redraw) void route();
 }
 
 /** The typing conventions (eval's registered Hebrew sheet: what to type for marks that have no key). */
@@ -211,15 +223,29 @@ function signedIn(next: MeResponse): void {
   route();
 }
 
-function signedOut(): void {
+function signedOut(): void { showSignIn(false); }
+
+function showSignIn(invite: boolean): void {
   if (contributorRoute()) history.replaceState(null, "", "#contributor");
-  else keepTarget(currentHash());
+  else if (invite || currentHash()!=="open") keepTarget(currentHash());
   me = null;
   renderNav();
   const mode = contributorRoute() ? "contributor" : config.openContribution &&
     (publicRoute(currentHash()) || currentHash() === "notebook" || currentHash() === "adult" || printRoute(currentHash())) ? "open" : "review";
-  show("doc", signInView(config, signedIn, mode), ...(mode==="open" && publicRoute(currentHash()) ?
+  const ordinary=()=>show("doc", signInView(config, signedIn, mode), ...(mode==="open" && publicRoute(currentHash()) ?
     [h("h2",{},t("tasks")),publicTaskList()] : []));
+  if (!invite && mode==="open" && currentHash()==="open") {
+    // Google returns in this tab. GitHub comes back to /app/ with no hash.
+    const finish=(next:MeResponse)=>{
+      history.replaceState(null,"","#continue-reading");
+      signedIn(next);
+    };
+    const trial=trialView(()=>signInView(config,finish,"trial",()=>keepTarget("continue-reading")),ordinary);
+    show("doc",trial.el);
+    refreshTrial=trial.refresh;
+    return;
+  }
+  ordinary();
 }
 
 function guardianChoice(returning = false): HTMLButtonElement {
@@ -265,7 +291,7 @@ function openConsentView(resume?: () => void): HTMLElement {
 
 function openTaskPicker(unassigned = false): Node[] {
   return [h("h1",{class:"hub-title"},t("tasks")),
-    h("p",{class:"muted"},t("hub_intro",{n:TASK_SET})),publicTaskList(me),
+    sharedProgress(),publicTaskList(me),
     ...(me?.openConsentCurrent && (me.refCorrect || me.isAdmin) ? [assignedCards(me)] : []),
     h("div",{class:"stream-list hub-contribute"},
       ...(config.adult ? [hubCard("#adult",ADULT_COPY[lang()].hub,"edit",null,10)] : []),
@@ -332,14 +358,15 @@ function needTerms(): Promise<void> {
 }
 
 async function route(): Promise<void> {
-  if (currentHash().startsWith("hw/join/")) {
+  const invite=currentHash().startsWith("hw/join/");
+  if (invite) {
     history.replaceState(null, "", config.openContribution ? "#open" : "#hw");
   }
   renderNav();
   const hash = currentHash();
   const contributor = contributorRoute(hash);
   if (hash === "conventions") return show("doc", conventionsView());
-  if (!me) return signedOut();
+  if (!me) return showSignIn(invite);
   if (!me.isAdmin && (hash === "settings" || hash === "contributor/settings")) {
     history.replaceState(null,"",contributor ? "#contributor" : "#tasks");
     return route();
@@ -351,6 +378,15 @@ async function route(): Promise<void> {
     return show("doc", openConsentView());
   if (contributor) return show("doc", contributorView(me.reviewerId, config.contributorEnabled === true, signedOut,
     config.openContribution && !me.contributorWriter ? {unassigned:()=>show("doc",...openTaskPicker(true))} : undefined));
+  if (config.openContribution && hash==="continue-reading") {
+    if (!me.openConsentCurrent) return show("doc",openConsentView());
+    const pending=h("p",{role:"status"},t("loading"));
+    show("doc",pending);
+    const target=await nextReadingTask();
+    if (!pending.isConnected || currentHash()!==hash) return;
+    history.replaceState(null,"","#"+target);
+    return route();
+  }
   if (config.openContribution && !me.openConsentCurrent && (!hash || hash==="tasks" || hash==="open"))
     return show("doc",...openTaskPicker());
   if (config.openContribution && publicRoute(hash)) {
