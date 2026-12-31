@@ -1,5 +1,7 @@
 # HeOCR Review
 
+**🌐 Website: [heocr.org](https://heocr.org)** · [Contribute a review](https://review.heocr.org/contribute)
+
 A small online app where volunteers sign in and review correction proposals against real Hebrew page scans, for
 the [HeOCR](https://github.com/HeOCR) open Hebrew OCR project.
 
